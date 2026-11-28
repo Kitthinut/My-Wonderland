@@ -15,6 +15,12 @@ Sign in with an email and password to sync your data across devices. No Google s
 
 **Optional background:** put an image at `asset/bg.jpg` (or `assets/bg.jpg` / `assets/background.jpg`) in the repo. It is drawn behind the room furniture at full opacity, and also used as a fixed page background darkened with a brightness filter (no see-through overlay). If none of those files exist, the original room art and plain dark background are used.
 
+**Focus timer:** edit the focus/break minutes, save named presets, and get a chime, vibration and device notification when a session ends (tap 🔔 once to allow notifications).
+
+**Calendar:** the daily schedule lists all 24 hours (12AM–11PM), and each hour has a repeat selector — None / Daily / Weekly / Monthly. Repeating entries show up automatically on matching days and are marked with ♥ on the calendar grid.
+
+**Storage housekeeping:** ⚙ → Storage shows the current data size. Old dated entries (notes, habit ticks, meals, money, plans, journals, wins, etc.) are removed oldest-first before the single Firestore document approaches its ~1 MB limit. You can change the MB threshold and run **Clean now** manually.
+
 **Arrange mode:** tap ⚙ → Start arranging. The arrange panel is a movable popup — drag its "🛋 Arrange" header anywhere so it doesn't cover where you want to place things. Tap a furniture to select it. Drag to move; use the editor panel to change its width/height (W/H), toggle the 🔗 lock to keep the aspect ratio, or reset to 1:1. Labels can be nudged with the arrows, resized with A−/A+, given a font, hidden, or reset. All changes save and sync.
 
 **What's in the room:** Calendar (daily schedule, top priorities, appointments, goal, notes + Google Calendar links), habit board with streaks, fridge with meals and water tracking, daily and manifestation journals, money tracker with weekly/monthly/yearly budgets and breakdowns, tasks with priority/urgency/repeat and points/rewards, focus timer with a floating Picture-in-Picture option, YouTube watchlist and music playlists, and a manifest hub (affirmations, guided morning/night prompts, vision goals and a win log).

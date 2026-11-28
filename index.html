@@ -804,6 +804,17 @@
         margin: 0;
         background: transparent;
       }
+      .sch td select.rs {
+        border: 0;
+        border-radius: 0;
+        margin: 0;
+        padding: 0 1px;
+        background: transparent;
+        font-size: 10px;
+        width: auto;
+        max-width: 64px;
+        color: #7a6a6f;
+      }
       .drops {
         display: flex;
         flex-wrap: wrap;
@@ -1771,6 +1782,10 @@
         labelPos: {},
         labelFont: {},
         labelHide: {},
+        calRep: [],
+        presets: [],
+        timer: { f: 25, b: 5 },
+        storeLimit: 500,
         t: 0,
       };
       let S = { ...D, ...JSON.parse(localStorage[KEY] || "{}") },
@@ -1782,8 +1797,62 @@
       const push = () => {
         if (uid) fb.s.setDoc(fb.s.doc(fb.db, "users", uid), S);
       };
+      // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
+      const bytes = () => new Blob([JSON.stringify(S)]).size,
+        limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
+        prune = (target = limitBytes()) => {
+          if (bytes() <= target) return 0;
+          const items = [],
+            collectDict = (o, keep = 7) => {
+              if (!o) return;
+              const ks = Object.keys(o).sort();
+              ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) =>
+                items.push({ d: k.slice(0, 10), del: () => delete o[k] }),
+              );
+            },
+            collectArr = (a, dateOf, keep = 7) => {
+              if (!a) return;
+              [...a]
+                .map((x) => ({ x, d: dateOf(x) || "" }))
+                .sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))
+                .slice(0, Math.max(0, a.length - keep))
+                .forEach((o) =>
+                  items.push({
+                    d: o.d,
+                    del: () => {
+                      const i = a.indexOf(o.x);
+                      if (i >= 0) a.splice(i, 1);
+                    },
+                  }),
+                );
+            };
+          collectDict(S.notes);
+          collectDict(S.hl);
+          collectDict(S.water);
+          collectDict(S.focus);
+          collectDict(S.tdn);
+          collectDict(S.plan);
+          collectDict(S.mj);
+          collectArr(S.food, (x) => x.d);
+          collectArr(S.money, (x) => x.d);
+          collectArr(S.doneTasks, (x) => x.completedDate);
+          collectArr(S.wins, (x) => x.d);
+          collectArr(S.books.j, (x) => x.d);
+          collectArr(S.books.m, (x) => x.d);
+          collectArr(S.calRep, (x) => x.from);
+          items.sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0));
+          let n = 0;
+          for (const it of items) {
+            if (bytes() <= target) break;
+            it.del();
+            n++;
+          }
+          S.lastClean = Date.now();
+          return n;
+        };
       const save = () => {
         S.t = Date.now();
+        prune();
         localStorage[KEY] = JSON.stringify(S);
         badge();
         clearTimeout(tm);
@@ -1803,9 +1872,35 @@
       // ---------- calendar
       let cm = new Date(),
         cd = td();
-      const hrl = (h) =>
-          `${h % 12 || 12}-${(h + 1) % 12 || 12} ${h < 12 ? "AM" : "PM"}`,
-        HRS = [...Array(16)].map((_, i) => 6 + i);
+      const hrl = (h) => {
+        const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
+        return `${f(h)} – ${f(h + 1)}`;
+      },
+        HRS = [...Array(24)].map((_, i) => i),
+        REPS = ["none", "daily", "weekly", "monthly"],
+        RLB = {
+          none: "None",
+          daily: "Daily",
+          weekly: "Weekly",
+          monthly: "Monthly",
+        },
+        repMatch = (r, k) => {
+          if (!r || !r.from || k < r.from || !r.t) return false;
+          const a = new Date(r.from + "T12:00:00"),
+            b = new Date(k + "T12:00:00");
+          if (r.rep == "daily") return true;
+          if (r.rep == "weekly")
+            return (
+              a.getDay() == b.getDay() && Math.round((b - a) / 864e5) % 7 == 0
+            );
+          const last = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate();
+          return (
+            b.getDate() == a.getDate() ||
+            (a.getDate() > last && b.getDate() == last)
+          );
+        },
+        repFor = (h, k) =>
+          (S.calRep || []).find((r) => r.h == h && repMatch(r, k || cd));
       const pln = (k, i, a) => {
         const x = (a || [])[i] || {};
         return `<div class=row style="gap:6px"><input type=checkbox style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('${k}',${i},'d',this.checked)" aria-label="done"><input value="${esc(x.t)}" oninput="A.pl('${k}',${i},'t',this.value)"></div>`;
@@ -1818,18 +1913,22 @@
           f = new Date(y, m, 1).getDay(),
           n = new Date(y, m + 1, 0).getDate(),
           P = S.plan[cd] || {},
-          sch = P.s || {},
+          sch = { ...(P.s || {}) },
           has = (k) => {
             const q = S.plan[k];
             return (
-              q &&
-              (Object.values(q.s || {}).some(Boolean) ||
-                (q.pri || []).some((x) => x.t) ||
-                q.g ||
-                (q.apt || []).some((x) => x.t) ||
-                q.n)
+              (q &&
+                (Object.values(q.s || {}).some(Boolean) ||
+                  (q.pri || []).some((x) => x.t) ||
+                  q.g ||
+                  (q.apt || []).some((x) => x.t) ||
+                  q.n)) ||
+              (S.calRep || []).some((r) => repMatch(r, k))
             );
           };
+        (S.calRep || []).forEach((r) => {
+          if (repMatch(r, cd) && sch[r.h] === undefined) sch[r.h] = r.t;
+        });
         let g = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
           const k = `${y}-${pad(m + 1)}-${pad(d)}`;
@@ -1851,7 +1950,10 @@
           (tk.length
             ? `<small>Planned tasks: ${tk.map((t) => esc(t.n)).join(", ")}</small>`
             : "") +
-          `<div class=pln><div><h5>Today's schedule</h5><table class=sch>${HRS.map((h) => `<tr><td>${hrl(h)}</td><td><input value="${esc(sch[h])}" oninput="A.ps(${h},this.value)" aria-label="${hrl(h)}"></td></tr>`).join("")}</table></div>
+          `<div class=pln><div><h5>Today's schedule</h5><table class=sch>${HRS.map((h) => {
+            const rp = repFor(h)?.rep || "none";
+            return `<tr><td>${hrl(h)}</td><td><input value="${esc(sch[h])}" oninput="A.ps(${h},this.value)" aria-label="${hrl(h)}"><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></td></tr>`;
+          }).join("")}</table></div>
 <div><h5>Top priorities</h5>${[0, 1, 2, 3].map((i) => pln("pri", i, P.pri)).join("")}<h5>Today's goal</h5><textarea rows=4 oninput="A.pset('g',this.value)">${esc(P.g)}</textarea><h5>Appointment</h5>${[0, 1, 2, 3].map((i) => pln("apt", i, P.apt)).join("")}</div></div>
 <h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
         );
@@ -2385,9 +2487,47 @@
           );
         };
       // ---------- timer / tv / radio
-      const dur = { f: 1500, b: 300 },
-        fmt = (n) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
-      let T = { m: "f", left: 1500, run: 0, end: 0, iv: 0 };
+      const fmt = (n) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`,
+        dur = (k) => Math.max(1, +(S.timer?.[k] || (k == "f" ? 25 : 5))) * 60;
+      let T = { m: "f", left: dur("f"), run: 0, end: 0, iv: 0 },
+        ac = null;
+      const chime = () => {
+        try {
+          const C = window.AudioContext || window.webkitAudioContext;
+          if (!C) return;
+          ac = ac || new C();
+          if (ac.state == "suspended") ac.resume();
+          const c = ac;
+          [880, 1100, 1320].forEach((hz, i) => {
+            const t = c.currentTime + i * 0.22,
+              o = c.createOscillator(),
+              g = c.createGain();
+            o.type = "sine";
+            o.frequency.value = hz;
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+            o.connect(g);
+            g.connect(c.destination);
+            o.start(t);
+            o.stop(t + 0.2);
+          });
+        } catch {}
+      };
+      const notify = (body) => {
+        if (
+          typeof Notification === "undefined" ||
+          Notification.permission !== "granted"
+        )
+          return;
+        try {
+          new Notification("♥ My Wonderland · Timer", {
+            body,
+            icon: "icon.svg",
+            tag: "wl-timer",
+          });
+        } catch {}
+      };
       const tick2 = () => {
         T.left = Math.max(0, Math.ceil((T.end - Date.now()) / 1000));
         const e = $("#tclk");
@@ -2395,22 +2535,37 @@
         if (!T.left) {
           clearInterval(T.iv);
           T.run = 0;
-          if (T.m == "f") {
+          const finished = T.m;
+          if (finished == "f") {
             S.focus[td()] = (S.focus[td()] || 0) + 1;
             xp(20);
             save();
           }
+          chime();
+          notify(
+            finished == "f"
+              ? "Focus session complete. Time for a break! ☕"
+              : "Break is over. Ready to focus? ♥",
+          );
           navigator.vibrate?.([300, 100, 300]);
-          T.m = T.m == "f" ? "b" : "f";
-          T.left = dur[T.m];
+          T.m = finished == "f" ? "b" : "f";
+          T.left = dur(T.m);
           if (curF == vTimer) R();
         }
         drawT();
       };
       const vTimer = () => {
         drawT();
-        const tot = Object.values(S.focus).reduce((a, b) => a + b, 0);
-        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus 25</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break 5</button></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button><small>Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window so you can use other apps (works best on Chrome and recent iPad/iPhone Safari).</small>`;
+        const tot = Object.values(S.focus).reduce((a, b) => a + b, 0),
+          tm = S.timer || { f: 25, b: 5 },
+          np =
+            typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
+          .map(
+            (p) =>
+              `<span class=chip><button onclick="A.tpload('${p.id}')">${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
+          )
+          .join("") || "<small>No presets saved yet.</small>"}</div></div><small>When a session ends you get a chime, a vibration and a device notification. Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window.</small>`;
       };
       const TS = ["To watch", "Watching", "Done"],
         yt = (u) => window.open(u, "_blank", "noopener");
@@ -2638,6 +2793,7 @@
           navigator.standalone;
       const vSet =
         () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       // ---------- level, install, arrange
@@ -3510,20 +3666,107 @@
               "On iPhone/iPad: tap Share, then Add to Home Screen. On Android: open the browser menu and tap Install app.",
             );
         },
+        // timer: editable durations, presets and device notifications
+        tsetdur: (k, x) => {
+          const n = Math.max(1, Math.min(180, +x || (k == "f" ? 25 : 5)));
+          S.timer = S.timer || { f: 25, b: 5 };
+          S.timer[k] = n;
+          if (T.m == k && !T.run) T.left = dur(k);
+          save();
+          R();
+        },
+        notif: async () => {
+          if (typeof Notification === "undefined")
+            return alert("This browser does not support notifications.");
+          try {
+            await Notification.requestPermission();
+          } catch {}
+          R();
+        },
+        tpadd: () => {
+          const n = v("tpname").trim(),
+            f = Math.max(1, Math.min(180, +v("tpf") || 25)),
+            b = Math.max(1, Math.min(180, +v("tpb") || 5));
+          if (!n) return alert("Give the preset a name.");
+          S.presets = S.presets || [];
+          S.presets.push({ id: id(), n, f, b });
+          save();
+          R();
+        },
+        tpload: (i) => {
+          const p = (S.presets || []).find((x) => x.id == i);
+          if (!p) return;
+          clearInterval(T.iv);
+          T.run = 0;
+          T.m = "f";
+          S.timer = { f: p.f, b: p.b };
+          T.left = dur("f");
+          save();
+          R();
+        },
+        tpdel: (i) => {
+          S.presets = (S.presets || []).filter((p) => p.id != i);
+          save();
+          R();
+        },
+        // calendar: repeat a schedule hour daily / weekly / monthly
+        psr: (h, mode) => {
+          const s = (S.plan[cd] || {}).s || {};
+          let text = s[h];
+          if (text === undefined) {
+            const r = repFor(+h);
+            text = r ? r.t : "";
+          }
+          S.calRep = (S.calRep || []).filter(
+            (r) => !(r.h == +h && r.from <= cd),
+          );
+          if (mode != "none" && text)
+            S.calRep.push({ id: id(), h: +h, t: text, rep: mode, from: cd });
+          save();
+          R();
+        },
+        // storage housekeeping
+        slim: () => {
+          S.storeLimit = Math.max(1, Math.min(500, +v("slim") || 500));
+          save();
+          R();
+        },
+        clean: () => {
+          const before = bytes(),
+            n = prune(limitBytes() * 0.7);
+          save();
+          R();
+          alert(
+            n
+              ? `Removed ${n} old entries. Data size: ${(bytes() / 1048576).toFixed(2)} MB (was ${(before / 1048576).toFixed(2)} MB).`
+              : "Nothing old enough to clean yet.",
+          );
+        },
         tmode: (k) => {
           clearInterval(T.iv);
           T.run = 0;
           T.m = k;
-          T.left = dur[k];
+          T.left = dur(k);
           R();
         },
         trs: () => {
           clearInterval(T.iv);
           T.run = 0;
-          T.left = dur[T.m];
+          T.left = dur(T.m);
           R();
         },
         tgo: () => {
+          try {
+            if (typeof Notification !== "undefined" && Notification.permission == "default") {
+              const p = Notification.requestPermission();
+              p?.catch?.(() => {});
+            }
+            if (window.AudioContext || window.webkitAudioContext) {
+              const C = window.AudioContext || window.webkitAudioContext;
+              ac = ac || new C();
+              ac.resume?.();
+            }
+          } catch {}
           if (T.run) {
             clearInterval(T.iv);
             T.run = 0;
