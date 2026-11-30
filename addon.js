@@ -53,6 +53,8 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .rule-top{display:flex;align-items:center;gap:6px}
 .rule-sub{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .cd-badge{font-weight:700;color:var(--r);background:#efe8ff;padding:2px 8px;border-radius:999px;font-size:12px}
+.cap-fail{color:#c8102e;background:#ffe5ea;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
+.cap-ok{color:#2a7a4b;background:#e3f7ec;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700}
 #sg{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;background:#fff3c4;border:2px solid #ffc94d;border-radius:16px;padding:8px 12px;font-size:13px;color:#2f2a5a}
 </style>`,
   );
@@ -114,6 +116,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   const AH = [
     ["h_morn", "🌅 Morning routine"],
     ["h_night", "🌙 Night routine"],
+    ["h_cap", "⏳ Fixed-time caps respected"],
     ["h_money", "💸 Under daily budget"],
     ["h_study", "📖 Read & study (focus timer)"],
     ["h_meals", "🍽 3 meals logged"],
@@ -143,6 +146,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   const seed = () => {
     S.jr = S.jr || {};
     S.rtl = S.rtl || {};
+    S.capFail = S.capFail || {};
     S.rules = S.rules || [];
     S.hmade = S.hmade || {};
     S.link = S.link || { bud: 0, focus: 2 };
@@ -193,7 +197,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     AH.forEach(([k, n]) => {
       if (!S.hmade[k]) {
         S.hmade[k] = 1;
-        S.habits.push({ id: k, n });
+        S.habits.push({ id: k, n, auto: 1 });
+      } else {
+        const h = S.habits.find((x) => x.id == k);
+        if (h) h.auto = 1;
       }
     });
   };
@@ -217,10 +224,18 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       rt = (k) => !!S.rt[k].length && S.rt[k].every((x) => S.rtl[d + x.id]),
       spend = S.money
         .filter((x) => x.t == "out" && x.d == d && !NEC.includes(x.cat))
-        .reduce((a, x) => a + x.a, 0);
+        .reduce((a, x) => a + x.a, 0),
+      dayRules = S.rules.filter((r) => r.d == d),
+      anyCapFailed = dayRules.some((r) => S.capFail?.[d + r.id]),
+      anyCapActive = dayRules.some((r) => S.rtl?.[d + r.id]);
     return {
       h_morn: rt("m"),
       h_night: rt("n"),
+      h_cap:
+        dayRules.length > 0 &&
+        !anyCapFailed &&
+        !anyCapActive &&
+        (d < td() || new Date().getHours() >= 20),
       h_money: spend <= S.link.bud && (d < td() || new Date().getHours() >= 20),
       h_study: (S.focus[d] || 0) >= S.link.focus,
       h_meals: ["Breakfast", "Lunch", "Dinner"].every((m) => ms.has(m)),
@@ -239,7 +254,8 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         Object.keys(c).forEach((k) => {
           if (
             !S.habits.some((h) => h.id == k) ||
-            (k == "h_money" && !S.link.bud)
+            (k == "h_money" && !S.link.bud) ||
+            (k == "h_cap" && !S.rules.some((r) => r.d == d))
           )
             return;
           const key = d + k;
@@ -294,7 +310,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     if (tp) tp.textContent = Math.round(p * 100) + "%";
   }
 
-  /* ================= ROUTINE VIEW (WITH START TIME & COUNTDOWN TIMERS) ================= */
+  /* ================= ROUTINE VIEW (WITH START TIME & COUNTDOWN CAPS) ================= */
   const sortRt = (arr) =>
     [...arr].sort((a, b) =>
       (a.tm || "99:99") < (b.tm || "99:99")
@@ -320,16 +336,18 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         .filter((r) => r.d == td())
         .sort((a, b) => (a.h < b.h ? -1 : 1));
     return (
-      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>⏱ Fixed-time tasks &amp; countdown caps (${td()})</b><small>Set a start time &amp; countdown limit (e.g., cap doomscrolling). Runs in background &amp; notifies you when time is up.</small>` +
+      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>⏱ Fixed-time caps &amp; anti-doomscroll timer (${td()})</b><small>Tick when you start (e.g. doomscrolling) to start the countdown. Stop &amp; untick before time runs out to satisfy your goal and earn the habit! If the timer finishes while still active, it notifies you.</small>` +
       (rl
         .map((r) => {
           const isRunning = T.run && T.ruleId === r.id,
+            active = rtOn(r.id),
+            failed = !!S.capFail?.[td() + r.id],
             inPresets = (S.presets || []).some((pr) => pr.ruleId === r.id),
             mins = r.dur || 15;
-          return `<div class=rule-card><div class=rule-top><input type=checkbox style="width:auto" ${rtOn(r.id) ? "checked" : ""} onchange="RT.tk('${r.id}')"><span class=rt-time>${esc(r.h)}</span><b style="flex:1;${rtOn(r.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(r.t)}</b><button class=s onclick="RT.rdel('${r.id}')">${dc == r.id ? "?" : "✕"}</button></div><div class=rule-sub><span style="font-size:12px">Cap: <input type=number min=1 max=180 value="${mins}" style="width:54px;padding:2px 5px;font-size:12px" onchange="RT.rdur('${r.id}',this.value)"> min</span><span>${isRunning ? `<span class=cd-badge id=rclk>${fmt(T.left)}</span> <button class=s onclick="A.tgo()">⏸</button>` : `<button class=s onclick="A.tstartCustom(${mins},'${esc(r.t).replace(/'/g, "\\'")}','${r.id}')">▶ Start</button>`}<button class="s ${inPresets ? "on" : ""}" onclick="RT.rpreset('${r.id}')" title="Save to Timer Presets">${inPresets ? "✔ Preset" : "📌 Preset"}</button></span></div></div>`;
+          return `<div class=rule-card><div class=rule-top><input type=checkbox style="width:auto" ${active ? "checked" : ""} onchange="RT.rtk('${r.id}',this.checked)" aria-label="Start or stop cap timer"><span class=rt-time>${esc(r.h)}</span><b style="flex:1">${esc(r.t)}</b>${failed ? `<span class=cap-fail>Exceeded</span>` : !active ? `<span class=cap-ok>Under cap</span>` : ""}<button class=s onclick="RT.rdel('${r.id}')">${dc == r.id ? "?" : "✕"}</button></div><div class=rule-sub><span style="font-size:12px">Limit: <input type=number min=1 max=180 value="${mins}" style="width:54px;padding:2px 5px;font-size:12px" onchange="RT.rdur('${r.id}',this.value)"> min</span><span>${isRunning ? `<span class=cd-badge id=rclk>⏳ ${fmt(T.left)}</span> <button class=s onclick="RT.rtk('${r.id}',false)">⏹ Stop</button>` : `<button class=s onclick="RT.rtk('${r.id}',true)">▶ Start timer</button>`}<button class="s ${inPresets ? "on" : ""}" onclick="RT.rpreset('${r.id}')" title="Save to Timer Presets">${inPresets ? "✔ Preset" : "📌 Preset"}</button></span></div></div>`;
         })
-        .join("") || "<p>No fixed-time tasks today.</p>") +
-      `<div class=row><input id=rrt placeholder="Task (e.g. Social media cap)"><input id=rrh type=time value="09:00" style="max-width:100px"><input id=rrd type=number min=1 max=180 value="15" placeholder="Min" style="max-width:66px"><button class=s onclick="RT.radd()">＋</button></div><small>Saved presets link back here: finishing the preset in the Timer automatically ticks this task!</small></div></div>`
+        .join("") || "<p>No fixed-time caps today.</p>") +
+      `<div class=row><input id=rrt placeholder="Task (e.g. Doomscrolling cap)"><input id=rrh type=time value="09:00" style="max-width:100px"><input id=rrd type=number min=1 max=180 value="15" placeholder="Min" style="max-width:66px"><button class=s onclick="RT.radd()">＋</button></div><small>Linked to the “⏳ Fixed-time caps respected” habit (auto-ticks at 8 PM if you stayed under your cap all day).</small></div></div>`
     );
   };
   window.RT = {
@@ -339,6 +357,22 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       save();
       R();
       drawTree();
+    },
+    rtk: (i, start) => {
+      const r = S.rules.find((x) => x.id == i);
+      if (!r) return;
+      if (start) {
+        S.rtl[td() + i] = true;
+        delete S.capFail[td() + i];
+        A.tstartCustom(r.dur || 15, r.t, r.id);
+      } else {
+        S.rtl[td() + i] = false;
+        if (T.ruleId === i) A.trs();
+        xp(3);
+      }
+      syncH();
+      save();
+      R();
     },
     tm: (k, i, val) => {
       const it = S.rt[k].find((x) => x.id == i);
@@ -375,6 +409,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       const P = (S.plan[td()] = S.plan[td()] || {});
       P.s = P.s || {};
       if (!P.s[+h.slice(0, 2)]) P.s[+h.slice(0, 2)] = `${t} (${h})`;
+      syncH();
       save();
       R();
     },
@@ -408,7 +443,9 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     },
     rdel: (i) => {
       if (sure(i)) {
+        if (T.ruleId === i) A.trs();
         S.rules = S.rules.filter((x) => x.id != i);
+        syncH();
         save();
         R();
       }
@@ -427,11 +464,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       Create: "#8f6fe0",
       Chores: "#8a8a99",
     })[t] || HC[[...t].reduce((a, c) => a + c.charCodeAt(0), 0) % 7];
-  const fdate = (d) =>
-    new Date(d + "T12:00:00").toLocaleDateString("en", {
-      month: "short",
-      day: "numeric",
-    });
   const dcard = (x) => {
     const ed = de == x.id,
       ago2 = -dd(x.l);
@@ -714,7 +746,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 
   /* ================= SETTINGS EXTRAS, EXPORT, CLEAN ================= */
   const vLinks = () =>
-    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal and routines. Today's “under budget” habit ticks after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button>`;
+    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal, routines and fixed-time caps. Today's “under budget” & “caps respected” habits tick after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button>`;
   const flat = (o, p) =>
     Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [p + k, x]));
   const lib = () =>
@@ -731,18 +763,27 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   const cut = (keep) => {
     const lim = ago(keep);
     let n = 0;
-    ["hl", "jr", "plan", "notes", "mj", "water", "focus", "tdn", "rtl"].forEach(
-      (k) => {
-        const o = S[k];
-        if (o)
-          Object.keys(o).forEach((x) => {
-            if (x.slice(0, 10) < lim) {
-              delete o[x];
-              n++;
-            }
-          });
-      },
-    );
+    [
+      "hl",
+      "jr",
+      "plan",
+      "notes",
+      "mj",
+      "water",
+      "focus",
+      "tdn",
+      "rtl",
+      "capFail",
+    ].forEach((k) => {
+      const o = S[k];
+      if (o)
+        Object.keys(o).forEach((x) => {
+          if (x.slice(0, 10) < lim) {
+            delete o[x];
+            n++;
+          }
+        });
+    });
     [
       ["food", "d"],
       ["money", "d"],
