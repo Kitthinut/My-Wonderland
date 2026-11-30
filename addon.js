@@ -1,8 +1,8 @@
-/* addon.js — Wonderland upgrade. Load AFTER the main script (see README steps). */
+/* addon.js — Wonderland upgrade. Load AFTER the main script. */
 (() => {
   const NEC = ["Bills", "Groceries", "Health", "Transport"], // not counted in the daily budget habit
-    CAP = 900 * 1024, // Firestore doc limit is 1 MiB, so we keep a safety margin
-    mk = (s) => s.split("|").map((t) => ({ id: id(), t }));
+    CAP = 1024 * 1048576, // 1 GB Firebase storage capacity
+    mk = (s) => s.split("|").map((t) => ({ id: id(), t, tm: "" }));
 
   /* ================= THEME + ATHITI FONT ================= */
   document.head.insertAdjacentHTML(
@@ -10,13 +10,11 @@
     `
 <link href="https://fonts.googleapis.com/css2?family=Athiti:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* Cursive headings keep Dancing Script; AthitiThai adds Thai glyphs to them only. */
 @font-face{font-family:'AthitiThai';font-style:normal;font-weight:300;src:url(https://fonts.gstatic.com/s/athiti/v14/pe0sMISdLIZIv1wAoDBCEfe_O98.woff2) format('woff2');unicode-range:U+02D7,U+0303,U+0331,U+0E00-0E7F,U+200C-200D,U+25CC}
 @font-face{font-family:'AthitiThai';font-style:normal;font-weight:400;src:url(https://fonts.gstatic.com/s/athiti/v14/pe0vMISdLIZIv1wIHxJXOtY.woff2) format('woff2');unicode-range:U+02D7,U+0303,U+0331,U+0E00-0E7F,U+200C-200D,U+25CC}
 @font-face{font-family:'AthitiThai';font-style:normal;font-weight:500;src:url(https://fonts.gstatic.com/s/athiti/v14/pe0sMISdLIZIv1wA-DFCEfe_O98.woff2) format('woff2');unicode-range:U+02D7,U+0303,U+0331,U+0E00-0E7F,U+200C-200D,U+25CC}
 @font-face{font-family:'AthitiThai';font-style:normal;font-weight:600;src:url(https://fonts.gstatic.com/s/athiti/v14/pe0sMISdLIZIv1wA1DZCEfe_O98.woff2) format('woff2');unicode-range:U+02D7,U+0303,U+0331,U+0E00-0E7F,U+200C-200D,U+25CC}
 @font-face{font-family:'AthitiThai';font-style:normal;font-weight:700;src:url(https://fonts.gstatic.com/s/athiti/v14/pe0sMISdLIZIv1wAsDdCEfe_O98.woff2) format('woff2');unicode-range:U+02D7,U+0303,U+0331,U+0E00-0E7F,U+200C-200D,U+25CC}
-/* Everything that is not cursive now uses Athiti for English and Thai. */
 body{font-family:'Athiti',ui-rounded,sans-serif!important}
 .f text{font-family:'Athiti',ui-rounded,sans-serif!important}
 .page input,.ed input,.ed textarea{font-family:'Athiti',Mali,sans-serif!important}
@@ -37,9 +35,24 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .ab{background:#f6f1ff;border-color:#c9b6ff}
 .f text.lb{fill:#3a2f7a!important}
 .bar i,.chips button{background:#ffc94d}.chips button.on,button.on{background:var(--r);color:#fff;border-color:var(--r)}
-.rt{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rt .full{grid-column:1/-1}
-.pt{width:100%;border-collapse:collapse}.pt td,.pt th{border:1px solid var(--p);padding:4px 6px;text-align:left}
+.rt{display:grid;grid-template-columns:1fr;gap:8px}.rt .full{grid-column:1/-1}
+.rt-time{font-size:11px;font-weight:700;color:var(--r);background:#efe8ff;padding:2px 6px;border-radius:8px;white-space:nowrap}
+.pt{width:100%;border-collapse:collapse;font-size:13px}.pt td,.pt th{border:1px solid var(--p);padding:5px 6px;text-align:left}
 .star{color:#ffb400;letter-spacing:1px}
+.det-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin-top:8px}
+.dc{background:#fff;border-radius:14px;border-left:4px solid var(--r);padding:8px 9px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 0 #00000012}
+.dc.wide{grid-column:1/-1}
+.dc-top{display:flex;align-items:center;gap:6px}
+.dc-top img{width:34px;height:34px;border-radius:8px;object-fit:cover;flex:none}
+.dc-title{font-weight:700;font-size:13.5px;line-height:1.25;flex:1;word-break:break-word}
+.dc-meta{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11px;color:#665f8a}
+.dc-act{display:flex;justify-content:space-between;align-items:center;margin-top:2px}
+.dc-act button{padding:3px 10px;font-size:12px}
+.dc-act button.s{min-width:26px;min-height:26px;padding:0 5px}
+.rule-card{background:#fff;border:1.5px solid #e4d9ff;border-radius:12px;padding:8px;margin:6px 0;display:flex;flex-direction:column;gap:5px}
+.rule-top{display:flex;align-items:center;gap:6px}
+.rule-sub{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.cd-badge{font-weight:700;color:var(--r);background:#efe8ff;padding:2px 8px;border-radius:999px;font-size:12px}
 #sg{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;background:#fff3c4;border:2px solid #ffc94d;border-radius:16px;padding:8px 12px;font-size:13px;color:#2f2a5a}
 </style>`,
   );
@@ -281,16 +294,24 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     if (tp) tp.textContent = Math.round(p * 100) + "%";
   }
 
-  /* ================= ROUTINE VIEW ================= */
+  /* ================= ROUTINE VIEW (WITH START TIME & COUNTDOWN TIMERS) ================= */
+  const sortRt = (arr) =>
+    [...arr].sort((a, b) =>
+      (a.tm || "99:99") < (b.tm || "99:99")
+        ? -1
+        : (a.tm || "99:99") > (b.tm || "99:99")
+          ? 1
+          : 0,
+    );
   const rlist = (k, ti) =>
-    `<div class="card ${k == "o" ? "full" : ""}"><b>${ti}</b>` +
-    S.rt[k]
+    `<div class="card full"><b>${ti}</b>` +
+    sortRt(S.rt[k])
       .map(
         (x) =>
-          `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><span style="flex:1;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
+          `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')">${x.tm ? `<span class=rt-time>${esc(x.tm)}</span>` : ""}<span style="flex:1;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><input type=time value="${esc(x.tm || "")}" style="width:94px;padding:3px 5px;font-size:12px" onchange="RT.tm('${k}','${x.id}',this.value)" aria-label="Start time"><button class=s onclick="RT.del('${k}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
       )
       .join("") +
-    `<div class=row><input id=ra_${k} placeholder="Add…" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
+    `<div class=row><input id=ra_${k} placeholder="Add routine item…" onkeydown="event.key=='Enter'&&RT.add('${k}')"><input id=rat_${k} type=time style="max-width:105px" aria-label="Start time"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
   const vTree = () => {
     const p = prog(),
       all = [...S.rt.m, ...S.rt.n, ...S.rt.o],
@@ -299,14 +320,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         .filter((r) => r.d == td())
         .sort((a, b) => (a.h < b.h ? -1 : 1));
     return (
-      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>📏 Rules · fixed-time tasks for ${td()}</b>` +
+      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>⏱ Fixed-time tasks &amp; countdown caps (${td()})</b><small>Set a start time &amp; countdown limit (e.g., cap doomscrolling). Runs in background &amp; notifies you when time is up.</small>` +
       (rl
-        .map(
-          (r) =>
-            `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(r.id) ? "checked" : ""} onchange="RT.tk('${r.id}')"><b>${r.h}</b><span style="flex:1">${esc(r.t)}</span><button class=s onclick="RT.rdel('${r.id}')">${dc == r.id ? "?" : "✕"}</button></div>`,
-        )
+        .map((r) => {
+          const isRunning = T.run && T.ruleId === r.id,
+            inPresets = (S.presets || []).some((pr) => pr.ruleId === r.id),
+            mins = r.dur || 15;
+          return `<div class=rule-card><div class=rule-top><input type=checkbox style="width:auto" ${rtOn(r.id) ? "checked" : ""} onchange="RT.tk('${r.id}')"><span class=rt-time>${esc(r.h)}</span><b style="flex:1;${rtOn(r.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(r.t)}</b><button class=s onclick="RT.rdel('${r.id}')">${dc == r.id ? "?" : "✕"}</button></div><div class=rule-sub><span style="font-size:12px">Cap: <input type=number min=1 max=180 value="${mins}" style="width:54px;padding:2px 5px;font-size:12px" onchange="RT.rdur('${r.id}',this.value)"> min</span><span>${isRunning ? `<span class=cd-badge id=rclk>${fmt(T.left)}</span> <button class=s onclick="A.tgo()">⏸</button>` : `<button class=s onclick="A.tstartCustom(${mins},'${esc(r.t).replace(/'/g, "\\'")}','${r.id}')">▶ Start</button>`}<button class="s ${inPresets ? "on" : ""}" onclick="RT.rpreset('${r.id}')" title="Save to Timer Presets">${inPresets ? "✔ Preset" : "📌 Preset"}</button></span></div></div>`;
+        })
         .join("") || "<p>No fixed-time tasks today.</p>") +
-      `<div class=row><input id=rrt placeholder="Task"><input id=rrh type=time value="09:00" style="max-width:120px"><button class=s onclick="RT.radd()">＋</button></div><small>Each rule is also written into today's calendar schedule.</small></div></div>`
+      `<div class=row><input id=rrt placeholder="Task (e.g. Social media cap)"><input id=rrh type=time value="09:00" style="max-width:100px"><input id=rrd type=number min=1 max=180 value="15" placeholder="Min" style="max-width:66px"><button class=s onclick="RT.radd()">＋</button></div><small>Saved presets link back here: finishing the preset in the Timer automatically ticks this task!</small></div></div>`
     );
   };
   window.RT = {
@@ -317,10 +340,19 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       R();
       drawTree();
     },
+    tm: (k, i, val) => {
+      const it = S.rt[k].find((x) => x.id == i);
+      if (it) {
+        it.tm = val;
+        save();
+        R();
+      }
+    },
     add: (k) => {
-      const t = $("#ra_" + k).value.trim();
+      const t = $("#ra_" + k).value.trim(),
+        tm = $("#rat_" + k)?.value || "";
       if (t) {
-        S.rt[k].push({ id: id(), t });
+        S.rt[k].push({ id: id(), t, tm });
         save();
         R();
         drawTree();
@@ -336,12 +368,41 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     },
     radd: () => {
       const t = v("rrt").trim(),
-        h = v("rrh");
+        h = v("rrh"),
+        dur = Math.max(1, Math.min(180, +v("rrd") || 15));
       if (!t || !h) return;
-      S.rules.push({ id: id(), d: td(), h, t });
+      S.rules.push({ id: id(), d: td(), h, t, dur });
       const P = (S.plan[td()] = S.plan[td()] || {});
       P.s = P.s || {};
       if (!P.s[+h.slice(0, 2)]) P.s[+h.slice(0, 2)] = `${t} (${h})`;
+      save();
+      R();
+    },
+    rdur: (i, val) => {
+      const r = S.rules.find((x) => x.id == i);
+      if (r) {
+        r.dur = Math.max(1, Math.min(180, +val || 15));
+        const p = (S.presets || []).find((x) => x.ruleId == i);
+        if (p) p.f = r.dur;
+        save();
+      }
+    },
+    rpreset: (i) => {
+      const r = S.rules.find((x) => x.id == i);
+      if (!r) return;
+      S.presets = S.presets || [];
+      const ex = S.presets.findIndex((p) => p.ruleId == i);
+      if (ex >= 0) {
+        S.presets.splice(ex, 1);
+      } else {
+        S.presets.push({
+          id: id(),
+          n: r.t,
+          f: r.dur || 15,
+          b: 5,
+          ruleId: r.id,
+        });
+      }
       save();
       R();
     },
@@ -354,7 +415,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     },
   };
 
-  /* ================= PHONE DETOX (BROOM) ================= */
+  /* ================= PHONE DETOX (BROOM: COMPACT CARDS + BOTTOM REORDERABLE PRIORITIES) ================= */
   let pe = 0,
     de = null;
   const tcol = (t) =>
@@ -370,13 +431,12 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     new Date(d + "T12:00:00").toLocaleDateString("en", {
       month: "short",
       day: "numeric",
-      year: "numeric",
     });
   const dcard = (x) => {
     const ed = de == x.id,
       ago2 = -dd(x.l);
     return (
-      `<div class="tc ${ed ? "wide" : ""}" style="border-top-color:var(--r)">${x.img ? `<img src="${esc(x.img)}" alt="" style="width:100%;height:110px;border-radius:12px;object-fit:cover">` : ""}<b>${esc(x.n)}</b><div class=tags>${x.tg.map((t) => `<em style="background:${tcol(t)}33;color:${tcol(t)}">${esc(t)}</em>`).join("")}</div><small style="color:#d9801f">${x.m} minutes</small><small style="color:var(--ok)">Have done ${x.c} time${x.c == 1 ? "" : "s"}</small><small><i>${x.l ? `Last done ${ago2 ? ago2 + " days ago" : "today"} (${fdate(x.l)})` : "Never done yet"}</i></small><div class=row><button onclick="DX.done('${x.id}')">Done</button><span><button class=s onclick="DX.ed('${x.id}')" aria-label="Edit">${ed ? "✔" : "✎"}</button><button class=s onclick="DX.del('${x.id}')" aria-label="Delete">${dc == x.id ? "Delete?" : "✕"}</button></span></div>` +
+      `<div class="dc ${ed ? "wide" : ""}"><div class=dc-top>${x.img ? `<img src="${esc(x.img)}" alt="">` : ""}<div class=dc-title>${esc(x.n)}</div></div><div class=tags>${x.tg.map((t) => `<em style="background:${tcol(t)}26;color:${tcol(t)}">${esc(t)}</em>`).join("")}</div><div class=dc-meta><span>⏱ ${x.m}m</span><span>·</span><span style="color:var(--ok);font-weight:700">✓ ${x.c}×</span>${x.l ? `<span>· ${ago2 ? ago2 + "d ago" : "today"}</span>` : ""}</div><div class=dc-act><button onclick="DX.done('${x.id}')">Done</button><span><button class=s onclick="DX.ed('${x.id}')" aria-label="Edit">${ed ? "✔" : "✎"}</button><button class=s onclick="DX.del('${x.id}')" aria-label="Delete">${dc == x.id ? "?" : "✕"}</button></span></div>` +
       (ed
         ? `<div class=ed><label class=fl>Name<input value="${esc(x.n)}" onchange="DX.set('${x.id}','n',this.value)"></label><label class=fl>Tags (comma separated)<input value="${esc(x.tg.join(", "))}" onchange="DX.set('${x.id}','tg',this.value)"></label><div class=row><label class=fl style="flex:1">Minutes<input type=number value="${x.m}" onchange="DX.set('${x.id}','m',this.value)"></label><label class=fl style="flex:1">Times done<input type=number value="${x.c}" onchange="DX.set('${x.id}','c',this.value)"></label></div><label class=fl>Image link (optional)<input value="${esc(x.img)}" onchange="DX.set('${x.id}','img',this.value)"></label></div>`
         : "") +
@@ -384,23 +444,36 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     );
   };
   const vDet = () =>
-    `<div class=row><h4 style="margin:0">⭐ Priorities</h4><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></div><div class=sc><table class=pt><tr><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? "<th></th>" : ""}</tr>` +
+    `<div class=row><h4 style="margin:0">🧹 Phone detox activities</h4><button onclick="DX.add()">＋ New</button></div><div class=det-grid>${S.det.map(dcard).join("")}</div>` +
+    (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>") +
+    `<div class=row style="margin-top:16px;flex-wrap:wrap"><h4 style="margin:0">⭐ Priorities</h4><span><button class=s onclick="DX.psort(-1)" title="Highest priority first">High → Low</button><button class=s onclick="DX.psort(1)" title="Lowest priority first">Low → High</button><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></span></div><div class=sc><table class=pt><tr><th>Order</th><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? "<th></th>" : ""}</tr>` +
     S.pri
-      .map((p) =>
+      .map((p, idx) =>
         pe
-          ? `<tr><td><select onchange="DX.ps('${p.id}','s',+this.value)">${[1, 2, 3, 4, 5].map((n) => `<option ${n == p.s ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><input value="${esc(p.f)}" onchange="DX.ps('${p.id}','f',this.value)"></td><td><input value="${esc(p.i)}" onchange="DX.ps('${p.id}','i',this.value)"></td><td><button class=s onclick="DX.pdel('${p.id}')">${dc == p.id ? "?" : "✕"}</button></td></tr>`
-          : `<tr><td class=star>${"★".repeat(p.s)}</td><td>${esc(p.f)}</td><td>${esc(p.i)}</td></tr>`,
+          ? `<tr><td style="white-space:nowrap"><button class=s onclick="DX.pmove(${idx},-1)" ${idx == 0 ? "disabled" : ""}>↑</button><button class=s onclick="DX.pmove(${idx},1)" ${idx == S.pri.length - 1 ? "disabled" : ""}>↓</button></td><td><select onchange="DX.ps('${p.id}','s',+this.value)">${[1, 2, 3, 4, 5].map((n) => `<option ${n == p.s ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><input value="${esc(p.f)}" onchange="DX.ps('${p.id}','f',this.value)"></td><td><input value="${esc(p.i)}" onchange="DX.ps('${p.id}','i',this.value)"></td><td><button class=s onclick="DX.pdel('${p.id}')">${dc == p.id ? "?" : "✕"}</button></td></tr>`
+          : `<tr><td style="white-space:nowrap"><button class=s onclick="DX.pmove(${idx},-1)" ${idx == 0 ? "disabled" : ""}>↑</button><button class=s onclick="DX.pmove(${idx},1)" ${idx == S.pri.length - 1 ? "disabled" : ""}>↓</button></td><td class=star>${"★".repeat(p.s)}</td><td>${esc(p.f)}</td><td>${esc(p.i)}</td></tr>`,
       )
       .join("") +
     `</table></div>` +
     (pe
       ? `<div class=row><button class=s onclick="DX.padd()">＋ Add priority</button></div>`
-      : "") +
-    `<div class=row><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><button onclick="DX.add()">＋ New</button></div><div class=gal>${S.det.map(dcard).join("")}</div>` +
-    (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>");
+      : "");
   window.DX = {
     pe: () => {
       pe = !pe;
+      R();
+    },
+    psort: (dir) => {
+      S.pri.sort((a, b) => (a.s - b.s) * dir);
+      save();
+      R();
+    },
+    pmove: (idx, dir) => {
+      const to = idx + dir;
+      if (to < 0 || to >= S.pri.length) return;
+      const [item] = S.pri.splice(idx, 1);
+      S.pri.splice(to, 0, item);
+      save();
       R();
     },
     ps: (i, f, x) => {
@@ -800,7 +873,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       save();
       R();
       alert(
-        `Exported, then removed ${n} old entries.\nData size: ${(before / 1024).toFixed(0)} KB → ${(bytes() / 1024).toFixed(0)} KB.`,
+        `Exported, then removed ${n} old entries.\nData size: ${(before / 1048576).toFixed(2)} MB → ${(bytes() / 1048576).toFixed(2)} MB.`,
       );
     }
   }
@@ -830,7 +903,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       b.id = "sg";
       document.body.append(b);
     }
-    b.innerHTML = `⚠ Storage is ${Math.round(pc * 100)}% full (${(bytes() / 1024).toFixed(0)} of ~${(CAP / 1024) | 0} KB). Export your data to Excel, then clean old entries to free space. <button class=s onclick="LK.export(1)">Export & clean</button> <button class=s onclick="LK.dis()">Later</button>`;
+    b.innerHTML = `⚠ Storage is ${Math.round(pc * 100)}% full (${(bytes() / 1048576).toFixed(2)} MB of 1 GB). Export your data to Excel, then clean old entries to free space. <button class=s onclick="LK.export(1)">Export & clean</button> <button class=s onclick="LK.dis()">Later</button>`;
   }
 
   /* ================= WIRING ================= */
