@@ -1979,7 +1979,7 @@
 <h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
         );
       };
-      // ---------- habits (phone-friendly 2-col + hold-to-reorder)
+      // ---------- habits (2 sections: manual on top + auto-detect below, custom colors, hold-to-reorder)
       let hx = null,
         dc = null,
         hDragIdx = null,
@@ -2002,7 +2002,7 @@
           "#7b5ea7",
           "#d6609a",
         ],
-        hc = (i) => HC[i % 7],
+        hc = (h, i) => h?.col || HC[i % 7],
         f1 = (x) => x.toFixed(1);
       const streak = (h) => {
         let n = 0;
@@ -2031,7 +2031,8 @@
           tt = 0,
           o = "";
         H.forEach((h, i) => {
-          const r = r0 + i * sp;
+          const r = r0 + i * sp,
+            col = hc(h, i);
           for (let d = 1; d <= n; d++) {
             const k = `${y}-${pad(m + 1)}-${pad(d)}`,
               a = ((d - 1) / n) * 6.2832 - 1.5708,
@@ -2040,7 +2041,7 @@
               tt++;
               if (on) dn++;
             }
-            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? hc(i) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" onclick="A.tick('${k}','${h.id}')"/>`;
+            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? col : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" onclick="A.tick('${k}','${h.id}')"/>`;
           }
         });
         const R2 = r0 + H.length * sp + 5;
@@ -2049,32 +2050,37 @@
             const a = ((d - 1) / n) * 6.2832 - 1.5708;
             o += `<text x="${f1(200 + R2 * Math.cos(a))}" y="${f1(200 + R2 * Math.sin(a) + fs / 3)}" text-anchor="middle" font-size="${fs}" fill="#7a6a6f">${d}</text>`;
           }
-        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#8f6fe0">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a day to tick · Press &amp; hold a card to reorder</small>`;
+        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#8f6fe0">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a day to tick · Tap ✎ to customize color · Hold to reorder</small>`;
       };
-      const vHab = () =>
-        radial() +
-        `<div class=hgrid id=hgrid>` +
-        (S.habits
-          .map((h, i) => {
-            const p = Math.round(
-                (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
-              ),
-              o = hx == h.id;
-            return `<div class="card hc ${o ? "wide" : ""}" data-hi="${i}" onpointerdown="A.hdown(event,${i})"><div class=hh>${ring(p, hc(i))}<b>${esc(h.n)}</b></div><div class=dots>${last(
-              7,
-            )
-              .map(
-                (d) =>
-                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + hc(i) : ""}" onclick="A.tick('${d}','${h.id}')">${d.slice(8)}</a>`,
-              )
-              .join(
-                "",
-              )}</div><div class=row><small>🔥 ${streak(h.id)}d</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"></div>` : ""}</div>`;
-          })
-          .join("") ||
-          '<p style="grid-column:1/-1">Add your first habit.</p>') +
-        `</div>` +
-        `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div><h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`;
+      const isAutoHab = (h) => !!(h.auto || /^h_/.test(h.id));
+      const hcard = (h) => {
+        const i = S.habits.indexOf(h),
+          col = hc(h, i),
+          p = Math.round(
+            (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
+          ),
+          o = hx == h.id;
+        return `<div class="card hc ${o ? "wide" : ""}" data-hi="${i}" style="border-top:4px solid ${col}" onpointerdown="A.hdown(event,${i})"><div class=hh>${ring(p, col)}<b>${esc(h.n)}</b></div><div class=dots>${last(
+          7,
+        )
+          .map(
+            (d) =>
+              `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + col : ""}" onclick="A.tick('${d}','${h.id}')">${d.slice(8)}</a>`,
+          )
+          .join(
+            "",
+          )}</div><div class=row><small>🔥 ${streak(h.id)}d</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><div class=row style="justify-content:flex-start;gap:8px"><label style="flex:none">Color</label><input type=color value="${col}" style="width:44px;height:30px;padding:2px;flex:none" onchange="A.hcol('${h.id}',this.value)">${h.col ? `<button class=s onclick="A.hcol('${h.id}','')">Reset</button>` : ""}</div></div>` : ""}</div>`;
+      };
+      const vHab = () => {
+        const manual = S.habits.filter((h) => !isAutoHab(h)),
+          autoH = S.habits.filter((h) => isAutoHab(h));
+        return (
+          radial() +
+          `<h4>✍️ My Habits</h4><div class=row><input id=hn placeholder="New habit" onkeydown="event.key=='Enter'&&A.hadd()"><button onclick="A.hadd()">Add</button></div><div class=hgrid>${manual.map(hcard).join("") || '<p style="grid-column:1/-1">Add your first habit above.</p>'}</div>` +
+          `<h4>✨ Auto-detected Habits</h4><small>Automatically ticked from your meals, water, focus timer, routines, fixed-time caps, budget & journal.</small><div class=hgrid>${autoH.map(hcard).join("") || '<p style="grid-column:1/-1">No auto-detected habits enabled.</p>'}</div>` +
+          `<h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
+        );
+      };
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
         MI = ["🥐", "🍱", "🍝", "🍪", "🫖"],
@@ -2556,7 +2562,7 @@
         const e = $("#tclk");
         if (e) e.textContent = fmt(T.left);
         const rce = $("#rclk");
-        if (rce) rce.textContent = fmt(T.left);
+        if (rce) rce.textContent = "⏳ " + fmt(T.left);
         if (!T.left) {
           clearInterval(T.iv);
           T.run = 0;
@@ -2564,8 +2570,9 @@
             rid = T.ruleId,
             lbl = T.label;
           if (rid) {
-            S.rtl[td() + rid] = true;
-            xp(10);
+            S.rtl[td() + rid] = false;
+            S.capFail = S.capFail || {};
+            S.capFail[td() + rid] = true;
             T.ruleId = null;
             T.label = "";
             save();
@@ -2578,7 +2585,7 @@
           chime();
           notify(
             rid
-              ? `Time's up for "${lbl || "your task"}"! ⏰`
+              ? `Time's up! Stop "${lbl || "your activity"}" now! ⏰`
               : finished == "f"
                 ? "Focus session complete. Time for a break! ☕"
                 : "Break is over. Ready to focus? ♥",
@@ -2598,10 +2605,10 @@
             typeof Notification === "undefined"
               ? "unsupported"
               : Notification.permission;
-        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div>${T.label ? `<div class=card style="text-align:center;padding:6px">⏱ Active task: <b>${esc(T.label)}</b></div>` : ""}<div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
+        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div>${T.label ? `<div class=card style="text-align:center;padding:6px">⏳ Active cap: <b>${esc(T.label)}</b></div>` : ""}<div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
           .map(
             (p) =>
-              `<span class=chip><button onclick="A.tpload('${p.id}')">${p.ruleId ? "📏 " : ""}${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
+              `<span class=chip><button onclick="A.tpload('${p.id}')">${p.ruleId ? "⏳ " : ""}${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
           )
           .join("") || "<small>No presets saved yet.</small>"}</div></div><small>When a session ends you get a chime, a vibration and a device notification. Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window.</small>`;
       };
@@ -2651,7 +2658,7 @@
         x.fillText(fmt(T.left), 160, 105);
         x.font = "22px sans-serif";
         x.fillText(
-          (T.label ? `📏 ${T.label}` : T.m == "f" ? "♥ Focus" : "☕ Break") +
+          (T.label ? `⏳ ${T.label}` : T.m == "f" ? "♥ Focus" : "☕ Break") +
             (T.run ? "" : " · paused"),
           160,
           150,
@@ -3069,7 +3076,7 @@
         hadd: () => {
           const n = v("hn").trim();
           if (n) {
-            S.habits.push({ id: id(), n });
+            S.habits.push({ id: id(), n, auto: 0 });
             save();
             R();
           }
@@ -3082,6 +3089,15 @@
           if (x.trim()) {
             S.habits.find((h) => h.id == i).n = x.trim();
             save();
+          }
+        },
+        hcol: (i, col) => {
+          const h = S.habits.find((x) => x.id == i);
+          if (h) {
+            if (col) h.col = col;
+            else delete h.col;
+            save();
+            R();
           }
         },
         hdel: (i) => {
@@ -3799,6 +3815,10 @@
           T.label = p.ruleId ? p.n : "";
           S.timer = { f: p.f, b: p.b };
           T.left = dur("f");
+          if (p.ruleId) {
+            S.rtl[td() + p.ruleId] = true;
+            delete S.capFail[td() + p.ruleId];
+          }
           save();
           R();
         },
