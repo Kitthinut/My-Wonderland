@@ -21,12 +21,14 @@ Sign in with an email and password to sync your data across devices. No Google s
 
 **Storage housekeeping:** ⚙ → Storage shows the current data size. Old dated entries (notes, habit ticks, meals, money, plans, journals, wins, etc.) are removed oldest-first before the single Firestore document approaches its ~1 MB limit. You can change the MB threshold and run **Clean now** manually.
 
+**Add-on (`addon.js`):** already wired into `index.html` as a `<script src="addon.js"></script>` **after** the main inline script — keep that order when editing. It replaces the theme with pastel purple (non-cursive text uses Athiti for English and Thai; cursive headings keep Dancing Script with Thai glyphs from Athiti), adds the Routine tree and Phone-detox broom furniture — drop `assets/tree.png` and `assets/broom.png` in to replace their drawn versions, as with the other furniture, merges the two journals into **Journal**, renames the manifest corner to **Logs**, adds self-ticking habits and habit links, and adds **⬇ Export all data to Excel** plus a storage warning banner. Upload `addon.js` alongside `index.html`; it is also precached by `sw.js` for offline use.
+
 **Arrange mode:** tap ⚙ → Start arranging. The arrange panel is a movable popup — drag its "🛋 Arrange" header anywhere so it doesn't cover where you want to place things. Tap a furniture to select it. Drag to move; use the editor panel to change its width/height (W/H), toggle the 🔗 lock to keep the aspect ratio, or reset to 1:1. Labels can be nudged with the arrows, resized with A−/A+, given a font, hidden, or reset. All changes save and sync.
 
 **What's in the room:** Calendar (daily schedule, top priorities, appointments, goal, notes + Google Calendar links), habit board with streaks, fridge with meals and water tracking, daily and manifestation journals, money tracker with weekly/monthly/yearly budgets and breakdowns, tasks with priority/urgency/repeat and points/rewards, focus timer with a floating Picture-in-Picture option, YouTube watchlist and music playlists, and a manifest hub (affirmations, guided morning/night prompts, vision goals and a win log).
 
 ## 1. GitHub Pages (hosting)
-1. Create a repo (e.g. `My-Wonderland`) and upload everything in this folder (`index.html`, `manifest.json`, `sw.js`, `icon.svg`, `assets/`).
+1. Create a repo (e.g. `My-Wonderland`) and upload everything in this folder (`index.html`, `addon.js`, `manifest.json`, `sw.js`, `icon.svg`, `assets/`).
 2. Settings → Pages → Build and deployment: choose **GitHub Actions** if you use the config-injection workflow below, or "Deploy from branch" → `main` / root. Your URL will be `https://YOURNAME.github.io/My-Wonderland/`.
 
 ## 2. Firebase project (sync + login)
