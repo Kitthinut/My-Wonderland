@@ -1656,7 +1656,7 @@
             onclick="A.open('mani')"
             role="button"
             tabindex="0"
-            aria-label="Manifest corner"
+            aria-label="Logs"
           >
             <g class="fb">
               <path d="M335 548v26M315 575h40" fill="none" stroke-width="4" />
@@ -1711,7 +1711,7 @@
               "
             />
             <text class="lb" x="337" y="594" text-anchor="middle">
-              Manifest
+              Logs
             </text>
           </g>
         </g>
@@ -1786,6 +1786,8 @@
         presets: [],
         timer: { f: 25, b: 5 },
         storeLimit: 500,
+        zo: [],
+        rb: [],
         t: 0,
       };
       let S = { ...D, ...JSON.parse(localStorage[KEY] || "{}") },
@@ -1822,11 +1824,57 @@
             .then(() => {
               dirty = 0;
               syncState("Synced " + new Date().toLocaleTimeString());
+              flushArchive();
             })
             .catch((e) => {
               console.error("Firebase sync failed:", e);
               syncState("Sync failed: " + e.message);
             });
+        };
+      // ---- archive: entries the size guard removes are first queued, then saved to the account's private
+      // archive in Firebase (users/{uid}/archive), so nothing is ever lost.
+      const AK = KEY + "_arch";
+      const archive = (gone) => {
+          if (!uid || !gone.length) return;
+          const a = {};
+          gone.forEach((g) => {
+            if (g.k !== undefined) (a[g.sec] = a[g.sec] || {})[g.k] = g.v;
+            else (a[g.sec] = a[g.sec] || []).push(g.v);
+          });
+          try {
+            const q = JSON.parse(localStorage[AK] || "[]");
+            q.push({ id: id(), uid, t: Date.now(), a });
+            localStorage[AK] = JSON.stringify(q);
+          } catch (e) {
+            console.error("Archive queue failed:", e);
+          }
+        };
+      let flushing = 0;
+      const flushArchive = async () => {
+          if (!uid || !fb || flushing) return;
+          flushing = 1;
+          try {
+            let q = [];
+            try {
+              q = JSON.parse(localStorage[AK] || "[]");
+            } catch {}
+            const mine = q.filter((x) => x.uid === uid),
+              left = q.filter((x) => x.uid !== uid);
+            for (const x of mine) {
+              try {
+                await fb.s.setDoc(
+                  fb.s.doc(fb.db, "users", uid, "archive", "a" + x.t + x.id),
+                  { t: x.t, json: JSON.stringify(x.a) },
+                );
+              } catch (e) {
+                console.error("Archive upload failed:", e);
+                left.push(x); // keep it and retry on the next sync
+              }
+            }
+            localStorage[AK] = JSON.stringify(left);
+          } finally {
+            flushing = 0;
+          }
         };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
@@ -1834,14 +1882,20 @@
         prune = (target = limitBytes()) => {
           if (bytes() <= target) return 0;
           const items = [],
-            collectDict = (o, keep = 7) => {
+            collectDict = (o, sec, keep = 7) => {
               if (!o) return;
               const ks = Object.keys(o).sort();
               ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) =>
-                items.push({ d: k.slice(0, 10), del: () => delete o[k] }),
+                items.push({
+                  d: k.slice(0, 10),
+                  sec,
+                  k,
+                  v: o[k],
+                  del: () => delete o[k],
+                }),
               );
             },
-            collectArr = (a, dateOf, keep = 7) => {
+            collectArr = (a, sec, dateOf, keep = 7) => {
               if (!a) return;
               [...a]
                 .map((x) => ({ x, d: dateOf(x) || "" }))
@@ -1850,6 +1904,8 @@
                 .forEach((o) =>
                   items.push({
                     d: o.d,
+                    sec,
+                    v: o.x,
                     del: () => {
                       const i = a.indexOf(o.x);
                       if (i >= 0) a.splice(i, 1);
@@ -1857,27 +1913,30 @@
                   }),
                 );
             };
-          collectDict(S.notes);
-          collectDict(S.hl);
-          collectDict(S.water);
-          collectDict(S.focus);
-          collectDict(S.tdn);
-          collectDict(S.plan);
-          collectDict(S.mj);
-          collectArr(S.food, (x) => x.d);
-          collectArr(S.money, (x) => x.d);
-          collectArr(S.doneTasks, (x) => x.completedDate);
-          collectArr(S.wins, (x) => x.d);
-          collectArr(S.books.j, (x) => x.d);
-          collectArr(S.books.m, (x) => x.d);
-          collectArr(S.calRep, (x) => x.from);
+          collectDict(S.notes, "notes");
+          collectDict(S.hl, "hl");
+          collectDict(S.water, "water");
+          collectDict(S.focus, "focus");
+          collectDict(S.tdn, "tdn");
+          collectDict(S.plan, "plan");
+          collectDict(S.mj, "mj");
+          collectArr(S.food, "food", (x) => x.d);
+          collectArr(S.money, "money", (x) => x.d);
+          collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate);
+          collectArr(S.wins, "wins", (x) => x.d);
+          collectArr(S.books.j, "books.j", (x) => x.d);
+          collectArr(S.books.m, "books.m", (x) => x.d);
+          collectArr(S.calRep, "calRep", (x) => x.from);
           items.sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0));
           let n = 0;
+          const gone = [];
           for (const it of items) {
             if (bytes() <= target) break;
+            gone.push(it);
             it.del();
             n++;
           }
+          archive(gone);
           S.lastClean = Date.now();
           return n;
         };
@@ -2025,8 +2084,9 @@
       };
       const ring = (p, c) =>
         `<svg width="34" height="34" viewBox="0 0 36 36" style="flex:none"><circle cx="18" cy="18" r="15" fill="none" stroke="#f1e3e5" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${p * 0.9425} 94.25" transform="rotate(-90 18 18)"/><text x="18" y="21" text-anchor="middle" font-size="9" font-weight="700" fill="#2b1a22">${p}%</text></svg>`;
-      const radial = () => {
-        const H = S.habits;
+      const isAuto = (h) => String(h.id).startsWith("h_"),
+        autoLock = (d) => d >= ago(1); // the add-on recalculates today and yesterday itself
+      const radial = (H = S.habits, auto = 0) => {
         if (!H.length) return "";
         const t = new Date(),
           y = t.getFullYear(),
@@ -2051,7 +2111,7 @@
               tt++;
               if (on) dn++;
             }
-            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? hc(i) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" onclick="A.tick('${k}','${h.id}')"/>`;
+            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? hc(S.habits.indexOf(h)) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" ${auto && autoLock(k) ? "" : `onclick="A.tick('${k}','${h.id}')"`}/>`;
           }
         });
         const R2 = r0 + H.length * sp + 5;
@@ -2062,12 +2122,12 @@
           }
         return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#a8203a">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a dot to tick that day</small>`;
       };
-      const vHab = () =>
-        radial() +
-        `<div class=hgrid>` +
-        (S.habits
-          .map((h, i) => {
-            const p = Math.round(
+      const habCards = (list, empty) =>
+          list
+            .map((h) => {
+            const i = S.habits.indexOf(h),
+              auto = isAuto(h),
+              p = Math.round(
                 (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
               ),
               o = hx == h.id;
@@ -2076,16 +2136,26 @@
             )
               .map(
                 (d) =>
-                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + hc(i) : ""}" onclick="A.tick('${d}','${h.id}')">${d.slice(8)}</a>`,
+                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + hc(i) : ""}" ${auto && autoLock(d) ? "" : `onclick="A.tick('${d}','${h.id}')"`}>${d.slice(8)}</a>`,
               )
               .join(
                 "",
               )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"></div>` : ""}</div>`;
-          })
-          .join("") ||
-          '<p style="grid-column:1/-1">Add your first habit.</p>') +
-        `</div>` +
-        `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div><h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`;
+            })
+            .join("") || `<p style="grid-column:1/-1">${empty}</p>`,
+        vHab = () => {
+          const au = S.habits.filter(isAuto),
+            mn = S.habits.filter((h) => !isAuto(h));
+          return (
+            `<h4>🤖 Automatic habits</h4><small>These tick themselves from your meals, water, focus timer, money, journal and routines (today and yesterday are read-only). Set the rules in Settings → Habit links.</small>` +
+            radial(au, 1) +
+            `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
+            `<h4>✍️ My habits (manual)</h4><small>Tap a day to tick it yourself.</small>` +
+            radial(mn) +
+            `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
+            `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div><h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
+          );
+        };
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
         MI = ["🥐", "🍱", "🍝", "🍪", "🫖"],
@@ -2866,7 +2936,7 @@
             "transform",
             `translate(${b + p[0] + cx - cx * sx} ${c + p[1] + cy - cy * sy}) scale(${sx} ${sy})`,
           );
-          const lab = g.querySelector("text.lb");
+          const lab = g.querySelector("text.lb, text.pc");
           if (lab) {
             const lp = S.labelPos[k] || [0, 0],
               lf = S.labelFont[k];
@@ -2876,6 +2946,46 @@
             lab.style.display = S.labelHide[k] ? "none" : "";
           }
         });
+        applyZ();
+      }
+      // ---- layers: furniture keep their DOM "slots"; we only swap which furniture sits in which slot
+      let zSlots = null,
+        zDef = [];
+      const zWs = () => [...sv.querySelectorAll(".w")],
+        zEl = (k) => zWs().find((w) => w.dataset.k == k),
+        zBuild = () => {
+          const ws = zWs();
+          if (zSlots && zSlots.length == ws.length) return;
+          if (zSlots) zSlots.forEach((m) => m.remove());
+          zSlots = ws.map((w) => {
+            const m = document.createComment("");
+            w.before(m);
+            return m;
+          });
+          zDef = ws.map((w) => w.dataset.k);
+        },
+        zOrder = () => {
+          zBuild();
+          const base = [...new Set(S.zo || [])].filter((k) => zDef.includes(k));
+          return [...base, ...zDef.filter((k) => !base.includes(k))];
+        },
+        overlap = (a, b) => {
+          const r = a.getBoundingClientRect(),
+            q = b.getBoundingClientRect();
+          return r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top;
+        },
+        updZ = () => {
+          const e = $("#zl");
+          if (!e) return;
+          const o = zOrder();
+          e.textContent = selK ? o.indexOf(selK) + 1 + " / " + o.length : "";
+        };
+      function applyZ() {
+        if (!window.zReady) return; // wait until the add-on has inserted its furniture
+        const ord = zOrder(),
+          ws = zWs();
+        if (ws.map((w) => w.dataset.k).join() == ord.join()) return;
+        ord.forEach((k, i) => zSlots[i].after(zEl(k)));
       }
       const pt = (e) => {
         const q = sv.createSVGPoint();
@@ -2910,7 +3020,9 @@
         if (sz) {
           sz.hidden = false;
           sz.dataset.k = k;
-          $("#szn").textContent = g.querySelector("text.lb")?.textContent || k;
+          $("#szn").textContent =
+            g.dataset.n || g.querySelector("text.lb")?.textContent || k;
+          updZ();
           const lf = S.labelFont[k];
           if ($("#lf")) $("#lf").value = lf?.f || "Dancing Script";
           updateHide();
@@ -2981,7 +3093,7 @@
                 timer: () => show("⏱ Focus timer", vTimer),
                 mani: () => {
                   md = td();
-                  show("✨ Manifest corner", vMani);
+                  show("📚 Logs", vMani);
                 },
                 tv: () => show("📺 Watchlist", vTV),
                 radio: () => show("📻 Radio", vRadio),
@@ -3332,7 +3444,7 @@
             pt = 10 + t.ef * 5,
             completedAt = Date.now(),
             completedDate = td();
-          S.doneTasks = recentDone();
+          S.doneTasks = S.doneTasks || []; // keep the full history (the size guard trims the oldest only when needed)
           S.doneTasks.push({
             cid: id(),
             task: { ...t },
@@ -3624,7 +3736,9 @@
         },
         fontL: (d) => {
           if (!selK) return alert("Tap a furniture first.");
-          const f = S.labelFont[selK] || { s: 17, f: "Dancing Script" };
+          const f =
+            S.labelFont[selK] ||
+            (selK == "trpct" ? { s: 10 } : { s: 17, f: "Dancing Script" });
           f.s = Math.max(9, Math.min(40, f.s + d));
           S.labelFont[selK] = f;
           applyPos();
@@ -3632,7 +3746,7 @@
         },
         fontF: (f) => {
           if (!selK) return alert("Tap a furniture first.");
-          const o = S.labelFont[selK] || { s: 17 };
+          const o = S.labelFont[selK] || { s: selK == "trpct" ? 10 : 17 };
           S.labelFont[selK] = { ...o, f };
           applyPos();
           save();
@@ -3651,6 +3765,34 @@
           S.labelHide[selK] = !S.labelHide[selK];
           applyPos();
           updateHide();
+          save();
+        },
+        zmove: (d) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const o = zOrder(),
+            i = o.indexOf(selK);
+          if (i < 0) return;
+          let j;
+          if (d == "top") j = o.length - 1;
+          else if (d == "bot") j = 0;
+          else {
+            // step to just past the next furniture it actually overlaps, so a tap always changes what you see
+            const me = zEl(selK);
+            j = i + d;
+            while (j >= 0 && j < o.length && !overlap(me, zEl(o[j]))) j += d;
+            j = Math.max(0, Math.min(o.length - 1, j));
+          }
+          o.splice(i, 1);
+          o.splice(j, 0, selK);
+          S.zo = o;
+          applyZ();
+          updZ();
+          save();
+        },
+        zreset: () => {
+          S.zo = [];
+          applyZ();
+          updZ();
           save();
         },
         rlay: () => {
@@ -4002,6 +4144,16 @@
           </button>
           <button id="lk" class="s" onclick="A.lockToggle()">🔗 Free</button>
           <button class="s" onclick="A.rsize()">1:1</button>
+        </div>
+        <div>
+          Layer <b id="zl"></b>
+          <button class="s" onclick="A.zmove('top')">⤒ Front</button
+          ><button class="s" onclick="A.zmove(1)" aria-label="Forward one">
+            ↑</button
+          ><button class="s" onclick="A.zmove(-1)" aria-label="Back one">
+            ↓</button
+          ><button class="s" onclick="A.zmove('bot')">⤓ Back</button>
+          <button class="s" onclick="A.zreset()">↺ layers</button>
         </div>
         <div>
           Label

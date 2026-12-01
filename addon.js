@@ -84,14 +84,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   sv.querySelector("g[stroke-width='2.5']").insertAdjacentHTML(
     "beforeend",
     `
-<g class="w" data-k="tree" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Routine tree"><g class="fb" id="trb"></g><image href="assets/tree.png" x="304" y="368" width="68" height="104" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/><text id="trp" x="338" y="506" text-anchor="middle" font-size="10" fill="#fff" stroke="none" opacity=".85"></text><text class="lb" x="338" y="488" text-anchor="middle">Routine</text></g></g>
+<g class="w" data-k="tree" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Routine tree"><g class="fb" id="trb"></g><image href="assets/tree.png" x="304" y="368" width="68" height="104" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/><text class="lb" x="338" y="488" text-anchor="middle">Routine</text></g></g>
+<g class="w" data-k="trpct" data-n="Tree %" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Tree growth percentage"><rect x="308" y="493" width="60" height="19" rx="6" fill="transparent" stroke="none"/><text id="trp" class="pc" x="338" y="506" text-anchor="middle" font-size="10" fill="#fff" stroke="none" opacity=".85"></text></g></g>
 <g class="w" data-k="det" data-b="0 0"><g class="f" onclick="A.open('det')" role="button" tabindex="0" aria-label="Phone detox broom"><g class="fb"><path d="M72 390L58 448" stroke="#c9904f" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M46 446h24l10 26H38z" fill="#ffd36b"/><path d="M50 456l-4 16M58 456l-2 16M66 456v16M74 456l3 16" fill="none" stroke="#c9a03a" stroke-width="1.5"/><rect x="45" y="443" width="26" height="6" rx="3" fill="#ff7fae"/><use href="#h" x="52" y="406" fill="#ff7fae" stroke="none"/></g><image href="assets/broom.png" x="26" y="384" width="64" height="92" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/><text class="lb" x="58" y="488" text-anchor="middle">Detox</text></g></g>`,
   );
-  ["tree", "det"].forEach((k) => {
+  ["tree", "det", "trpct"].forEach((k) => {
     const g = sv.querySelector(`.w[data-k=${k}]`),
       b = g.getBBox();
     centers.set(k, [b.x + b.width / 2, b.y + b.height / 2]);
   });
+  window.zReady = 1; // all furniture now exist, so layer order can be applied
   applyPos();
   document
     .querySelectorAll(".f")
@@ -243,8 +245,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   };
 
   /* ================= TREE ================= */
+  const bItems = () =>
+    (S.rb || []).filter((b) => b.c !== 0).flatMap((b) => b.it || []);
   const prog = () => {
-    const a = [...S.rt.m, ...S.rt.n, ...S.rt.o];
+    const a = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()];
     return a.length ? a.filter((x) => rtOn(x.id)).length / a.length : 0;
   };
   const OFF = [
@@ -291,15 +295,15 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       )
       .join("") +
     `<div class=row><input id=ra_${k} placeholder="Add…" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
-  const vTree = () => {
+  const vMain = () => {
     const p = prog(),
-      all = [...S.rt.m, ...S.rt.n, ...S.rt.o],
+      all = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()],
       dn = all.filter((x) => rtOn(x.id)).length,
       rl = S.rules
         .filter((r) => r.d == td())
         .sort((a, b) => (a.h < b.h ? -1 : 1));
     return (
-      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>📏 Rules · fixed-time tasks for ${td()}</b>` +
+      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically. Branches (tabs above) count toward growth too unless you switch that off in the branch.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>📏 Rules · fixed-time tasks for ${td()}</b>` +
       (rl
         .map(
           (r) =>
@@ -309,6 +313,133 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       `<div class=row><input id=rrt placeholder="Task"><input id=rrh type=time value="09:00" style="max-width:120px"><button class=s onclick="RT.radd()">＋</button></div><small>Each rule is also written into today's calendar schedule.</small></div></div>`
     );
   };
+
+  /* ================= TREE BRANCHES (extra routine lists) ================= */
+  let tb = null; // null = main tree, "+" = new-branch form, otherwise a branch id
+  const rbs = () => (S.rb = S.rb || []),
+    bdone = (b) => (b.it || []).filter((x) => rtOn(x.id)).length,
+    BPRE = ["💪 Workout", "🥗 Food", "🧴 Skincare", "🧹 Chores", "🧘 Wellness", "📚 Study"],
+    btabs = () =>
+      `<div class=wk style="flex-wrap:wrap"><a class="${!tb ? "on" : ""}" style="flex:1 1 auto;padding:6px 10px" onclick="RB.go(0)">🌳 Main</a>${rbs()
+        .map(
+          (b) =>
+            `<a class="${tb == b.id ? "on" : ""}" style="flex:1 1 auto;padding:6px 10px" onclick="RB.go('${b.id}')">${esc(b.n)}<small>${bdone(b)}/${(b.it || []).length}</small></a>`,
+        )
+        .join("")}<a class="${tb == "+" ? "on" : ""}" style="flex:0 0 auto;padding:6px 10px" onclick="RB.newb()">＋ Branch</a></div>`,
+    vNewB = () =>
+      `<div class=card><b>🌿 New branch</b><small>A branch is its own little routine list, like a workout or food routine.</small><div class=row><input id=rbn placeholder="Branch name, e.g. 💪 Workout" onkeydown="event.key=='Enter'&&RB.mk()"><button class=s onclick="RB.mk()">Create</button></div><div class=chips>${BPRE.map((n) => `<button onclick="RB.mk('${n}')">${n}</button>`).join("")}</div></div>`,
+    vBranch = (b) => {
+      const it = b.it || [],
+        n = it.length,
+        dn = bdone(b),
+        i0 = rbs().indexOf(b);
+      return (
+        `<div class=sum><span>${esc(b.n)}<br><b>${n ? Math.round((dn / n) * 100) : 0}%</b></span><span>Done today<br><b>${dn}/${n}</b></span></div><div class=bar><i style="width:${n ? (dn / n) * 100 : 0}%"></i></div><small>Ticks reset every day. Edit any item by typing in it.</small><div class=card>` +
+        (it
+          .map(
+            (x, j) =>
+              `<div class=row style="justify-content:flex-start;gap:4px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><input style="flex:1;min-width:0;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}" value="${esc(x.t)}" onchange="RB.set('${b.id}','${x.id}',this.value)"><button class=s ${j ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',-1)" aria-label="Move up">↑</button><button class=s ${j < n - 1 ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',1)" aria-label="Move down">↓</button><button class=s onclick="RB.idel('${b.id}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
+          )
+          .join("") || "<p>Nothing here yet. Add your first item below.</p>") +
+        `<div class=row><input id=rbi_${b.id} placeholder="Add an item…" onkeydown="event.key=='Enter'&&RB.add('${b.id}')"><button class=s onclick="RB.add('${b.id}')">＋</button></div></div>` +
+        `<div class=card><b>⚙ Branch settings</b><div class=row><input value="${esc(b.n)}" onchange="RB.ren('${b.id}',this.value)"></div><label class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${b.c !== 0 ? "checked" : ""} onchange="RB.cnt('${b.id}')"> Counts toward tree growth</label><div class=row><span><button class=s ${i0 ? "" : "disabled"} onclick="RB.mv('${b.id}',-1)">◀ Move left</button> <button class=s ${i0 < rbs().length - 1 ? "" : "disabled"} onclick="RB.mv('${b.id}',1)">Move right ▶</button></span><button class=s onclick="RB.del('${b.id}')">${dc == b.id ? "Delete branch?" : "🗑 Delete branch"}</button></div></div>`
+      );
+    },
+    vTree = () => {
+      const b = tb && tb != "+" ? rbs().find((x) => x.id == tb) : null;
+      if (tb && tb != "+" && !b) tb = null; // branch was deleted (maybe on another device)
+      return btabs() + (tb == "+" ? vNewB() : b ? vBranch(b) : vMain());
+    };
+  const mvIn = (arr, i, d) => {
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= arr.length) return;
+    arr.splice(j, 0, arr.splice(i, 1)[0]);
+  };
+  window.RB = {
+    go: (k) => {
+      tb = k || null;
+      dc = null;
+      R();
+    },
+    newb: () => {
+      tb = "+";
+      R();
+    },
+    mk: (name) => {
+      const n = (name || (document.getElementById("rbn") || {}).value || "").trim();
+      if (!n) return;
+      const b = { id: id(), n, c: 1, it: [] };
+      rbs().push(b);
+      tb = b.id;
+      save();
+      R();
+    },
+    ren: (bi, x) => {
+      const b = rbs().find((y) => y.id == bi);
+      if (b && x.trim()) {
+        b.n = x.trim();
+        save();
+        R();
+      }
+    },
+    cnt: (bi) => {
+      const b = rbs().find((y) => y.id == bi);
+      if (!b) return;
+      b.c = b.c === 0 ? 1 : 0;
+      save();
+      R();
+      drawTree();
+    },
+    mv: (bi, d) => {
+      mvIn(rbs(), rbs().findIndex((y) => y.id == bi), d);
+      save();
+      R();
+    },
+    del: (bi) => {
+      if (sure(bi)) {
+        S.rb = rbs().filter((y) => y.id != bi);
+        tb = null;
+        save();
+        R();
+        drawTree();
+      }
+    },
+    add: (bi) => {
+      const b = rbs().find((y) => y.id == bi),
+        e = document.getElementById("rbi_" + bi),
+        t = e && e.value.trim();
+      if (!b || !t) return;
+      (b.it = b.it || []).push({ id: id(), t });
+      save();
+      R();
+      drawTree();
+    },
+    set: (bi, ii, x) => {
+      const b = rbs().find((y) => y.id == bi),
+        o = b && (b.it || []).find((y) => y.id == ii);
+      if (o && x.trim()) {
+        o.t = x.trim();
+        save();
+      }
+    },
+    imv: (bi, ii, d) => {
+      const b = rbs().find((y) => y.id == bi);
+      if (!b) return;
+      mvIn(b.it, b.it.findIndex((y) => y.id == ii), d);
+      save();
+      R();
+    },
+    idel: (bi, ii) => {
+      const b = rbs().find((y) => y.id == bi);
+      if (b && sure(ii)) {
+        b.it = b.it.filter((y) => y.id != ii);
+        save();
+        R();
+        drawTree();
+      }
+    },
+  };
+
   window.RT = {
     tk: (i) => {
       S.rtl[td() + i] = !S.rtl[td() + i];
@@ -641,7 +772,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 
   /* ================= SETTINGS EXTRAS, EXPORT, CLEAN ================= */
   const vLinks = () =>
-    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal and routines. Today's “under budget” habit ticks after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button>`;
+    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal and routines. Today's “under budget” habit ticks after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button><button class=s style="margin-top:6px" onclick="LK.arch()">🗄 Download archived history (.json)</button><small>When your data gets too big, the oldest days are saved to a private archive in your account (sign-in needed) before they are removed from the app.</small>`;
   const flat = (o, p) =>
     Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [p + k, x]));
   const lib = () =>
@@ -806,6 +937,29 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   }
   let dis = 0;
   window.LK = {
+    arch: async () => {
+      if (!uid || !fb) return alert("Sign in first to download your archive.");
+      try {
+        await flushArchive();
+        const snap = await fb.s.getDocs(
+            fb.s.collection(fb.db, "users", uid, "archive"),
+          ),
+          chunks = snap.docs
+            .map((d) => ({ saved: new Date(d.data().t).toISOString(), data: JSON.parse(d.data().json || "{}") }))
+            .sort((p, q) => (p.saved < q.saved ? -1 : 1));
+        if (!chunks.length) return alert("Nothing has been archived yet.");
+        const u = URL.createObjectURL(
+            new Blob([JSON.stringify({ account: acct, chunks }, null, 1)], { type: "application/json" }),
+          ),
+          l = document.createElement("a");
+        l.href = u;
+        l.download = "wonderland-archive-" + td() + ".json";
+        l.click();
+        setTimeout(() => URL.revokeObjectURL(u), 3000);
+      } catch (e) {
+        alert("Could not read the archive: " + e.message);
+      }
+    },
     save: () => {
       S.link = { bud: +v("lkb") || 0, focus: Math.max(1, +v("lkf") || 2) };
       save();
@@ -849,12 +1003,19 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     if (k == "book") jd = td();
     return show(...x);
   };
+  const pctMig = () => {
+    if (S.pctm) return;
+    S.pctm = 1;
+    if (S.pos?.tree && !S.pos.trpct) S.pos.trpct = [...S.pos.tree];
+  };
   window.guard = () => {
     try {
+      pctMig();
       seed();
       syncH();
       drawTree();
       banner();
+      applyPos();
     } catch (e) {
       console.log(e);
     }
