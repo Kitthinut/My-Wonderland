@@ -38,6 +38,15 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .f text.lb{fill:#3a2f7a!important}
 .bar i,.chips button{background:#ffc94d}.chips button.on,button.on{background:var(--r);color:#fff;border-color:var(--r)}
 .rt{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rt .full{grid-column:1/-1}
+.rt-item{display:grid;gap:4px;padding:5px 0;border-bottom:1px solid #e4d9ff}
+.rt-line{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;min-width:0}
+.rt-line input[type=checkbox]{width:18px;height:18px;margin:0;padding:0}
+.rt-line .rt-name{min-width:0;margin:0;line-height:1.3;overflow-wrap:anywhere}
+.rt-item details{margin-left:28px}
+.rt-item details textarea{margin:4px 0 0;min-height:54px}
+.rt-add{margin-top:8px}
+.rt-add input{flex:1}
+.rt-add button{flex:none}
 .pt{width:100%;border-collapse:collapse}.pt td,.pt th{border:1px solid var(--p);padding:4px 6px;text-align:left}
 .star{color:#ffb400;letter-spacing:1px}
 #sg{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;background:#fff3c4;border:2px solid #ffc94d;border-radius:16px;padding:8px 12px;font-size:13px;color:#2f2a5a}
@@ -291,10 +300,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     S.rt[k]
       .map(
         (x) =>
-          `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><input type=time aria-label="Finish by" value="${esc(x.time || "")}" style="width:112px;flex:none;margin:0;padding:5px" onchange="RT.time('${k}','${x.id}',this.value)"><span style="flex:1;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
+          `<div class=rt-item><div class=rt-line><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div><details ${x.no ? "open" : ""}><summary>📝 Notes (optional)</summary><textarea rows=2 placeholder="Optional note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details></div>`,
       )
       .join("") +
-    `<div class=row><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><input id=ra_time_${k} type=time aria-label="Finish by" style="max-width:120px"><button class=s onclick="RT.add('${k}')">＋</button></div><small>Set a finish-by time for each task.</small></div>`;
+    `<div class="row rt-add"><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
   const vMain = () => {
     const p = prog(),
       all = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()],
@@ -338,7 +347,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         (it
           .map(
             (x, j) =>
-              `<div class=row style="justify-content:flex-start;gap:4px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><input style="flex:1;min-width:0;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}" value="${esc(x.t)}" onchange="RB.set('${b.id}','${x.id}',this.value)"><button class=s ${j ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',-1)" aria-label="Move up">↑</button><button class=s ${j < n - 1 ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',1)" aria-label="Move down">↓</button><button class=s onclick="RB.idel('${b.id}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
+            `<div class=rt-item><div class=rt-line><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><input class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}" value="${esc(x.t)}" onchange="RB.set('${b.id}','${x.id}',this.value)"><span><button class=s ${j ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',-1)" aria-label="Move up">↑</button><button class=s ${j < n - 1 ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',1)" aria-label="Move down">↓</button><button class=s onclick="RB.idel('${b.id}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></span></div><details ${x.no ? "open" : ""}><summary>📝 Notes (optional)</summary><textarea rows=2 placeholder="Optional note" onchange="RT.bnote('${b.id}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details></div>`,
           )
           .join("") || "<p>Nothing here yet. Add your first item below.</p>") +
         `<div class=row><input id=rbi_${b.id} placeholder="Add an item…" onkeydown="event.key=='Enter'&&RB.add('${b.id}')"><button class=s onclick="RB.add('${b.id}')">＋</button></div></div>` +
@@ -449,17 +458,28 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       drawTree();
     },
     add: (k) => {
-      const t = $("#ra_" + k).value.trim(), time = $("#ra_time_" + k)?.value || "";
+      const t = $("#ra_" + k).value.trim();
       if (t) {
-        S.rt[k].push({ id: id(), t, time });
+        S.rt[k].push({ id: id(), t });
         save();
         R();
         drawTree();
       }
     },
-    time: (k, i, time) => {
+    note: (k, i, no) => {
       const item = S.rt[k].find((x) => x.id == i);
-      if (item) { item.time = time || ""; save(); }
+      if (item) {
+        item.no = no;
+        save();
+      }
+    },
+    bnote: (bi, ii, no) => {
+      const b = rbs().find((x) => x.id == bi),
+        item = b && (b.it || []).find((x) => x.id == ii);
+      if (item) {
+        item.no = no;
+        save();
+      }
     },
     del: (k, i) => {
       if (sure(i)) {
@@ -491,6 +511,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 
   /* ================= PHONE DETOX (BROOM) ================= */
   let pe = 0,
+    prioritySort = "manual",
     de = null;
   const tcol = (t) =>
     ({
@@ -518,21 +539,31 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       `</div>`
     );
   };
-  const vDet = () =>
-    `<div class=row><h4 style="margin:0">⭐ Priorities</h4><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></div><div class=sc><table class=pt><tr><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? "<th></th>" : ""}</tr>` +
-    S.pri
-      .map((p) =>
-        pe
-          ? `<tr><td><select onchange="DX.ps('${p.id}','s',+this.value)">${[1, 2, 3, 4, 5].map((n) => `<option ${n == p.s ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><input value="${esc(p.f)}" onchange="DX.ps('${p.id}','f',this.value)"></td><td><input value="${esc(p.i)}" onchange="DX.ps('${p.id}','i',this.value)"></td><td><button class=s onclick="DX.pdel('${p.id}')">${dc == p.id ? "?" : "✕"}</button></td></tr>`
-          : `<tr><td class=star>${"★".repeat(p.s)}</td><td>${esc(p.f)}</td><td>${esc(p.i)}</td></tr>`,
-      )
-      .join("") +
-    `</table></div>` +
-    (pe
-      ? `<div class=row><button class=s onclick="DX.padd()">＋ Add priority</button></div>`
-      : "") +
-    `<div class=row><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><button onclick="DX.add()">＋ New</button></div><div class=gal>${S.det.map(dcard).join("")}</div>` +
-    (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>");
+  const vDet = () => {
+    const priorities = [...S.pri].sort((a, b) => {
+      const manualOrder = S.pri.indexOf(a) - S.pri.indexOf(b);
+      if (prioritySort == "low") return a.s - b.s || manualOrder;
+      if (prioritySort == "high") return b.s - a.s || manualOrder;
+      return manualOrder;
+    });
+    return (
+      `<div class=row style="flex-wrap:wrap"><h4 style="margin:0">⭐ Priorities</h4><label class=fl style="display:flex;align-items:center;gap:6px">Sort<select style="width:auto;flex:none;margin:0;padding:5px" onchange="DX.psort(this.value)"><option value=manual ${prioritySort == "manual" ? "selected" : ""}>Manual order</option><option value=low ${prioritySort == "low" ? "selected" : ""}>Low to high</option><option value=high ${prioritySort == "high" ? "selected" : ""}>High to low</option></select></label><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></div><div class=sc><table class=pt><tr><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? `${prioritySort == "manual" ? "<th>Order</th>" : ""}<th></th>` : ""}</tr>` +
+      priorities
+        .map((p) => {
+          const i = S.pri.indexOf(p);
+          return pe
+            ? `<tr><td><select onchange="DX.ps('${p.id}','s',+this.value)">${[1, 2, 3, 4, 5].map((n) => `<option ${n == p.s ? "selected" : ""}>${n}</option>`).join("")}</select></td><td><input value="${esc(p.f)}" onchange="DX.ps('${p.id}','f',this.value)"></td><td><input value="${esc(p.i)}" onchange="DX.ps('${p.id}','i',this.value)"></td>${prioritySort == "manual" ? `<td><button class=s ${i ? "" : "disabled"} onclick="DX.pmove('${p.id}',-1)" aria-label="Move priority up">↑</button><button class=s ${i < S.pri.length - 1 ? "" : "disabled"} onclick="DX.pmove('${p.id}',1)" aria-label="Move priority down">↓</button></td>` : ""}<td><button class=s onclick="DX.pdel('${p.id}')">${dc == p.id ? "?" : "✕"}</button></td></tr>`
+            : `<tr><td class=star>${"★".repeat(p.s)}</td><td>${esc(p.f)}</td><td>${esc(p.i)}</td></tr>`;
+        })
+        .join("") +
+      `</table></div>` +
+      (pe
+        ? `<div class=row><button class=s onclick="DX.padd()">＋ Add priority</button></div>`
+        : "") +
+      `<div class=row><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><button onclick="DX.add()">＋ New</button></div><div class=gal>${S.det.map(dcard).join("")}</div>` +
+      (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>")
+    );
+  };
   window.DX = {
     pe: () => {
       pe = !pe;
@@ -540,6 +571,20 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     },
     ps: (i, f, x) => {
       S.pri.find((p) => p.id == i)[f] = x;
+      save();
+      R();
+    },
+    psort: (x) => {
+      if (!["manual", "low", "high"].includes(x)) return;
+      prioritySort = x;
+      R();
+    },
+    pmove: (i, d) => {
+      if (prioritySort != "manual") return;
+      const from = S.pri.findIndex((p) => p.id == i),
+        to = from + d;
+      if (from < 0 || to < 0 || to >= S.pri.length) return;
+      S.pri.splice(to, 0, S.pri.splice(from, 1)[0]);
       save();
       R();
     },

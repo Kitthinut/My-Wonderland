@@ -1008,6 +1008,19 @@
         border-radius: 5px;
         font-size: 8px;
       }
+      .hc .ed label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .hc .ed input[type="color"] {
+        width: 42px;
+        height: 34px;
+        padding: 3px;
+        margin: 0;
+        cursor: pointer;
+      }
       .hc .row {
         margin: 0;
       }
@@ -2078,7 +2091,8 @@
           "#7b5ea7",
           "#d6609a",
         ],
-        hc = (i) => HC[i % 7],
+        hc = (i, h) =>
+          h && /^#[0-9a-f]{6}$/i.test(h.c) ? h.c : HC[i % HC.length],
         f1 = (x) => x.toFixed(1);
       const streak = (h) => {
         let n = 0;
@@ -2098,9 +2112,9 @@
           y = t.getFullYear(),
           m = t.getMonth(),
           n = new Date(y, m + 1, 0).getDate(),
-          sp = Math.min(16, 140 / H.length),
+          sp = Math.min(12, 120 / H.length),
           r0 = 34,
-          Rm = r0 + H.length * sp + 16,
+          Rm = r0 + H.length * sp + 11,
           W = Math.round(Math.min(230, Math.max(150, Rm * 1.5))),
           s = W / (2 * Rm),
           fs = f1(9 / s);
@@ -2117,10 +2131,10 @@
               tt++;
               if (on) dn++;
             }
-            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? hc(S.habits.indexOf(h)) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" ${auto && autoLock(k) ? "" : `onclick="A.tick('${k}','${h.id}')"`}/>`;
+            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(Math.min(sp * 0.32, 2.5))}" fill="${on ? hc(S.habits.indexOf(h), h) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" ${auto && autoLock(k) ? "" : `onclick="A.tick('${k}','${h.id}')"`}/>`;
           }
         });
-        const R2 = r0 + H.length * sp + 5;
+        const R2 = r0 + H.length * sp + 4;
         for (let d = 1; d <= n; d++)
           if (d == 1 || d % 5 == 0) {
             const a = ((d - 1) / n) * 6.2832 - 1.5708;
@@ -2133,33 +2147,35 @@
             .map((h) => {
             const i = S.habits.indexOf(h),
               auto = isAuto(h),
+              c = hc(i, h),
               p = Math.round(
                 (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
               ),
               o = hx == h.id;
-            return `<div class="card hc ${o ? "wide" : ""}"><div class=hh>${ring(p, hc(i))}<b>${esc(h.n)}</b></div><div class=dots>${last(
+            return `<div class="card hc ${o ? "wide" : ""}"><div class=hh>${ring(p, c)}<b>${esc(h.n)}</b></div><div class=dots>${last(
               7,
             )
               .map(
                 (d) =>
-                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + hc(i) : ""}" ${auto && autoLock(d) ? "" : `onclick="A.tick('${d}','${h.id}')"`}>${d.slice(8)}</a>`,
+                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + c : ""}" ${auto && autoLock(d) ? "" : `onclick="A.tick('${d}','${h.id}')"`}>${d.slice(8)}</a>`,
               )
               .join(
                 "",
-              )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"></div>` : ""}</div>`;
+              )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
             })
             .join("") || `<p style="grid-column:1/-1">${empty}</p>`,
         vHab = () => {
           const au = S.habits.filter(isAuto),
             mn = S.habits.filter((h) => !isAuto(h));
           return (
-            `<h4>🤖 Automatic habits</h4><small>These tick themselves from your meals, water, focus timer, money, journal and routines (today and yesterday are read-only). Set the rules in Settings → Habit links.</small>` +
-            radial(au, 1) +
-            `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
             `<h4>✍️ My habits (manual)</h4><small>Tap a day to tick it yourself.</small>` +
             radial(mn) +
             `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
-            `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div><h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
+            `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div>` +
+            `<h4>🤖 Automatic habits</h4><small>These tick themselves from your meals, water, focus timer, money, journal and routines (today and yesterday are read-only). Set the rules in Settings → Habit links.</small>` +
+            radial(au, 1) +
+            `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
+            `<h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
           );
         };
       // ---------- food
@@ -2601,7 +2617,7 @@
         dur = (k) => Math.max(1, +(S.timer?.[k] || (k == "f" ? 25 : 5))) * 60;
       let T = { m: "f", left: dur("f"), run: 0, end: 0, iv: 0 },
         ac = null;
-      const chime = () => {
+      const oscillatorChime = () => {
         try {
           const C = window.AudioContext || window.webkitAudioContext;
           if (!C) return;
@@ -2623,6 +2639,10 @@
             o.stop(t + 0.2);
           });
         } catch {}
+      };
+      const chime = () => {
+        const audio = new Audio("notify.mp3");
+        audio.play().catch(oscillatorChime);
       };
       const notify = (body) => {
         if (
@@ -3216,6 +3236,13 @@
             S.habits.find((h) => h.id == i).n = x.trim();
             save();
           }
+        },
+        hcolor: (i, x) => {
+          const h = S.habits.find((item) => item.id == i);
+          if (!h || !/^#[0-9a-f]{6}$/i.test(x)) return;
+          h.c = x;
+          save();
+          R();
         },
         hdel: (i) => {
           if (sure(i)) {
