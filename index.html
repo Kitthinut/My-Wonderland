@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
-    <meta name="theme-color" content="#8f6fe0" />
+    <meta name="theme-color" content="#a8203a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="manifest.json" />
     <link rel="apple-touch-icon" href="icon.svg" />
@@ -19,19 +19,19 @@
     <title>Heartslabyul Room</title>
     <style>
       :root {
-        --r: #8f6fe0;
-        --c: #f6f1ff;
-        --g: #ffc94d;
-        --ok: #3f9c72;
-        --k: #2f2a5a;
-        --p: #ffd9ec;
+        --r: #a8203a;
+        --c: #fff3e0;
+        --g: #d9a93b;
+        --ok: #3a7d55;
+        --k: #2b1a22;
+        --p: #f6d5d9;
       }
       * {
         box-sizing: border-box;
       }
       body {
         margin: 0;
-        background: #241d4f;
+        background: #2b1218;
         color: var(--k);
         font:
           14px/1.45 Mali,
@@ -72,7 +72,7 @@
           Mali,
           "Brush Script MT",
           cursive;
-        color: #ffe38f;
+        color: #e8c36a;
         margin: 0;
       }
       body > svg {
@@ -100,7 +100,7 @@
       #m {
         position: fixed;
         inset: 0;
-        background: #241d4f99;
+        background: #2b1a2299;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -380,9 +380,9 @@
         box-shadow: inset 0 0 0 2px #d9a93b66;
       }
       header button {
-        background: #352b72;
-        color: #ffe38f;
-        border-color: #ffc94d;
+        background: #1b0d12;
+        color: #e8c36a;
+        border-color: #d9a93b;
       }
       .gal {
         display: grid;
@@ -497,9 +497,9 @@
       .lv {
         position: relative;
         overflow: hidden;
-        background: #352b72;
-        color: #ffe38f;
-        border: 2px solid #ffc94d;
+        background: #1b0d12;
+        color: #e8c36a;
+        border: 2px solid #d9a93b;
         border-radius: 12px;
         padding: 4px 12px;
         font-weight: 700;
@@ -509,7 +509,7 @@
         left: 0;
         bottom: 0;
         height: 3px;
-        background: #ffe38f;
+        background: #e8c36a;
       }
       .arr .w {
         cursor: move;
@@ -669,8 +669,8 @@
         width: 22px;
         height: 22px;
         border-radius: 50%;
-        background: #ffc94d;
-        color: #241d4f;
+        background: #d9a93b;
+        color: #1b0d12;
         overflow: hidden;
         margin-right: 6px;
         vertical-align: middle;
@@ -694,8 +694,8 @@
         top: 0;
         width: calc(100% - 24px);
         max-width: 520px;
-        background: var(--c);
-        border: 2px solid #c9b6ff;
+        background: #fff3e0;
+        border: 2px solid #d9a93b;
         border-radius: 14px;
         padding: 6px;
         z-index: 10;
@@ -734,7 +734,7 @@
       }
       #sz {
         background: #fff;
-        border: 1px dashed #c9b6ff;
+        border: 1px dashed #d9a93b;
         border-radius: 10px;
         padding: 5px;
         display: flex;
@@ -932,7 +932,7 @@
       .pl .row input[type="checkbox"] {
         width: 14px;
         height: 14px;
-        accent-color: #8f6fe0;
+        accent-color: #a8203a;
         flex: none;
       }
       .pl .row input:not([type="checkbox"]) {
@@ -971,68 +971,48 @@
       .pl .ph span:last-child {
         letter-spacing: 0;
       }
-      /* Phone-friendly 2-column habit grid with hold-to-reorder */
       .hgrid {
         display: grid;
-        grid-template-columns: repeat(2, 1fr);
-        gap: 10px;
-        margin: 10px 0;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: 8px;
+        margin: 8px 0;
       }
       .hc {
         margin: 0;
-        padding: 11px;
-        user-select: none;
-        touch-action: pan-y;
-        transition:
-          transform 0.15s,
-          box-shadow 0.15s,
-          border-color 0.15s;
-      }
-      .hc.dragging {
-        opacity: 0.88;
-        transform: scale(1.03);
-        box-shadow: 0 8px 20px #241d4f44;
-        border-color: var(--r);
-        z-index: 2;
-      }
-      .hc.drop-target {
-        border: 2px dashed var(--r);
-        background: #f0e8ff;
+        padding: 8px;
       }
       .hh {
         display: flex;
-        gap: 8px;
-        align-items: center;
+        gap: 6px;
+        align-items: flex-start;
       }
       .hh b {
         flex: 1;
-        font-size: 14px;
-        line-height: 1.3;
+        font-size: 13px;
+        line-height: 1.25;
         word-break: break-word;
+        padding-top: 2px;
       }
       .hc .dots {
-        display: grid;
-        grid-template-columns: repeat(7, 1fr);
-        gap: 3px;
-        margin: 8px 0;
+        gap: 2px;
+        margin: 6px 0;
       }
       .hc .dots a {
-        width: 100%;
-        height: 24px;
-        border-radius: 7px;
-        font-size: 10px;
-        font-weight: 700;
+        width: 17px;
+        height: 17px;
+        border-radius: 5px;
+        font-size: 8px;
       }
       .hc .row {
         margin: 0;
       }
       .hc small {
-        font-size: 12px;
+        font-size: 11px;
       }
       .hc button.s {
-        min-width: 30px;
-        min-height: 30px;
-        padding: 0 6px;
+        min-width: 26px;
+        min-height: 26px;
+        padding: 0 4px;
         margin-left: 2px;
       }
       .hc.wide {
@@ -1805,7 +1785,7 @@
         calRep: [],
         presets: [],
         timer: { f: 25, b: 5 },
-        storeLimit: 1024,
+        storeLimit: 500,
         t: 0,
       };
       let S = { ...D, ...JSON.parse(localStorage[KEY] || "{}") },
@@ -1850,8 +1830,7 @@
         };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
-        limitBytes = () =>
-          Math.min((+S.storeLimit || 1024) * 1048576, 1024 * 1048576),
+        limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
         prune = (target = limitBytes()) => {
           if (bytes() <= target) return 0;
           const items = [],
@@ -1928,9 +1907,9 @@
       let cm = new Date(),
         cd = td();
       const hrl = (h) => {
-          const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
-          return `${f(h)} – ${f(h + 1)}`;
-        },
+        const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
+        return `${f(h)} – ${f(h + 1)}`;
+      },
         HRS = [...Array(24)].map((_, i) => i),
         REPS = ["none", "daily", "weekly", "monthly"],
         RLB = {
@@ -2013,11 +1992,9 @@
 <h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
         );
       };
-      // ---------- habits (2 sections: manual on top + auto-detect below, custom colors, hold-to-reorder)
+      // ---------- habits
       let hx = null,
-        dc = null,
-        hDragIdx = null,
-        hHoldTm = null;
+        dc = null;
       const sure = (i) => {
         if (dc != i) {
           dc = i;
@@ -2036,7 +2013,7 @@
           "#7b5ea7",
           "#d6609a",
         ],
-        hc = (h, i) => h?.col || HC[i % 7],
+        hc = (i) => HC[i % 7],
         f1 = (x) => x.toFixed(1);
       const streak = (h) => {
         let n = 0;
@@ -2047,7 +2024,7 @@
         return n;
       };
       const ring = (p, c) =>
-        `<svg width="36" height="36" viewBox="0 0 36 36" style="flex:none"><circle cx="18" cy="18" r="15" fill="none" stroke="#f1e3e5" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${p * 0.9425} 94.25" transform="rotate(-90 18 18)"/><text x="18" y="21" text-anchor="middle" font-size="9" font-weight="700" fill="#2b1a22">${p}%</text></svg>`;
+        `<svg width="34" height="34" viewBox="0 0 36 36" style="flex:none"><circle cx="18" cy="18" r="15" fill="none" stroke="#f1e3e5" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${p * 0.9425} 94.25" transform="rotate(-90 18 18)"/><text x="18" y="21" text-anchor="middle" font-size="9" font-weight="700" fill="#2b1a22">${p}%</text></svg>`;
       const radial = () => {
         const H = S.habits;
         if (!H.length) return "";
@@ -2065,8 +2042,7 @@
           tt = 0,
           o = "";
         H.forEach((h, i) => {
-          const r = r0 + i * sp,
-            col = hc(h, i);
+          const r = r0 + i * sp;
           for (let d = 1; d <= n; d++) {
             const k = `${y}-${pad(m + 1)}-${pad(d)}`,
               a = ((d - 1) / n) * 6.2832 - 1.5708,
@@ -2075,7 +2051,7 @@
               tt++;
               if (on) dn++;
             }
-            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? col : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" onclick="A.tick('${k}','${h.id}')"/>`;
+            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(sp * 0.4)}" fill="${on ? hc(i) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" onclick="A.tick('${k}','${h.id}')"/>`;
           }
         });
         const R2 = r0 + H.length * sp + 5;
@@ -2084,37 +2060,32 @@
             const a = ((d - 1) / n) * 6.2832 - 1.5708;
             o += `<text x="${f1(200 + R2 * Math.cos(a))}" y="${f1(200 + R2 * Math.sin(a) + fs / 3)}" text-anchor="middle" font-size="${fs}" fill="#7a6a6f">${d}</text>`;
           }
-        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#8f6fe0">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a day to tick · Tap ✎ to customize color · Hold to reorder</small>`;
+        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#a8203a">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a dot to tick that day</small>`;
       };
-      const isAutoHab = (h) => !!(h.auto || /^h_/.test(h.id));
-      const hcard = (h) => {
-        const i = S.habits.indexOf(h),
-          col = hc(h, i),
-          p = Math.round(
-            (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
-          ),
-          o = hx == h.id;
-        return `<div class="card hc ${o ? "wide" : ""}" data-hi="${i}" style="border-top:4px solid ${col}" onpointerdown="A.hdown(event,${i})"><div class=hh>${ring(p, col)}<b>${esc(h.n)}</b></div><div class=dots>${last(
-          7,
-        )
-          .map(
-            (d) =>
-              `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + col : ""}" onclick="A.tick('${d}','${h.id}')">${d.slice(8)}</a>`,
-          )
-          .join(
-            "",
-          )}</div><div class=row><small>🔥 ${streak(h.id)}d</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><div class=row style="justify-content:flex-start;gap:8px"><label style="flex:none">Color</label><input type=color value="${col}" style="width:44px;height:30px;padding:2px;flex:none" onchange="A.hcol('${h.id}',this.value)">${h.col ? `<button class=s onclick="A.hcol('${h.id}','')">Reset</button>` : ""}</div></div>` : ""}</div>`;
-      };
-      const vHab = () => {
-        const manual = S.habits.filter((h) => !isAutoHab(h)),
-          autoH = S.habits.filter((h) => isAutoHab(h));
-        return (
-          radial() +
-          `<h4>✍️ My Habits</h4><div class=row><input id=hn placeholder="New habit" onkeydown="event.key=='Enter'&&A.hadd()"><button onclick="A.hadd()">Add</button></div><div class=hgrid>${manual.map(hcard).join("") || '<p style="grid-column:1/-1">Add your first habit above.</p>'}</div>` +
-          `<h4>✨ Auto-detected Habits</h4><small>Automatically ticked from your meals, water, focus timer, routines, fixed-time caps, budget & journal.</small><div class=hgrid>${autoH.map(hcard).join("") || '<p style="grid-column:1/-1">No auto-detected habits enabled.</p>'}</div>` +
-          `<h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
-        );
-      };
+      const vHab = () =>
+        radial() +
+        `<div class=hgrid>` +
+        (S.habits
+          .map((h, i) => {
+            const p = Math.round(
+                (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
+              ),
+              o = hx == h.id;
+            return `<div class="card hc ${o ? "wide" : ""}"><div class=hh>${ring(p, hc(i))}<b>${esc(h.n)}</b></div><div class=dots>${last(
+              7,
+            )
+              .map(
+                (d) =>
+                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + hc(i) : ""}" onclick="A.tick('${d}','${h.id}')">${d.slice(8)}</a>`,
+              )
+              .join(
+                "",
+              )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"></div>` : ""}</div>`;
+          })
+          .join("") ||
+          '<p style="grid-column:1/-1">Add your first habit.</p>') +
+        `</div>` +
+        `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div><h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`;
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
         MI = ["🥐", "🍱", "🍝", "🍪", "🫖"],
@@ -2165,7 +2136,7 @@
                 `<a class="${d == fd ? "on" : ""}" onclick="fd='${d}';R()"><small>${new Date(d + "T12:00:00").toLocaleString("en", { weekday: "short" })}</small><b>${+d.slice(8)}</b></a>`,
             )
             .join("")}</div>
-<div class=mgrid>${mc("Calories", "k", "#8f6fe0", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>${(() => {
+<div class=mgrid>${mc("Calories", "k", "#a8203a", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>${(() => {
             const W = S.water[fd] || 0,
               gw = G.w || 8;
             return `<div class=mc style="margin:6px 0"><div class=row><b style="color:#4b8bb3">💧 Water</b><span><b>${W}</b> / ${gw} glasses · ${W * 250} ml</span></div><div class=drops>${[...Array(Math.max(gw, W))].map((_, i) => `<button class="drop ${i < W ? "on" : ""}" onclick="A.wset(${i + 1})" aria-label="${i + 1} glasses">💧</button>`).join("")}<button class=s onclick="A.wset(${W + 1})" aria-label="Add glass">＋</button><button class=s onclick="A.wset(${Math.max(0, W - 1)})" aria-label="Remove glass">−</button></div></div>`;
@@ -2237,7 +2208,7 @@
           "M11 33q9 11 18 0",
         ];
       const cat = (m) =>
-        `<svg viewBox="0 0 40 52" width="46" height="60" role="img" aria-label="${MN[m]}"><rect x="1.5" y="1.5" width="37" height="49" rx="6" fill="#fff" stroke="#8f6fe0" stroke-width="2"/><use href="#h" transform="translate(8 8) scale(.5)" fill="#8f6fe0"/><path d="M8 22l2-11 8 7zM32 22l-2-11-8 7z" fill="#c77dba"/><ellipse cx="20" cy="29" rx="13" ry="11" fill="#c77dba"/><path d="M16 19v3M20 18v3M24 19v3" stroke="#8a4a9a" stroke-width="1.5"/><circle cx="14.5" cy="27" r="3" fill="#f3ec7a"/><circle cx="25.5" cy="27" r="3" fill="#f3ec7a"/><path d="M14.5 25v4M25.5 25v4" stroke="#2b1a22" stroke-width="1.5"/><path d="${MP[m]}" fill="${m > 2 ? "#fff" : "none"}" stroke="#2b1a22" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+        `<svg viewBox="0 0 40 52" width="46" height="60" role="img" aria-label="${MN[m]}"><rect x="1.5" y="1.5" width="37" height="49" rx="6" fill="#fff" stroke="#a8203a" stroke-width="2"/><use href="#h" transform="translate(8 8) scale(.5)" fill="#a8203a"/><path d="M8 22l2-11 8 7zM32 22l-2-11-8 7z" fill="#c77dba"/><ellipse cx="20" cy="29" rx="13" ry="11" fill="#c77dba"/><path d="M16 19v3M20 18v3M24 19v3" stroke="#8a4a9a" stroke-width="1.5"/><circle cx="14.5" cy="27" r="3" fill="#f3ec7a"/><circle cx="25.5" cy="27" r="3" fill="#f3ec7a"/><path d="M14.5 25v4M25.5 25v4" stroke="#2b1a22" stroke-width="1.5"/><path d="${MP[m]}" fill="${m > 2 ? "#fff" : "none"}" stroke="#2b1a22" stroke-width="1.5" stroke-linecap="round"/></svg>`;
       let bk,
         pg = 0,
         fl = 0,
@@ -2552,7 +2523,7 @@
       // ---------- timer / tv / radio
       const fmt = (n) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`,
         dur = (k) => Math.max(1, +(S.timer?.[k] || (k == "f" ? 25 : 5))) * 60;
-      let T = { m: "f", left: dur("f"), run: 0, end: 0, iv: 0, ruleId: null, label: "" },
+      let T = { m: "f", left: dur("f"), run: 0, end: 0, iv: 0 },
         ac = null;
       const chime = () => {
         try {
@@ -2595,39 +2566,25 @@
         T.left = Math.max(0, Math.ceil((T.end - Date.now()) / 1000));
         const e = $("#tclk");
         if (e) e.textContent = fmt(T.left);
-        const rce = $("#rclk");
-        if (rce) rce.textContent = "⏳ " + fmt(T.left);
         if (!T.left) {
           clearInterval(T.iv);
           T.run = 0;
-          const finished = T.m,
-            rid = T.ruleId,
-            lbl = T.label;
-          if (rid) {
-            S.rtl[td() + rid] = false;
-            S.capFail = S.capFail || {};
-            S.capFail[td() + rid] = true;
-            T.ruleId = null;
-            T.label = "";
-            save();
-            window.guard?.();
-          } else if (finished == "f") {
+          const finished = T.m;
+          if (finished == "f") {
             S.focus[td()] = (S.focus[td()] || 0) + 1;
             xp(20);
             save();
           }
           chime();
           notify(
-            rid
-              ? `Time's up! Stop "${lbl || "your activity"}" now! ⏰`
-              : finished == "f"
-                ? "Focus session complete. Time for a break! ☕"
-                : "Break is over. Ready to focus? ♥",
+            finished == "f"
+              ? "Focus session complete. Time for a break! ☕"
+              : "Break is over. Ready to focus? ♥",
           );
           navigator.vibrate?.([300, 100, 300]);
           T.m = finished == "f" ? "b" : "f";
           T.left = dur(T.m);
-          R();
+          if (curF == vTimer) R();
         }
         drawT();
       };
@@ -2636,13 +2593,11 @@
         const tot = Object.values(S.focus).reduce((a, b) => a + b, 0),
           tm = S.timer || { f: 25, b: 5 },
           np =
-            typeof Notification === "undefined"
-              ? "unsupported"
-              : Notification.permission;
-        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div>${T.label ? `<div class=card style="text-align:center;padding:6px">⏳ Active cap: <b>${esc(T.label)}</b></div>` : ""}<div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
+            typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
           .map(
             (p) =>
-              `<span class=chip><button onclick="A.tpload('${p.id}')">${p.ruleId ? "⏳ " : ""}${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
+              `<span class=chip><button onclick="A.tpload('${p.id}')">${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
           )
           .join("") || "<small>No presets saved yet.</small>"}</div></div><small>When a session ends you get a chime, a vibration and a device notification. Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window.</small>`;
       };
@@ -2684,16 +2639,15 @@
       function drawT() {
         if (!pc) return;
         const x = pc.getContext("2d");
-        x.fillStyle = "#8f6fe0";
+        x.fillStyle = "#a8203a";
         x.fillRect(0, 0, 320, 180);
-        x.fillStyle = "#f6f1ff";
+        x.fillStyle = "#fff3e0";
         x.textAlign = "center";
         x.font = "bold 78px serif";
         x.fillText(fmt(T.left), 160, 105);
         x.font = "22px sans-serif";
         x.fillText(
-          (T.label ? `⏳ ${T.label}` : T.m == "f" ? "♥ Focus" : "☕ Break") +
-            (T.run ? "" : " · paused"),
+          (T.m == "f" ? "♥ Focus" : "☕ Break") + (T.run ? "" : " · paused"),
           160,
           150,
         );
@@ -2823,7 +2777,7 @@
             (S.vg
               .map(
                 (g) =>
-                  `<div class=card><div class=row>${ring(g.p || 0, "#8f6fe0")}<b style="flex:1">${esc(g.n)}</b><button class=s onclick="A.vgdel('${g.id}')">${dc == g.id ? "Delete?" : "✕"}</button></div><small>${g.d ? "Target " + g.d + " · " + Math.max(0, dd(g.d)) + " days left" : "No target date"}</small><input type=range min=0 max=100 step=5 value="${g.p || 0}" onchange="A.vgset('${g.id}','p',+this.value)"><textarea rows=2 placeholder="Why this matters, next steps…" onchange="A.vgset('${g.id}','w',this.value)">${esc(g.w)}</textarea></div>`,
+                  `<div class=card><div class=row>${ring(g.p || 0, "#a8203a")}<b style="flex:1">${esc(g.n)}</b><button class=s onclick="A.vgdel('${g.id}')">${dc == g.id ? "Delete?" : "✕"}</button></div><small>${g.d ? "Target " + g.d + " · " + Math.max(0, dd(g.d)) + " days left" : "No target date"}</small><input type=range min=0 max=100 step=5 value="${g.p || 0}" onchange="A.vgset('${g.id}','p',+this.value)"><textarea rows=2 placeholder="Why this matters, next steps…" onchange="A.vgset('${g.id}','w',this.value)">${esc(g.w)}</textarea></div>`,
               )
               .join("") ||
               "<p>Dream big. Add your first long-term vision.</p>");
@@ -2873,7 +2827,7 @@
           navigator.standalone;
       const vSet =
         () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}
-<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=1024 value="${S.storeLimit || 1024}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's 1 GB storage limit is reached.</small></div>
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       // ---------- level, install, arrange
@@ -3113,7 +3067,7 @@
         hadd: () => {
           const n = v("hn").trim();
           if (n) {
-            S.habits.push({ id: id(), n, auto: 0 });
+            S.habits.push({ id: id(), n });
             save();
             R();
           }
@@ -3128,78 +3082,12 @@
             save();
           }
         },
-        hcol: (i, col) => {
-          const h = S.habits.find((x) => x.id == i);
-          if (h) {
-            if (col) h.col = col;
-            else delete h.col;
-            save();
-            R();
-          }
-        },
         hdel: (i) => {
           if (sure(i)) {
             S.habits = S.habits.filter((x) => x.id != i);
             save();
             R();
           }
-        },
-        hdown: (e, idx) => {
-          if (e.target.closest("button,a,input")) return;
-          const startX = e.clientX,
-            startY = e.clientY;
-          let targetIdx = idx;
-          clearTimeout(hHoldTm);
-          const cancelHold = () => {
-            clearTimeout(hHoldTm);
-            removeEventListener("pointermove", checkMove);
-            removeEventListener("pointerup", cancelHold);
-          };
-          const checkMove = (ev) => {
-            if (
-              Math.abs(ev.clientX - startX) > 10 ||
-              Math.abs(ev.clientY - startY) > 10
-            )
-              cancelHold();
-          };
-          addEventListener("pointermove", checkMove);
-          addEventListener("pointerup", cancelHold);
-          hHoldTm = setTimeout(() => {
-            cancelHold();
-            hDragIdx = idx;
-            navigator.vibrate?.(35);
-            const cards = [...document.querySelectorAll(".hc")];
-            cards[idx]?.classList.add("dragging");
-            const onMove = (ev) => {
-              ev.preventDefault();
-              cards.forEach((c) => c.classList.remove("drop-target"));
-              const el = document
-                .elementFromPoint(ev.clientX, ev.clientY)
-                ?.closest(".hc");
-              if (el && +el.dataset.hi !== idx) {
-                el.classList.add("drop-target");
-                targetIdx = +el.dataset.hi;
-              } else {
-                targetIdx = idx;
-              }
-            };
-            const onUp = () => {
-              removeEventListener("pointermove", onMove);
-              removeEventListener("pointerup", onUp);
-              cards.forEach((c) =>
-                c.classList.remove("dragging", "drop-target"),
-              );
-              if (targetIdx !== null && targetIdx !== idx) {
-                const [moved] = S.habits.splice(idx, 1);
-                S.habits.splice(targetIdx, 0, moved);
-                save();
-              }
-              hDragIdx = null;
-              R();
-            };
-            addEventListener("pointermove", onMove, { passive: false });
-            addEventListener("pointerup", onUp);
-          }, 350);
         },
         tick: (d, i) => {
           S.hl[d + i] = !S.hl[d + i];
@@ -3864,44 +3752,14 @@
           clearInterval(T.iv);
           T.run = 0;
           T.m = "f";
-          T.ruleId = p.ruleId || null;
-          T.label = p.ruleId ? p.n : "";
           S.timer = { f: p.f, b: p.b };
           T.left = dur("f");
-          if (p.ruleId) {
-            S.rtl[td() + p.ruleId] = true;
-            delete S.capFail[td() + p.ruleId];
-          }
           save();
           R();
         },
         tpdel: (i) => {
           S.presets = (S.presets || []).filter((p) => p.id != i);
           save();
-          R();
-        },
-        tstartCustom: (mins, label, ruleId = null) => {
-          try {
-            if (
-              typeof Notification !== "undefined" &&
-              Notification.permission == "default"
-            ) {
-              Notification.requestPermission()?.catch?.(() => {});
-            }
-            if (window.AudioContext || window.webkitAudioContext) {
-              const C = window.AudioContext || window.webkitAudioContext;
-              ac = ac || new C();
-              ac.resume?.();
-            }
-          } catch {}
-          clearInterval(T.iv);
-          T.m = "f";
-          T.ruleId = ruleId;
-          T.label = label || "";
-          T.left = Math.max(1, Math.min(180, +mins || 15)) * 60;
-          T.end = Date.now() + T.left * 1000;
-          T.run = 1;
-          T.iv = setInterval(tick2, 500);
           R();
         },
         // calendar: repeat a schedule hour daily / weekly / monthly
@@ -3921,8 +3779,8 @@
           R();
         },
         // storage housekeeping
-        slimit: () => {
-          S.storeLimit = Math.max(1, Math.min(1024, +v("slim") || 1024));
+        slim: () => {
+          S.storeLimit = Math.max(1, Math.min(500, +v("slim") || 500));
           save();
           R();
         },
@@ -3940,8 +3798,6 @@
         tmode: (k) => {
           clearInterval(T.iv);
           T.run = 0;
-          T.ruleId = null;
-          T.label = "";
           T.m = k;
           T.left = dur(k);
           R();
@@ -3949,17 +3805,12 @@
         trs: () => {
           clearInterval(T.iv);
           T.run = 0;
-          T.ruleId = null;
-          T.label = "";
           T.left = dur(T.m);
           R();
         },
         tgo: () => {
           try {
-            if (
-              typeof Notification !== "undefined" &&
-              Notification.permission == "default"
-            ) {
+            if (typeof Notification !== "undefined" && Notification.permission == "default") {
               const p = Notification.requestPermission();
               p?.catch?.(() => {});
             }
