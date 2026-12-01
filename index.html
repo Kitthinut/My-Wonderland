@@ -1776,6 +1776,7 @@
         vg: [],
         wins: [],
         tdn: {},
+        detBudget: { date: "", items: [] },
         water: {},
         prof: { name: "", img: "" },
         bud: {},
@@ -2669,13 +2670,30 @@
           tm = S.timer || { f: 25, b: 5 },
           np =
             typeof Notification === "undefined" ? "unsupported" : Notification.permission;
-        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
+        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>⏳ Daily time allowance</h4><small>Start when you begin an activity (such as scrolling); pause when you stop. Only active time counts down. Your remaining allowance is saved for today.</small><div id=budgetlist>${budgetRows()}</div><div class=card><b>New allowance</b><div class=row><input id=budgetname placeholder="Activity, e.g. Doomscrolling"><input id=budgethours type=number min="0.1" max="24" step="0.1" value="4" style="max-width:90px"><span>hours</span><button onclick="A.budgetAdd()">Add</button></div></div><h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
           .map(
             (p) =>
               `<span class=chip><button onclick="A.tpload('${p.id}')">${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
           )
           .join("") || "<small>No presets saved yet.</small>"}</div></div><small>When a session ends you get a chime, a vibration and a device notification. Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window.</small>`;
       };
+      // Daily countdown budgets (e.g. doomscrolling allowance). Only the active
+      // budget runs; remaining seconds are stored in S and survive reloads.
+      let budgetIv = 0, budgetLast = 0;
+      const budgetData = () => {
+        if (!S.detBudget || S.detBudget.date !== td()) S.detBudget = { date: td(), items: (S.detBudget?.items || []).map(x => ({...x, remaining: x.limit})) };
+        S.detBudget.items = S.detBudget.items || [];
+        return S.detBudget;
+      };
+      const budgetFmt = (sec) => `${Math.floor(Math.max(0,sec)/3600)}h ${pad(Math.floor(Math.max(0,sec)%3600/60))}m`;
+      const budgetTick = () => {
+        const b = budgetData(), now = Date.now(), elapsed = Math.max(0, Math.floor((now-budgetLast)/1000)); budgetLast = now;
+        const x = b.items.find(x => x.running);
+        if (x && elapsed) { x.remaining = Math.max(0, x.remaining-elapsed); if (!x.remaining) x.running = false; save(false); }
+        const el = $("#budgetlist"); if (el) el.innerHTML = budgetRows();
+        if (!x || !x.running) { clearInterval(budgetIv); budgetIv = 0; save(); }
+      };
+      const budgetRows = () => budgetData().items.map(x => `<div class=card><b>${esc(x.name)}</b><div class=sum><span>Remaining<br><b>${budgetFmt(x.remaining)}</b></span><span>Daily limit<br><b>${budgetFmt(x.limit)}</b></span></div><div class=row><button onclick="A.budgetToggle('${x.id}')">${x.running ? 'Pause' : x.remaining ? 'Start use' : 'Used up'}</button><button class=s onclick="A.budgetReset('${x.id}')">Reset</button><button class=s onclick="A.budgetDel('${x.id}')">✕</button></div></div>`).join("") || "<small>Add a countdown allowance below.</small>";
       const TS = ["To watch", "Watching", "Done"],
         yt = (u) => window.open(u, "_blank", "noopener");
       const vTV = () => {
@@ -3867,6 +3885,19 @@
             );
         },
         // timer: editable durations, presets and device notifications
+        budgetAdd: () => {
+          const name = v("budgetname").trim(), hours = Math.max(0.1, Math.min(24, +v("budgethours") || 4));
+          if (!name) return alert("Name the activity first.");
+          const b = budgetData(); b.items.push({id:id(), name, limit:Math.round(hours*3600), remaining:Math.round(hours*3600), running:false}); save(); R();
+        },
+        budgetToggle: (i) => {
+          const b=budgetData(), x=b.items.find(y=>y.id==i); if(!x || (!x.remaining && !x.running)) return;
+          b.items.forEach(y=>y.running=false); x.running=!x.running; budgetLast=Date.now();
+          if(x.running && !budgetIv) budgetIv=setInterval(budgetTick,1000); else if(!x.running){clearInterval(budgetIv);budgetIv=0;}
+          save(); R();
+        },
+        budgetReset: (i) => { const x=budgetData().items.find(y=>y.id==i); if(x){x.remaining=x.limit;x.running=false;save();R();} },
+        budgetDel: (i) => { const b=budgetData(); b.items=b.items.filter(x=>x.id!=i); if(!b.items.some(x=>x.running)){clearInterval(budgetIv);budgetIv=0;} save();R(); },
         tsetdur: (k, x) => {
           const n = Math.max(1, Math.min(180, +x || (k == "f" ? 25 : 5)));
           S.timer = S.timer || { f: 25, b: 5 };

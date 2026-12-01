@@ -291,10 +291,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     S.rt[k]
       .map(
         (x) =>
-          `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><span style="flex:1;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
+          `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')"><input type=time aria-label="Finish by" value="${esc(x.time || "")}" style="width:112px;flex:none;margin:0;padding:5px" onchange="RT.time('${k}','${x.id}',this.value)"><span style="flex:1;${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></div>`,
       )
       .join("") +
-    `<div class=row><input id=ra_${k} placeholder="Add…" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
+    `<div class=row><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><input id=ra_time_${k} type=time aria-label="Finish by" style="max-width:120px"><button class=s onclick="RT.add('${k}')">＋</button></div><small>Set a finish-by time for each task.</small></div>`;
   const vMain = () => {
     const p = prog(),
       all = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()],
@@ -449,13 +449,17 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       drawTree();
     },
     add: (k) => {
-      const t = $("#ra_" + k).value.trim();
+      const t = $("#ra_" + k).value.trim(), time = $("#ra_time_" + k)?.value || "";
       if (t) {
-        S.rt[k].push({ id: id(), t });
+        S.rt[k].push({ id: id(), t, time });
         save();
         R();
         drawTree();
       }
+    },
+    time: (k, i, time) => {
+      const item = S.rt[k].find((x) => x.id == i);
+      if (item) { item.time = time || ""; save(); }
     },
     del: (k, i) => {
       if (sure(i)) {
