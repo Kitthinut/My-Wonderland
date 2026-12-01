@@ -39,14 +39,21 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .bar i,.chips button{background:#ffc94d}.chips button.on,button.on{background:var(--r);color:#fff;border-color:var(--r)}
 .rt{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rt .full{grid-column:1/-1}
 .rt-item{display:grid;gap:4px;padding:5px 0;border-bottom:1px solid #e4d9ff}
-.rt-line{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;align-items:center;min-width:0}
+.rt-head,.rt-line{display:grid;grid-template-columns:72px minmax(0,1fr) 20px auto;gap:8px;align-items:center;min-width:0}
+.rt-head{font-size:11px;color:#7a6a6f;padding:0 4px}
 .rt-line input[type=checkbox]{width:18px;height:18px;margin:0;padding:0}
 .rt-line .rt-name{min-width:0;margin:0;line-height:1.3;overflow-wrap:anywhere}
-.rt-item details{margin-left:28px}
-.rt-item details textarea{margin:4px 0 0;min-height:54px}
+.rt-line input[type=time]{width:72px;min-width:0;margin:0;padding:2px 0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:13px}
+.rt-note-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0 0 80px;font-size:12px;line-height:1.3;color:#7a6a6f}
+.rt-note-preview[hidden]{display:none}
+.rt-note-editor[open]+.rt-note-preview{display:none}
+.rt-note-editor{margin-left:80px}
+.rt-note-editor summary{font-size:12px!important;line-height:1.2;padding:2px 0}
+.rt-note-editor textarea{margin:2px 0 0;min-height:42px;padding:4px 6px;font-size:13px}
 .rt-add{margin-top:8px}
 .rt-add input{flex:1}
 .rt-add button{flex:none}
+@media(max-width:700px){.rt{grid-template-columns:1fr}}
 .pt{width:100%;border-collapse:collapse}.pt td,.pt th{border:1px solid var(--p);padding:4px 6px;text-align:left}
 .star{color:#ffb400;letter-spacing:1px}
 #sg{position:fixed;left:8px;right:8px;bottom:8px;z-index:20;background:#fff3c4;border:2px solid #ffc94d;border-radius:16px;padding:8px 12px;font-size:13px;color:#2f2a5a}
@@ -297,29 +304,20 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   /* ================= ROUTINE VIEW ================= */
   const rlist = (k, ti) =>
     `<div class="card ${k == "o" ? "full" : ""}"><b>${ti}</b>` +
+    `<div class=rt-head><span>Time</span><span>Task</span><span>Tick</span><span></span></div>` +
     S.rt[k]
       .map(
         (x) =>
-          `<div class=rt-item><div class=rt-line><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div><details ${x.no ? "open" : ""}><summary>📝 Notes (optional)</summary><textarea rows=2 placeholder="Optional note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details></div>`,
+          `<div class=rt-item><div class=rt-line><input class=rt-time type=time lang=en-GB value="${esc(x.time || "")}" onchange="RT.time('${k}','${x.id}',this.value)" aria-label="Time for ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div>${k == "o" ? `<details class=rt-note-editor><summary id=rs_${x.id}>${x.no ? "📝 Edit note" : "📝 Add note"}</summary><textarea rows=2 placeholder="Add a note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details><div id=rn_${x.id} class=rt-note-preview ${x.no ? "" : "hidden"}>${esc(x.no || "")}</div>` : ""}</div>`,
       )
       .join("") +
     `<div class="row rt-add"><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
   const vMain = () => {
     const p = prog(),
       all = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()],
-      dn = all.filter((x) => rtOn(x.id)).length,
-      rl = S.rules
-        .filter((r) => r.d == td())
-        .sort((a, b) => (a.h < b.h ? -1 : 1));
+      dn = all.filter((x) => rtOn(x.id)).length;
     return (
-      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically. Branches (tabs above) count toward growth too unless you switch that off in the branch.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}<div class="card full"><b>📏 Rules · fixed-time tasks for ${td()}</b>` +
-      (rl
-        .map(
-          (r) =>
-            `<div class=row style="justify-content:flex-start;gap:6px"><input type=checkbox style="width:auto" ${rtOn(r.id) ? "checked" : ""} onchange="RT.tk('${r.id}')"><b>${r.h}</b><span style="flex:1">${esc(r.t)}</span><button class=s onclick="RT.rdel('${r.id}')">${dc == r.id ? "?" : "✕"}</button></div>`,
-        )
-        .join("") || "<p>No fixed-time tasks today.</p>") +
-      `<div class=row><input id=rrt placeholder="Task"><input id=rrh type=time value="09:00" style="max-width:120px"><button class=s onclick="RT.radd()">＋</button></div><small>Each rule is also written into today's calendar schedule.</small></div></div>`
+      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically. Branches (tabs above) count toward growth too unless you switch that off in the branch.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}</div>`
     );
   };
 
@@ -347,7 +345,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         (it
           .map(
             (x, j) =>
-            `<div class=rt-item><div class=rt-line><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><input class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}" value="${esc(x.t)}" onchange="RB.set('${b.id}','${x.id}',this.value)"><span><button class=s ${j ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',-1)" aria-label="Move up">↑</button><button class=s ${j < n - 1 ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',1)" aria-label="Move down">↓</button><button class=s onclick="RB.idel('${b.id}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></span></div><details ${x.no ? "open" : ""}><summary>📝 Notes (optional)</summary><textarea rows=2 placeholder="Optional note" onchange="RT.bnote('${b.id}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details></div>`,
+            `<div class=rt-item><div class=rt-line><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><input class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}" value="${esc(x.t)}" onchange="RB.set('${b.id}','${x.id}',this.value)"><span><button class=s ${j ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',-1)" aria-label="Move up">↑</button><button class=s ${j < n - 1 ? "" : "disabled"} onclick="RB.imv('${b.id}','${x.id}',1)" aria-label="Move down">↓</button><button class=s onclick="RB.idel('${b.id}','${x.id}')">${dc == x.id ? "?" : "✕"}</button></span></div></div>`,
           )
           .join("") || "<p>Nothing here yet. Add your first item below.</p>") +
         `<div class=row><input id=rbi_${b.id} placeholder="Add an item…" onkeydown="event.key=='Enter'&&RB.add('${b.id}')"><button class=s onclick="RB.add('${b.id}')">＋</button></div></div>` +
@@ -466,19 +464,25 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         drawTree();
       }
     },
-    note: (k, i, no) => {
+    time: (k, i, time) => {
       const item = S.rt[k].find((x) => x.id == i);
       if (item) {
-        item.no = no;
+        item.time = time;
         save();
       }
     },
-    bnote: (bi, ii, no) => {
-      const b = rbs().find((x) => x.id == bi),
-        item = b && (b.it || []).find((x) => x.id == ii);
+    note: (k, i, note) => {
+      const item = S.rt[k].find((x) => x.id == i);
       if (item) {
-        item.no = no;
+        item.no = note;
         save();
+        const preview = document.getElementById("rn_" + i),
+          summary = document.getElementById("rs_" + i);
+        if (preview) {
+          preview.textContent = note;
+          preview.hidden = !note;
+        }
+        if (summary) summary.textContent = note ? "📝 Edit note" : "📝 Add note";
       }
     },
     del: (k, i) => {
@@ -487,24 +491,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         save();
         R();
         drawTree();
-      }
-    },
-    radd: () => {
-      const t = v("rrt").trim(),
-        h = v("rrh");
-      if (!t || !h) return;
-      S.rules.push({ id: id(), d: td(), h, t });
-      const P = (S.plan[td()] = S.plan[td()] || {});
-      P.s = P.s || {};
-      if (!P.s[+h.slice(0, 2)]) P.s[+h.slice(0, 2)] = `${t} (${h})`;
-      save();
-      R();
-    },
-    rdel: (i) => {
-      if (sure(i)) {
-        S.rules = S.rules.filter((x) => x.id != i);
-        save();
-        R();
       }
     },
   };
