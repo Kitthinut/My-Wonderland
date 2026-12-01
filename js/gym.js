@@ -266,7 +266,7 @@
 
     <!-- 3. FRIDGE (moved from Main Room) -->
     <g class="w" data-k="fridge" data-b="0 0">
-      <g class="f" onclick="A.open('fridge')" role="button" tabindex="0" aria-label="Fridge">
+      <g class="f" onclick="A.open('food')" role="button" tabindex="0" aria-label="Fridge">
         <g class="fb">
           <rect x="254" y="246" width="98" height="190" rx="18" fill="#d9ccff" stroke="#ffd36b" stroke-width="3"/>
           <line x1="254" y1="316" x2="352" y2="316" stroke="#8f7be0" stroke-width="2.5"/>
