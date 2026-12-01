@@ -1813,10 +1813,41 @@
         fb,
         tm,
         cur,
-        curF;
-      const push = () => {
-        if (uid) fb.s.setDoc(fb.s.doc(fb.db, "users", uid), S);
-      };
+        curF,
+        dirty = 0,
+        unsub = null,
+        syncMsg = "";
+      // Firestore rejects undefined field values; the add-on can create them, so strip them.
+      const clean = (o) => {
+          if (Array.isArray(o))
+            return o.map((x) => (x === undefined ? null : clean(x)));
+          if (o && typeof o === "object")
+            return Object.fromEntries(
+              Object.entries(o)
+                .filter(([, x]) => x !== undefined)
+                .map(([k, x]) => [k, clean(x)]),
+            );
+          return o;
+        },
+        syncState = (m) => {
+          syncMsg = m;
+          const e = $("#syncst");
+          if (e) e.textContent = m;
+        },
+        push = () => {
+          if (!uid || !fb) return Promise.resolve();
+          syncState("Syncing…");
+          return fb.s
+            .setDoc(fb.s.doc(fb.db, "users", uid), clean({ ...S, uid }))
+            .then(() => {
+              dirty = 0;
+              syncState("Synced " + new Date().toLocaleTimeString());
+            })
+            .catch((e) => {
+              console.error("Firebase sync failed:", e);
+              syncState("Sync failed: " + e.message);
+            });
+        };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
         limitBytes = () =>
