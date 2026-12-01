@@ -8,8 +8,13 @@
     />
     <meta name="theme-color" content="#a8203a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Wonderland" />
     <link rel="manifest" href="manifest.json" />
-    <link rel="apple-touch-icon" href="icon.svg" />
+    <!-- iOS only accepts a PNG here (SVG is ignored), 180x180, no transparency -->
+    <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png" />
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -2627,7 +2632,7 @@
         try {
           new Notification("♥ My Wonderland · Timer", {
             body,
-            icon: "icon.svg",
+            icon: "icon-192.png",
             tag: "wl-timer",
           });
         } catch {}
