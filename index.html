@@ -1793,10 +1793,41 @@
         fb,
         tm,
         cur,
-        curF;
-      const push = () => {
-        if (uid) fb.s.setDoc(fb.s.doc(fb.db, "users", uid), S);
-      };
+        curF,
+        dirty = 0,
+        unsub = null,
+        syncMsg = "";
+      // Firestore rejects undefined field values; the add-on can create them, so strip them.
+      const clean = (o) => {
+          if (Array.isArray(o))
+            return o.map((x) => (x === undefined ? null : clean(x)));
+          if (o && typeof o === "object")
+            return Object.fromEntries(
+              Object.entries(o)
+                .filter(([, x]) => x !== undefined)
+                .map(([k, x]) => [k, clean(x)]),
+            );
+          return o;
+        },
+        syncState = (m) => {
+          syncMsg = m;
+          const e = $("#syncst");
+          if (e) e.textContent = m;
+        },
+        push = () => {
+          if (!uid || !fb) return Promise.resolve();
+          syncState("Syncing…");
+          return fb.s
+            .setDoc(fb.s.doc(fb.db, "users", uid), clean({ ...S, uid }))
+            .then(() => {
+              dirty = 0;
+              syncState("Synced " + new Date().toLocaleTimeString());
+            })
+            .catch((e) => {
+              console.error("Firebase sync failed:", e);
+              syncState("Sync failed: " + e.message);
+            });
+        };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
         limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
@@ -1850,13 +1881,16 @@
           S.lastClean = Date.now();
           return n;
         };
-      const save = () => {
-        S.t = Date.now();
+      const save = (touch = true) => {
+        if (touch) {
+          S.t = Date.now();
+          dirty = 1;
+        }
         prune();
         localStorage[KEY] = JSON.stringify(S);
         badge();
         clearTimeout(tm);
-        tm = setTimeout(push, 600);
+        if (touch) tm = setTimeout(push, 600);
       };
       const R = () => cur && cur(),
         show = (t, f) => {
@@ -2968,6 +3002,8 @@
           cur = 0;
         },
         login: async () => {
+          syncState("Connecting…");
+          await fbReady;
           if (!fb || !FB.apiKey)
             return alert(
               "Firebase config was not loaded. Check firebase-config.js.",
@@ -2983,6 +3019,7 @@
           }
         },
         signup: async () => {
+          await fbReady;
           if (!fb || !FB.apiKey)
             return alert(
               "Firebase config was not loaded. Check firebase-config.js.",
@@ -3627,10 +3664,26 @@
         },
         logout: async () => {
           try {
+            clearTimeout(tm);
+            if (uid && fb && (dirty || S.t)) await push();
+          } catch {}
+          if (unsub) {
+            unsub();
+            unsub = null;
+          }
+          try {
             await fb.a.signOut(fb.auth);
           } catch {}
           uid = null;
           acct = "";
+          S = { ...D };
+          dirty = 0;
+          localStorage[KEY] = JSON.stringify(S);
+          try {
+            window.guard && window.guard();
+          } catch {}
+          applyPos();
+          badge();
           R();
         },
         ppic: (i) => {
@@ -3822,8 +3875,8 @@
         .querySelectorAll(".f")
         .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
       // ---------- Firebase sync (loads only when configured; app works locally without it)
-      (async () => {
-        if (!FB.apiKey) return;
+      const fbReady = (async () => {
+        if (!FB.apiKey) return null;
         try {
           const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-",
             [a, p, s] = await Promise.all(
@@ -3831,25 +3884,64 @@
             ),
             app = a.initializeApp(FB);
           fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
+          // Replace local state with the cloud copy for this account.
+          const adopt = (r) => {
+            S = { ...D, ...r, uid };
+            localStorage[KEY] = JSON.stringify(S);
+            dirty = 0;
+            try {
+              window.guard && window.guard();
+            } catch {}
+            applyPos();
+            badge();
+            syncState("Synced " + new Date().toLocaleTimeString());
+            if (!document.activeElement.matches("input,textarea")) R();
+          };
           p.onAuthStateChanged(fb.auth, (us) => {
-            uid = us?.uid;
+            uid = us?.uid || null;
             acct = us?.email || "";
+            if (unsub) {
+              unsub();
+              unsub = null;
+            }
             if (curF == vSet) R();
-            if (uid)
-              s.onSnapshot(s.doc(fb.db, "users", uid), (d) => {
-                const r = d.data();
-                if (!r) return push();
-                if (r.t > S.t) {
-                  S = { ...D, ...r };
-                  localStorage[KEY] = JSON.stringify(S);
-                  applyPos();
-                  badge();
-                  if (!document.activeElement.matches("input,textarea")) R();
+            if (!uid) return syncState("Not signed in");
+            let first = true;
+            unsub = s.onSnapshot(
+              s.doc(fb.db, "users", uid),
+              (d) => {
+                const r = d.data(),
+                  mine = S.uid === uid; // local copy already belongs to this account
+                if (!r) {
+                  // Brand-new account: keep guest data, but never inherit another account's data.
+                  if (S.uid && S.uid !== uid) S = { ...D };
+                  S.uid = uid;
+                  S.t = Date.now();
+                  first = false;
+                  return push();
                 }
-              });
+                if (d.metadata.hasPendingWrites) return; // echo of our own local write
+                if (first && !mine) {
+                  // First time this account is used on this device: the cloud is the truth.
+                  if (!S.uid && S.t)
+                    localStorage[KEY + "_guest"] = JSON.stringify(S); // safety backup of guest data
+                  adopt(r);
+                } else if (r.t > S.t) adopt(r);
+                else if (r.t < S.t) push();
+                else if (!S.uid) S.uid = uid;
+                first = false;
+              },
+              (e) => {
+                console.error("Firestore listener failed:", e);
+                syncState("Sync failed: " + e.message);
+              },
+            );
           });
+          return fb;
         } catch (e) {
-          console.log(e);
+          console.error("Firebase init failed:", e);
+          syncState("Firebase unavailable");
+          return null;
         }
       })();
       // ---------- optional background image for the room and the page (dimmed; default if missing)

@@ -860,7 +860,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     }
   };
   guard();
-  save();
+  save(false); // do not stamp a new timestamp on page load, or local data overwrites the cloud
   setInterval(() => {
     seed();
     if (syncH()) save();
