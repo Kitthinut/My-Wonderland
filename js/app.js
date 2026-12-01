@@ -1,0 +1,2470 @@
+      const FB =
+        (typeof firebaseConfig !== "undefined" ? firebaseConfig : null) ||
+        window.FIREBASE_CONFIG ||
+        {};
+      const KEY = "hl1",
+        $ = (s) => document.querySelector(s),
+        v = (i) => document.getElementById(i).value,
+        esc = (s) =>
+          String(s ?? "").replace(
+            /[&<>"]/g,
+            (c) =>
+              ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+          ),
+        td = (d = new Date()) =>
+          new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10),
+        ago = (n) => td(new Date(Date.now() - n * 864e5)),
+        last = (n) => [...Array(n)].map((_, i) => ago(n - 1 - i)),
+        id = () => Math.random().toString(36).slice(2, 9),
+        pad = (n) => String(n).padStart(2, 0),
+        sel = (i, d = 3) =>
+          `<select id=${i}>${[1, 2, 3, 4, 5].map((n) => `<option ${n == d ? "selected" : ""}>${n}</option>`).join("")}</select>`;
+      const D = {
+        habits: [],
+        hl: {},
+        notes: {},
+        food: [],
+        favs: [],
+        money: [],
+        books: { j: [], m: [] },
+        tasks: [],
+        doneTasks: [],
+        rewards: [],
+        pts: 0,
+        claimed: 0,
+        xp: 0,
+        focus: {},
+        plan: {},
+        mj: {},
+        affs: [],
+        vg: [],
+        wins: [],
+        tdn: {},
+        detBudget: { date: "", items: [] },
+        water: {},
+        prof: { name: "", img: "" },
+        bud: {},
+        goals: { k: 2000, p: 100, c: 250, f: 65, w: 8 },
+        tv: [],
+        radio: [],
+        pos: {},
+        size: {},
+        labelPos: {},
+        labelFont: {},
+        labelHide: {},
+        calRep: [],
+        presets: [],
+        timer: { f: 25, b: 5 },
+        storeLimit: 500,
+        zo: [],
+        zoGym: [],
+        rb: [],
+        t: 0,
+      };
+      let S = { ...D, ...JSON.parse(localStorage[KEY] || "{}") },
+        uid,
+        fb,
+        tm,
+        cur,
+        curF,
+        dirty = 0,
+        unsub = null,
+        syncMsg = "";
+      // Firestore rejects undefined field values; the add-on can create them, so strip them.
+      const clean = (o) => {
+          if (Array.isArray(o))
+            return o.map((x) => (x === undefined ? null : clean(x)));
+          if (o && typeof o === "object")
+            return Object.fromEntries(
+              Object.entries(o)
+                .filter(([, x]) => x !== undefined)
+                .map(([k, x]) => [k, clean(x)]),
+            );
+          return o;
+        },
+        syncState = (m) => {
+          syncMsg = m;
+          const e = $("#syncst");
+          if (e) e.textContent = m;
+        },
+        push = () => {
+          if (!uid || !fb) return Promise.resolve();
+          syncState("Syncing…");
+          return fb.s
+            .setDoc(fb.s.doc(fb.db, "users", uid), clean({ ...S, uid }))
+            .then(() => {
+              dirty = 0;
+              syncState("Synced " + new Date().toLocaleTimeString());
+              flushArchive();
+            })
+            .catch((e) => {
+              console.error("Firebase sync failed:", e);
+              syncState("Sync failed: " + e.message);
+            });
+        };
+      // ---- archive: entries the size guard removes are first queued, then saved to the account's private
+      // archive in Firebase (users/{uid}/archive), so nothing is ever lost.
+      const AK = KEY + "_arch";
+      const archive = (gone) => {
+          if (!uid || !gone.length) return;
+          const a = {};
+          gone.forEach((g) => {
+            if (g.k !== undefined) (a[g.sec] = a[g.sec] || {})[g.k] = g.v;
+            else (a[g.sec] = a[g.sec] || []).push(g.v);
+          });
+          try {
+            const q = JSON.parse(localStorage[AK] || "[]");
+            q.push({ id: id(), uid, t: Date.now(), a });
+            localStorage[AK] = JSON.stringify(q);
+          } catch (e) {
+            console.error("Archive queue failed:", e);
+          }
+        };
+      let flushing = 0;
+      const flushArchive = async () => {
+          if (!uid || !fb || flushing) return;
+          flushing = 1;
+          try {
+            let q = [];
+            try {
+              q = JSON.parse(localStorage[AK] || "[]");
+            } catch {}
+            const mine = q.filter((x) => x.uid === uid),
+              left = q.filter((x) => x.uid !== uid);
+            for (const x of mine) {
+              try {
+                await fb.s.setDoc(
+                  fb.s.doc(fb.db, "users", uid, "archive", "a" + x.t + x.id),
+                  { t: x.t, json: JSON.stringify(x.a) },
+                );
+              } catch (e) {
+                console.error("Archive upload failed:", e);
+                left.push(x); // keep it and retry on the next sync
+              }
+            }
+            localStorage[AK] = JSON.stringify(left);
+          } finally {
+            flushing = 0;
+          }
+        };
+      // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
+      const bytes = () => new Blob([JSON.stringify(S)]).size,
+        limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
+        prune = (target = limitBytes()) => {
+          if (bytes() <= target) return 0;
+          const items = [],
+            collectDict = (o, sec, keep = 7) => {
+              if (!o) return;
+              const ks = Object.keys(o).sort();
+              ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) =>
+                items.push({
+                  d: k.slice(0, 10),
+                  sec,
+                  k,
+                  v: o[k],
+                  del: () => delete o[k],
+                }),
+              );
+            },
+            collectArr = (a, sec, dateOf, keep = 7) => {
+              if (!a) return;
+              [...a]
+                .map((x) => ({ x, d: dateOf(x) || "" }))
+                .sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))
+                .slice(0, Math.max(0, a.length - keep))
+                .forEach((o) =>
+                  items.push({
+                    d: o.d,
+                    sec,
+                    v: o.x,
+                    del: () => {
+                      const i = a.indexOf(o.x);
+                      if (i >= 0) a.splice(i, 1);
+                    },
+                  }),
+                );
+            };
+          collectDict(S.notes, "notes");
+          collectDict(S.hl, "hl");
+          collectDict(S.water, "water");
+          collectDict(S.focus, "focus");
+          collectDict(S.tdn, "tdn");
+          collectDict(S.plan, "plan");
+          collectDict(S.mj, "mj");
+          collectArr(S.food, "food", (x) => x.d);
+          collectArr(S.money, "money", (x) => x.d);
+          collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate);
+          collectArr(S.wins, "wins", (x) => x.d);
+          collectArr(S.books.j, "books.j", (x) => x.d);
+          collectArr(S.books.m, "books.m", (x) => x.d);
+          collectArr(S.calRep, "calRep", (x) => x.from);
+          items.sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0));
+          let n = 0;
+          const gone = [];
+          for (const it of items) {
+            if (bytes() <= target) break;
+            gone.push(it);
+            it.del();
+            n++;
+          }
+          archive(gone);
+          S.lastClean = Date.now();
+          return n;
+        };
+      const save = (touch = true) => {
+        if (touch) {
+          S.t = Date.now();
+          dirty = 1;
+        }
+        prune();
+        localStorage[KEY] = JSON.stringify(S);
+        badge();
+        clearTimeout(tm);
+        if (touch) tm = setTimeout(push, 600);
+      };
+      const R = () => cur && cur(),
+        show = (t, f) => {
+          curF = f;
+          dc = null;
+          $("#ti").textContent = t;
+          $("#m").hidden = false;
+          cur = () => {
+            $("#bd").innerHTML = f();
+          };
+          R();
+        };
+      // ---------- calendar
+      let cm = new Date(),
+        cd = td();
+      const hrl = (h) => {
+        const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
+        return `${f(h)} – ${f(h + 1)}`;
+      },
+        HRS = [...Array(24)].map((_, i) => i),
+        REPS = ["none", "daily", "weekly", "monthly"],
+        RLB = {
+          none: "None",
+          daily: "Daily",
+          weekly: "Weekly",
+          monthly: "Monthly",
+        },
+        repMatch = (r, k) => {
+          if (!r || !r.from || k < r.from || !r.t) return false;
+          const a = new Date(r.from + "T12:00:00"),
+            b = new Date(k + "T12:00:00");
+          if (r.rep == "daily") return true;
+          if (r.rep == "weekly")
+            return (
+              a.getDay() == b.getDay() && Math.round((b - a) / 864e5) % 7 == 0
+            );
+          const last = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate();
+          return (
+            b.getDate() == a.getDate() ||
+            (a.getDate() > last && b.getDate() == last)
+          );
+        },
+        repFor = (h, k) =>
+          (S.calRep || []).find((r) => r.h == h && repMatch(r, k || cd));
+      const pln = (k, i, a) => {
+        const x = (a || [])[i] || {};
+        return `<div class=row style="gap:6px"><input type=checkbox style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('${k}',${i},'d',this.checked)" aria-label="done"><input value="${esc(x.t)}" oninput="A.pl('${k}',${i},'t',this.value)"></div>`;
+      };
+      const gcs = () =>
+        `<p>Plans live in Google Calendar. No app sign-in needed there.</p><div class=row><button style="flex:1" onclick="A.gcal()">📅 Open Google Calendar</button></div><input id=et placeholder="New event"><div class=row><input id=es type=time value=09:00><input id=ee type=time value=10:00></div><button style="width:100%" onclick="A.cadd()">Add to Google Calendar</button>`;
+      const vCal = () => {
+        const y = cm.getFullYear(),
+          m = cm.getMonth(),
+          f = new Date(y, m, 1).getDay(),
+          n = new Date(y, m + 1, 0).getDate(),
+          P = S.plan[cd] || {},
+          sch = { ...(P.s || {}) },
+          has = (k) => {
+            const q = S.plan[k];
+            return (
+              (q &&
+                (Object.values(q.s || {}).some(Boolean) ||
+                  (q.pri || []).some((x) => x.t) ||
+                  q.g ||
+                  (q.apt || []).some((x) => x.t) ||
+                  q.n)) ||
+              (S.calRep || []).some((r) => repMatch(r, k))
+            );
+          };
+        (S.calRep || []).forEach((r) => {
+          if (repMatch(r, cd) && sch[r.h] === undefined) sch[r.h] = r.t;
+        });
+        let g = "<i></i>".repeat(f);
+        for (let d = 1; d <= n; d++) {
+          const k = `${y}-${pad(m + 1)}-${pad(d)}`;
+          g += `<b class="${k == cd ? "on" : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}</u></b>`;
+        }
+        const tk = S.tasks.filter((t) => t.pl == cd);
+        return (
+          `<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
+            .split("")
+            .map((x) => `<small>${x}</small>`)
+            .join("")}</div><div class=grid>${g}</div>
+<div class=ph><span>DATE · ${cd}</span><span>${"SMTWTFS"
+            .split("")
+            .map(
+              (x, i) =>
+                `<i class="${new Date(cd + "T12:00:00").getDay() == i ? "on" : ""}">${x}</i>`,
+            )
+            .join("")}</span></div>` +
+          (tk.length
+            ? `<small>Planned tasks: ${tk.map((t) => esc(t.n)).join(", ")}</small>`
+            : "") +
+          `<div class=pln><div><h5>Today's schedule</h5><table class=sch>${HRS.map((h) => {
+            const rp = repFor(h)?.rep || "none";
+            return `<tr><td>${hrl(h)}</td><td><input value="${esc(sch[h])}" oninput="A.ps(${h},this.value)" aria-label="${hrl(h)}"><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></td></tr>`;
+          }).join("")}</table></div>
+<div><h5>Top priorities</h5>${[0, 1, 2, 3].map((i) => pln("pri", i, P.pri)).join("")}<h5>Today's goal</h5><textarea rows=4 oninput="A.pset('g',this.value)">${esc(P.g)}</textarea><h5>Appointment</h5>${[0, 1, 2, 3].map((i) => pln("apt", i, P.apt)).join("")}</div></div>
+<h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
+        );
+      };
+      // ---------- habits
+      let hx = null,
+        dc = null;
+      const sure = (i) => {
+        if (dc != i) {
+          dc = i;
+          R();
+          return 0;
+        }
+        dc = null;
+        return 1;
+      };
+      const HC = [
+          "#c8102e",
+          "#e8833a",
+          "#d9a93b",
+          "#6aa57a",
+          "#4b8bb3",
+          "#7b5ea7",
+          "#d6609a",
+        ],
+        hc = (i, h) =>
+          h && /^#[0-9a-f]{6}$/i.test(h.c) ? h.c : HC[i % HC.length],
+        f1 = (x) => x.toFixed(1);
+      const streak = (h) => {
+        let n = 0;
+        for (let i = 0; ; i++) {
+          if (S.hl[ago(i) + h]) n++;
+          else if (i > 0) break;
+        }
+        return n;
+      };
+      const ring = (p, c) =>
+        `<svg width="34" height="34" viewBox="0 0 36 36" style="flex:none"><circle cx="18" cy="18" r="15" fill="none" stroke="#f1e3e5" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${p * 0.9425} 94.25" transform="rotate(-90 18 18)"/><text x="18" y="21" text-anchor="middle" font-size="9" font-weight="700" fill="#2b1a22">${p}%</text></svg>`;
+      const isAuto = (h) => String(h.id).startsWith("h_"),
+        autoLock = (d) => d >= ago(1); // the add-on recalculates today and yesterday itself
+      const radial = (H = S.habits, auto = 0) => {
+        if (!H.length) return "";
+        const t = new Date(),
+          y = t.getFullYear(),
+          m = t.getMonth(),
+          n = new Date(y, m + 1, 0).getDate(),
+          sp = Math.min(12, 120 / H.length),
+          r0 = 34,
+          Rm = r0 + H.length * sp + 11,
+          W = Math.round(Math.min(230, Math.max(150, Rm * 1.5))),
+          s = W / (2 * Rm),
+          fs = f1(9 / s);
+        let dn = 0,
+          tt = 0,
+          o = "";
+        H.forEach((h, i) => {
+          const r = r0 + i * sp;
+          for (let d = 1; d <= n; d++) {
+            const k = `${y}-${pad(m + 1)}-${pad(d)}`,
+              a = ((d - 1) / n) * 6.2832 - 1.5708,
+              on = S.hl[k + h.id];
+            if (k <= td()) {
+              tt++;
+              if (on) dn++;
+            }
+            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(Math.min(sp * 0.32, 2.5))}" fill="${on ? hc(S.habits.indexOf(h), h) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" ${auto && autoLock(k) ? "" : `onclick="A.tick('${k}','${h.id}')"`}/>`;
+          }
+        });
+        const R2 = r0 + H.length * sp + 4;
+        for (let d = 1; d <= n; d++)
+          if (d == 1 || d % 5 == 0) {
+            const a = ((d - 1) / n) * 6.2832 - 1.5708;
+            o += `<text x="${f1(200 + R2 * Math.cos(a))}" y="${f1(200 + R2 * Math.sin(a) + fs / 3)}" text-anchor="middle" font-size="${fs}" fill="#7a6a6f">${d}</text>`;
+          }
+        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#a8203a">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a dot to tick that day</small>`;
+      };
+      const habCards = (list, empty) =>
+          list
+            .map((h) => {
+            const i = S.habits.indexOf(h),
+              auto = isAuto(h),
+              c = hc(i, h),
+              p = Math.round(
+                (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
+              ),
+              o = hx == h.id;
+            return `<div class="card hc ${o ? "wide" : ""}"><div class=hh>${ring(p, c)}<b>${esc(h.n)}</b></div><div class=dots>${last(
+              7,
+            )
+              .map(
+                (d) =>
+                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + c : ""}" ${auto && autoLock(d) ? "" : `onclick="A.tick('${d}','${h.id}')"`}>${d.slice(8)}</a>`,
+              )
+              .join(
+                "",
+              )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
+            })
+            .join("") || `<p style="grid-column:1/-1">${empty}</p>`,
+        vHab = () => {
+          const au = S.habits.filter(isAuto),
+            mn = S.habits.filter((h) => !isAuto(h));
+          return (
+            `<h4>✍️ My habits (manual)</h4><small>Tap a day to tick it yourself.</small>` +
+            radial(mn) +
+            `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
+            `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div>` +
+            `<h4>🤖 Automatic habits</h4><small>These tick themselves from your meals, water, focus timer, money, journal and routines (today and yesterday are read-only). Set the rules in Settings → Habit links.</small>` +
+            radial(au, 1) +
+            `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
+            `<h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
+          );
+        };
+      // ---------- food
+      const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
+        MI = ["🥐", "🍱", "🍝", "🍪", "🫖"],
+        mi = (x) => {
+          const i = MT.indexOf(x.mt);
+          return i < 0 ? 4 : i;
+        };
+      let fd = td(),
+        fimg = "";
+      const wk = (d) => {
+        const x = new Date(d + "T12:00:00"),
+          s = +x - ((x.getDay() + 6) % 7) * 864e5;
+        return [...Array(7)].map((_, i) => td(new Date(s + i * 864e5)));
+      };
+      const savefav = (x) => {
+        if (S.favs.some((f) => f.n == x.n)) return;
+        const { d: _d, tm: _t, mt: _m, ...r } = x;
+        S.favs.push({ ...r, id: id() });
+      };
+      const vFood = () => {
+        const G = S.goals,
+          L = S.food
+            .filter((x) => x.d == fd)
+            .sort((a, b) => ((a.tm || "") < (b.tm || "") ? -1 : 1)),
+          sm = (k, Z = L) =>
+            Math.round(Z.reduce((a, x) => a + (+x[k] || 0), 0)),
+          mc = (l, k, c, u) =>
+            `<div class=mc><b style="color:${c}">${l}</b><div class=mv>${sm(k)}<small>${u}</small></div><div class=bar><i style="width:${Math.min(100, (sm(k) / G[k]) * 100)}%;background:${c}"></i></div><small>/ ${G[k]}${u}</small></div>`,
+          [y, m] = fd.split("-").map(Number),
+          f = new Date(y, m - 1, 1).getDay(),
+          n = new Date(y, m, 0).getDate(),
+          h = new Date().getHours(),
+          gs = h < 10 ? 0 : h < 15 ? 1 : h < 21 ? 2 : 3;
+        let g = "<i></i>".repeat(f);
+        for (let d = 1; d <= n; d++) {
+          const k = `${y}-${pad(m)}-${pad(d)}`,
+            c = S.food
+              .filter((x) => x.d == k)
+              .reduce((a, x) => a + (+x.k || 0), 0);
+          g += `<b class="${k == fd ? "on" : ""}" onclick="fd='${k}';R()">${d}<u>${c || ""}</u></b>`;
+        }
+        return (
+          `<div class=row><button class=s onclick="A.fw(-7)">◀</button><b>${fd}</b><button class=s onclick="A.fw(7)">▶</button></div><div class=wk>${wk(
+            fd,
+          )
+            .map(
+              (d) =>
+                `<a class="${d == fd ? "on" : ""}" onclick="fd='${d}';R()"><small>${new Date(d + "T12:00:00").toLocaleString("en", { weekday: "short" })}</small><b>${+d.slice(8)}</b></a>`,
+            )
+            .join("")}</div>
+<div class=mgrid>${mc("Calories", "k", "#a8203a", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>${(() => {
+            const W = S.water[fd] || 0,
+              gw = G.w || 8;
+            return `<div class=mc style="margin:6px 0"><div class=row><b style="color:#4b8bb3">💧 Water</b><span><b>${W}</b> / ${gw} glasses · ${W * 250} ml</span></div><div class=drops>${[...Array(Math.max(gw, W))].map((_, i) => `<button class="drop ${i < W ? "on" : ""}" onclick="A.wset(${i + 1})" aria-label="${i + 1} glasses">💧</button>`).join("")}<button class=s onclick="A.wset(${W + 1})" aria-label="Add glass">＋</button><button class=s onclick="A.wset(${Math.max(0, W - 1)})" aria-label="Remove glass">−</button></div></div>`;
+          })()}<details><summary>✎ Daily goals</summary><div class=row><label>Calories<input id=gk type=number value="${G.k}"></label><label>Protein g<input id=gp type=number value="${G.p}"></label></div><div class=row><label>Carbs g<input id=gc type=number value="${G.c}"></label><label>Fats g<input id=gf type=number value="${G.f}"></label></div><div class=row><label>Water (glasses)<input id=gw type=number value="${G.w || 8}"></label></div><button style="width:100%" onclick="A.goal()">Save goals</button></details>` +
+          (MT.map((t, i) => {
+            const M = L.filter((x) => mi(x) == i);
+            return M.length
+              ? `<div class=row><b>${MI[i]} ${t}</b><small>${sm("k", M)} kcal</small></div>` +
+                  M.map(
+                    (x) =>
+                      `<div class=meal>${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}</small></span><button class=s onclick="A.fav('${x.id}')" aria-label="Save meal">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>`,
+                  ).join("")
+              : "";
+          }).join("") || "<p>No meals logged for this day.</p>") +
+          `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
+          (S.favs.length
+            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">✕</button></span>`).join("")}</div>`
+            : "") +
+          `<details><summary>Food calendar</summary><div class=row><button class=s onclick="A.fm(-1)">◀</button><b>${new Date(y, m - 1, 1).toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.fm(1)">▶</button></div><div class=grid>${g}</div></details>`
+        );
+      };
+      // ---------- books
+      const TPL = {
+        m: [
+          [
+            "🌅 Morning",
+            [
+              ["int", "Today's intention"],
+              ["aff", "Affirmation of the day"],
+              ["gra", "One thing I'm grateful for"],
+              ["goal", "My top goal for today"],
+            ],
+          ],
+          [
+            "✨ Manifestation & mindset",
+            [
+              ["man", "What I'm manifesting"],
+              ["act", "Aligned action I'll take today"],
+              ["lim", "Limiting belief I release"],
+              ["emp", "Chosen empowered thought"],
+            ],
+          ],
+          [
+            "🌙 Evening reflection",
+            [
+              ["well", "What went well today"],
+              ["les", "A lesson I learned"],
+              ["win", "One win I'm celebrating"],
+            ],
+          ],
+        ],
+        j: [
+          ["", [["title", "Title"]]],
+          ["🐈 Mood", []],
+          ["🌤 Weather", [["temp", "Temperature (°C)"]]],
+          ["Things I'm grateful for", [["gra", ""]]],
+          ["My goals & intentions", [["goal", ""]]],
+          ["Space for creativity & thoughts", [["free", ""]]],
+          ["Reflections", [["ref", ""]]],
+          ["What I accomplished today", [["acc", ""]]],
+        ],
+      };
+      const MN = ["Very sad", "Sad", "Okay", "Happy", "Very happy"],
+        MP = [
+          "M13 38q7-5 14 0",
+          "M13 37q7-3 14 0",
+          "M14 36h12",
+          "M13 34q7 6 14 0",
+          "M11 33q9 11 18 0",
+        ];
+      const cat = (m) =>
+        `<svg viewBox="0 0 40 52" width="46" height="60" role="img" aria-label="${MN[m]}"><rect x="1.5" y="1.5" width="37" height="49" rx="6" fill="#fff" stroke="#a8203a" stroke-width="2"/><use href="#h" transform="translate(8 8) scale(.5)" fill="#a8203a"/><path d="M8 22l2-11 8 7zM32 22l-2-11-8 7z" fill="#c77dba"/><ellipse cx="20" cy="29" rx="13" ry="11" fill="#c77dba"/><path d="M16 19v3M20 18v3M24 19v3" stroke="#8a4a9a" stroke-width="1.5"/><circle cx="14.5" cy="27" r="3" fill="#f3ec7a"/><circle cx="25.5" cy="27" r="3" fill="#f3ec7a"/><path d="M14.5 25v4M25.5 25v4" stroke="#2b1a22" stroke-width="1.5"/><path d="${MP[m]}" fill="${m > 2 ? "#fff" : "none"}" stroke="#2b1a22" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+      let bk,
+        pg = 0,
+        fl = 0,
+        lst = 0;
+      const pgs = () => S.books[bk],
+        srt = () => {
+          const B = pgs(),
+            c = B[pg];
+          B.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+          pg = Math.max(0, B.indexOf(c));
+        };
+      const fld = (k, l, p, one) =>
+        (l ? `<label class=fl>${l}</label>` : "") +
+        (one
+          ? `<input value="${esc(p.f[k])}" oninput="A.bf('${k}',this.value)">`
+          : `<textarea rows=3 oninput="A.bf('${k}',this.value)">${esc(p.f[k])}</textarea>`);
+      const vBook = () => {
+        const B = pgs();
+        if (!B.length) B.push({ d: td(), f: {} });
+        pg = Math.min(Math.max(pg, 0), B.length - 1);
+        const p = B[pg];
+        p.f = p.f || {};
+        if (lst)
+          return (
+            `<div class=row><button class=s onclick="lst=0;R()">← Back to page</button><b>${B.length} pages</b></div>` +
+            [...B]
+              .reverse()
+              .map((q) => {
+                const i = B.indexOf(q),
+                  f = q.f || {};
+                return `<div class=card onclick="A.bgo(${i})" style="cursor:pointer"><div class=row><b>${q.d}</b>${f.wx != null ? WX[f.wx].split(" ")[0] : ""}${f.mood != null ? cat(f.mood) : ""}</div><small>${esc((f.title || f.int || f.free || f.man || "").slice(0, 70))}</small></div>`;
+              })
+              .join("")
+          );
+        const c = fl;
+        fl = 0;
+        return (
+          `<div class=row><b>${bk == "j" ? "Daily Journal" : "Manifest Journal"}</b><button class=s onclick="lst=1;R()">☰ All pages</button></div><div class=book><div class="page ${c ? "f" + c : ""}"><label class=fl>Date</label><input type=date value="${p.d}" onchange="A.bdate(this.value)">` +
+          TPL[bk]
+            .map(
+              ([t, F]) =>
+                (t ? `<h4>${t}</h4>` : "") +
+                (t == "🌤 Weather"
+                  ? `<div class=chips>${WX.map((w, i) => `<button class="s ${p.f.wx === i ? "on" : ""}" onclick="A.bwx(${i})">${w}</button>`).join("")}</div>`
+                  : "") +
+                (t == "🐈 Mood"
+                  ? `<div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${p.f.mood === m ? "on" : ""}" onclick="A.bmood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div><div class=row><small>very sad</small><small>very happy</small></div>`
+                  : "") +
+                F.map(([k, l]) =>
+                  fld(k, l, p, k == "title" || k == "temp"),
+                ).join(""),
+            )
+            .join("") +
+          (bk == "m"
+            ? `<h4>How I felt today (1–10)</h4><div class=chips>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<button class="s ${p.f.rate === n ? "on" : ""}" onclick="A.brate(${n})">${n}</button>`).join("")}</div>`
+            : "") +
+          `</div></div><div class=row><button onclick="A.bp(-1)">◀</button><small>page ${pg + 1} of ${B.length}</small><button onclick="A.bp(2)">+ New page</button><button onclick="A.bp(1)">▶</button></div>`
+        );
+      };
+      // ---------- money
+      const CT = [
+          "Bills",
+          "Subscriptions",
+          "Entertainment",
+          "Food & Drink",
+          "Groceries",
+          "Health",
+          "Shopping",
+          "Transport",
+          "Travel",
+          "Gifts",
+          "Other",
+        ],
+        CC = [
+          "#c8102e",
+          "#e8833a",
+          "#d9a93b",
+          "#a3c46a",
+          "#6aa57a",
+          "#4bb3a8",
+          "#4b8bb3",
+          "#7b5ea7",
+          "#b07acb",
+          "#d6609a",
+          "#9a8a8f",
+        ],
+        MS = [...Array(12)].map((_, i) =>
+          new Date(2000, i, 1).toLocaleString("en", { month: "short" }),
+        ),
+        ct = (x) => (CT.includes(x.cat) ? x.cat : "Other");
+      let mr = "y",
+        ma0 = td();
+      const mper = () => {
+        const a = new Date(ma0 + "T12:00:00"),
+          Y = a.getFullYear(),
+          M = a.getMonth();
+        if (mr == "y")
+          return {
+            sc: 12,
+            t: String(Y),
+            rows: MS.map((l, m) => ({ l, p: `${Y}-${pad(m + 1)}` })),
+          };
+        if (mr == "m")
+          return {
+            sc: 1,
+            t: a.toLocaleString("en", { month: "long", year: "numeric" }),
+            rows: [...Array(new Date(Y, M + 1, 0).getDate())].map((_, i) => ({
+              l: String(i + 1),
+              p: `${Y}-${pad(M + 1)}-${pad(i + 1)}`,
+            })),
+          };
+        const w = wk(ma0);
+        return {
+          sc: 7 / 30,
+          t: `${w[0].slice(5)} → ${w[6].slice(5)}`,
+          rows: w.map((d) => ({
+            l:
+              new Date(d + "T12:00:00").toLocaleString("en", {
+                weekday: "short",
+              }) +
+              " " +
+              d.slice(8),
+            p: d,
+          })),
+        };
+      };
+      const vMoney = () => {
+        const P = mper(),
+          rw = P.rows.map((r) => {
+            const Lm = S.money.filter((x) => x.d.startsWith(r.p)),
+              c = {};
+            Lm.filter((x) => x.t == "out").forEach(
+              (x) => (c[ct(x)] = (c[ct(x)] || 0) + x.a),
+            );
+            return {
+              ...r,
+              c,
+              o: Object.values(c).reduce((a, b) => a + b, 0),
+              i: Lm.filter((x) => x.t == "in").reduce((a, x) => a + x.a, 0),
+            };
+          }),
+          tot = { c: {}, o: 0, i: 0 };
+        rw.forEach((m) => {
+          tot.o += m.o;
+          tot.i += m.i;
+          CT.forEach((c) => (tot.c[c] = (tot.c[c] || 0) + (m.c[c] || 0)));
+        });
+        const mx = Math.max(1, ...rw.map((m) => m.o)),
+          T = tot.o,
+          per = mr == "y" ? "Month" : "Day";
+        let acc = 0;
+        const dn = T
+          ? CT.filter((c) => tot.c[c])
+              .map((c) => {
+                const fr = tot.c[c] / T,
+                  e = `<circle cx="60" cy="60" r="40" fill="none" stroke="${CC[CT.indexOf(c)]}" stroke-width="22" stroke-dasharray="${f1(fr * 251.3)} 251.3" stroke-dashoffset="${f1(-acc * 251.3)}" transform="rotate(-90 60 60)"/>`;
+                acc += fr;
+                return e;
+              })
+              .join("")
+          : "";
+        return (
+          `<div class=tabs>${[
+            ["w", "Week"],
+            ["m", "Month"],
+            ["y", "Year"],
+          ]
+            .map(
+              ([k, n]) =>
+                `<button class="${mr == k ? "on" : ""}" onclick="mr='${k}';R()">${n} tracker</button>`,
+            )
+            .join(
+              "",
+            )}</div><div class=row><button class=s onclick="A.mnav(-1)">◀</button><b>${P.t}</b><button class=s onclick="A.mnav(1)">▶</button></div><div class=sum><span>Income<br><b class=in>${tot.i}</b></span><span>Expense<br><b class=out>${tot.o}</b></span><span>Saved<br><b>${tot.i - tot.o}</b></span></div>
+<div class=row><select id=mt style="max-width:110px"><option value=out>Expense</option><option value=in>Income</option></select><input id=ma type=number placeholder=Amount></div><div class=row><select id=mcat>${CT.map((c) => `<option>${c}</option>`).join("")}</select><input id=md type=date value=${td()}></div><input id=mc placeholder="Note"><button style="width:100%" onclick="A.madd()">Add</button>
+<h4>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} tracker</h4><div class=sc><table class=mt><tr><th>${per}</th>${CT.map((c, k) => `<th style="background:${CC[k]}44">${c}</th>`).join("")}<th>Spent</th><th>Income</th><th>Saved</th></tr>` +
+          rw
+            .map(
+              (m) =>
+                `<tr><td>${m.l}</td>${CT.map((c) => {
+                  const v = m.c[c] || 0,
+                    b = S.bud[c];
+                  return `<td class="${mr == "y" && b && v > b ? "ov" : ""}">${v || "-"}</td>`;
+                }).join(
+                  "",
+                )}<td><b>${m.o || "-"}</b></td><td>${m.i || "-"}</td><td class="${m.i - m.o < 0 ? "ov" : ""}">${m.o || m.i ? m.i - m.o : "-"}</td></tr>`,
+            )
+            .join("") +
+          `<tr style="background:#f6d5d9"><td>Total</td>${CT.map((c) => {
+            const v = tot.c[c] || 0,
+              b = S.bud[c] * P.sc;
+            return `<td class="${b && v > b ? "ov" : ""}"><b>${v || "-"}</b></td>`;
+          }).join(
+            "",
+          )}<td><b>${tot.o || "-"}</b></td><td><b>${tot.i || "-"}</b></td><td><b>${tot.i - tot.o}</b></td></tr><tr><td>Monthly budget</td>${CT.map((c) => `<td><input type=number class=bi value="${S.bud[c] || ""}" onchange="A.mbud('${c}',this.value)" aria-label="${c} budget"></td>`).join("")}<td></td><td></td><td></td></tr></table></div><small>Red = over budget (budget is scaled to the period).</small>
+<h4>Breakdown</h4>` +
+          rw
+            .map(
+              (m) =>
+                `<div class=row style="margin:2px 0"><small style="width:34px">${m.l}</small><div style="flex:1"><div class=sb style="width:${f1((m.o / mx) * 100)}%">${CT.map((c, j) => (m.c[c] ? `<i style="flex:${m.c[c]};background:${CC[j]}"></i>` : "")).join("")}</div></div><small>${m.o || ""}</small></div>`,
+            )
+            .join("") +
+          `<h4>Categories</h4>` +
+          (T
+            ? `<div class=row><svg viewBox="0 0 120 120" width="130" height="130">${dn}</svg><div style="flex:1;font-size:12px">${CT.filter(
+                (c) => tot.c[c],
+              )
+                .map(
+                  (c) =>
+                    `<div><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${CC[CT.indexOf(c)]}"></span> ${c} ${Math.round((tot.c[c] / T) * 100)}%</div>`,
+                )
+                .join("")}</div></div>`
+            : "<p>No expenses in this period.</p>") +
+          `<details><summary>Entries</summary>` +
+          S.money
+            .filter((x) => rw.some((r) => x.d.startsWith(r.p)))
+            .sort((a, b) => (a.d < b.d ? 1 : -1))
+            .slice(0, 40)
+            .map(
+              (x) =>
+                `<div class=row><span>${x.d.slice(5)} · ${esc(ct(x))}${x.c ? " · " + esc(x.c) : ""}</span><span class=${x.t}>${x.t == "in" ? "+" : "−"}${x.a}<button class=s onclick="A.mdel('${x.id}')" aria-label="Delete">✕</button></span></div>`,
+            )
+            .join("") +
+          `</details>`
+        );
+      };
+      // ---------- tasks
+      const dd = (x) =>
+          x ? Math.round((new Date(x) - new Date(td())) / 864e5) : 99,
+        eu = (t) => {
+          const d = Math.min(dd(t.dl), dd(t.pl));
+          return d >= 99
+            ? t.ur || 1
+            : d <= 0
+              ? 5
+              : d <= 1
+                ? 4
+                : d <= 3
+                  ? 3
+                  : d <= 7
+                    ? 2
+                    : 1;
+        },
+        qd = (t) => {
+          const i = t.im >= 3,
+            u = eu(t) >= 3;
+          return i && u ? 0 : i ? 1 : u ? 2 : 3;
+        },
+        sc = (t) => t.im * 3 + eu(t) * 3 - t.ef,
+        recentDone = () =>
+          (S.doneTasks || []).filter((x) => {
+            const age = Date.now() - x.completedAt;
+            return age >= 0 && age <= 10 * 864e5;
+          });
+      let tf = "all",
+        tx = null;
+      const QC = ["#c8102e", "#d9a93b", "#4b8bb3", "#9a8a8f"],
+        QS = ["🔥 Do now", "📅 Plan", "⚡ Quick", "🍃 Later"],
+        RP = ["none", "daily", "weekly", "monthly"],
+        RL = {
+          none: "No repeat",
+          daily: "Every day",
+          weekly: "Every week",
+          monthly: "Every month",
+        },
+        sl = (i, f, n) =>
+          `<select onchange="A.tset('${i}','${f}',+this.value)">${[1, 2, 3, 4, 5].map((k) => `<option ${k == n ? "selected" : ""}>${k}</option>`).join("")}</select>`,
+        dch = (x, l) =>
+          x
+            ? `<em class="${dd(x) < 0 ? "od" : ""}">${l} ${x.slice(5)}</em>`
+            : "",
+        ted = (t) =>
+          `<div class=ed><label class=fl>Task</label><input id=tni value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)"><div class=row><label class=fl style="flex:1">Plan to do<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class=fl style="flex:1">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label></div><div class=row><label class=fl style="flex:1">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label><label class=fl style="flex:1">Effort${sl(t.id, "ef", t.ef)}</label><label class=fl style="flex:1">Importance${sl(t.id, "im", t.im)}</label></div><small>Urgency is automatic: <b>${eu(t)}/5</b>, from the days left until the plan date or deadline.</small><label class=fl>Notes</label><textarea rows=3 onchange="A.tset('${t.id}','no',this.value)">${esc(t.no)}</textarea><button onclick="A.tx('${t.id}')">Done editing</button></div>`,
+        tcard = (t) => {
+          const q = qd(t);
+          return `<div class="tc ${tx == t.id ? "wide" : ""}" style="border-top-color:${QC[q]}"><div class=task-head><button class=ck onclick="A.tdone('${t.id}')" aria-label="Complete task">○</button><b class=tt onclick="A.tx('${t.id}')">${esc(t.n)}</b></div><div class=task-actions><button class="s done" onclick="A.tdone('${t.id}')" aria-label="Mark task done">✓ Done</button><button class=s onclick="A.tx('${t.id}')" aria-label="Edit">${tx == t.id ? "✔" : "✎"}</button><button class=s onclick="A.tdel('${t.id}')" aria-label="Delete">${dc == t.id ? "Delete?" : "✕"}</button></div><div class=tags><em style="background:${QC[q]}22;color:${QC[q]}">${QS[q]}</em>${dch(t.pl, "Do")}${dch(t.dl, "Due")}${t.rp && t.rp != "none" ? "<em>🔁 " + t.rp + "</em>" : ""}<em>+${10 + t.ef * 5} pts</em></div>${t.no ? `<small>📝 ${esc(t.no)}</small>` : ""}${tx == t.id ? ted(t) : ""}</div>`;
+        },
+        doneCard = (x) =>
+          `<div class=tc style="border-top-color:var(--ok)"><b>${esc(x.task.n)}</b><small>Done ${esc(x.completedDate)}</small><button class=s onclick="A.tundo('${x.cid}')">↶ Undo</button></div>`,
+        vTask = () => {
+          const all = [...S.tasks].sort(
+              (a, b) => qd(a) - qd(b) || sc(b) - sc(a),
+            ),
+            n = (k) => all.filter((t) => qd(t) == k).length,
+            done = recentDone().sort((a, b) => b.completedAt - a.completedAt),
+            L = tf == "all" ? all : all.filter((t) => qd(t) == +tf);
+          const T = [
+            ["all", `All (${all.length})`],
+            ...QS.map((q, k) => ["" + k, `${q} (${n(k)})`]),
+            ["done", `✓ Done (${done.length})`],
+            ["r", "🎁 Rewards"],
+          ];
+          return (
+            `<div class=sum><span>Points<br><b>${S.pts}</b></span><span>Rewards claimed<br><b>${S.claimed}</b></span></div><div class="tabs sc">${T.map(([k, l]) => `<button class="${tf == k ? "on" : ""}" onclick="A.tf('${k}')">${l}</button>`).join("")}</div>` +
+            (tf == "r"
+              ? `<div class=row><input id=rn placeholder="New reward"><input id=rc type=number placeholder="Cost" style="max-width:90px"><button onclick="A.radd()">Add</button></div><div class=gal>` +
+                S.rewards
+                  .map((r) => {
+                    const ok = S.pts >= r.c;
+                    return `<div class=tc style="border-top-color:#d9a93b"><b>🎁 ${esc(r.n)}</b><small>${r.c} pts</small><div class=bar><i style="width:${Math.min(100, (S.pts / r.c) * 100)}%"></i></div><div class=row><button ${ok ? "" : "disabled"} onclick="A.rclaim('${r.id}')">${ok ? "Claim" : r.c - S.pts + " to go"}</button><button class=s onclick="A.rdel('${r.id}')">✕</button></div></div>`;
+                  })
+                  .join("") +
+                `</div>` +
+                (S.rewards.length ? "" : "<p>Add a treat you want to earn.</p>")
+              : tf == "done"
+                ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
+                  (done.length ? "" : "<p>No tasks completed in the last 10 days.</p>")
+                : `<div class=row><input id=tn placeholder="Quick add, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button onclick="A.tnew()">＋ New</button></div><div class=gal>${L.map(tcard).join("")}</div>` +
+                  (L.length ? "" : "<p>Nothing here yet. Tap ＋ New.</p>"))
+          );
+        };
+      // ---------- timer / tv / radio
+      const fmt = (n) => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`,
+        dur = (k) => Math.max(1, +(S.timer?.[k] || (k == "f" ? 25 : 5))) * 60;
+      let T = { m: "f", left: dur("f"), run: 0, end: 0, iv: 0 },
+        ac = null;
+      const oscillatorChime = () => {
+        try {
+          const C = window.AudioContext || window.webkitAudioContext;
+          if (!C) return;
+          ac = ac || new C();
+          if (ac.state == "suspended") ac.resume();
+          const c = ac;
+          [880, 1100, 1320].forEach((hz, i) => {
+            const t = c.currentTime + i * 0.22,
+              o = c.createOscillator(),
+              g = c.createGain();
+            o.type = "sine";
+            o.frequency.value = hz;
+            g.gain.setValueAtTime(0.0001, t);
+            g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+            o.connect(g);
+            g.connect(c.destination);
+            o.start(t);
+            o.stop(t + 0.2);
+          });
+        } catch {}
+      };
+      const chime = () => {
+        const audio = new Audio("notify.mp3");
+        audio.play().catch(oscillatorChime);
+      };
+      const notify = (body) => {
+        if (
+          typeof Notification === "undefined" ||
+          Notification.permission !== "granted"
+        )
+          return;
+        try {
+          new Notification("♥ My Wonderland · Timer", {
+            body,
+            icon: "icon-192.png",
+            tag: "wl-timer",
+          });
+        } catch {}
+      };
+      const tick2 = () => {
+        T.left = Math.max(0, Math.ceil((T.end - Date.now()) / 1000));
+        const e = $("#tclk");
+        if (e) e.textContent = fmt(T.left);
+        if (!T.left) {
+          clearInterval(T.iv);
+          T.run = 0;
+          const finished = T.m;
+          if (finished == "f") {
+            S.focus[td()] = (S.focus[td()] || 0) + 1;
+            xp(20);
+            save();
+          }
+          chime();
+          notify(
+            finished == "f"
+              ? "Focus session complete. Time for a break! ☕"
+              : "Break is over. Ready to focus? ♥",
+          );
+          navigator.vibrate?.([300, 100, 300]);
+          T.m = finished == "f" ? "b" : "f";
+          T.left = dur(T.m);
+          if (curF == vTimer) R();
+        }
+        drawT();
+      };
+      const vTimer = () => {
+        drawT();
+        const tot = Object.values(S.focus).reduce((a, b) => a + b, 0),
+          tm = S.timer || { f: 25, b: 5 },
+          np =
+            typeof Notification === "undefined" ? "unsupported" : Notification.permission;
+        return `<div class=sum><span>Focus today<br><b>${S.focus[td()] || 0}</b></span><span>All time<br><b>${tot}</b></span></div><div class=tabs><button class="${T.m == "f" ? "on" : ""}" onclick="A.tmode('f')">Focus ${tm.f}</button><button class="${T.m == "b" ? "on" : ""}" onclick="A.tmode('b')">Break ${tm.b}</button></div><div class=row><label style="flex:1">Focus min<input id=dfm type=number min=1 max=180 value="${tm.f}" onchange="A.tsetdur('f',this.value)"></label><label style="flex:1">Break min<input id=dbm type=number min=1 max=180 value="${tm.b}" onchange="A.tsetdur('b',this.value)"></label></div><div id=tclk style="font:700 72px 'Dancing Script',Mali,cursive;text-align:center;color:var(--r)">${fmt(T.left)}</div><div class=row><button style="flex:1" onclick="A.tgo()">${T.run ? "Pause" : "Start"}</button><button class=s onclick="A.trs()">Reset</button></div><button class=s style="margin:8px 0" onclick="A.tpip()">🪟 Float timer</button>${np == "granted" ? `<small>🔔 Device notifications are on.</small>` : `<button class=s style="margin:0 0 8px" onclick="A.notif()">🔔 Enable notifications</button>`}<h4>⏳ Daily time allowance</h4><small>Start when you begin an activity (such as scrolling); pause when you stop. Only active time counts down. Your remaining allowance is saved for today.</small><div id=budgetlist>${budgetRows()}</div><div class=card><b>New allowance</b><div class=row><input id=budgetname placeholder="Activity, e.g. Doomscrolling"><input id=budgethours type=number min="0.1" max="24" step="0.1" value="4" style="max-width:90px"><span>hours</span><button onclick="A.budgetAdd()">Add</button></div></div><h4>Timer presets</h4><div class=card><div class=row><input id=tpname placeholder="Preset name"><input id=tpf type=number min=1 max=180 placeholder="Focus" style="max-width:78px"><input id=tpb type=number min=1 max=180 placeholder="Break" style="max-width:78px"><button onclick="A.tpadd()">Save</button></div><div class=chips>${(S.presets || [])
+          .map(
+            (p) =>
+              `<span class=chip><button onclick="A.tpload('${p.id}')">${esc(p.n)} · ${p.f}/${p.b}</button><button class=s onclick="A.tpdel('${p.id}')" aria-label="Delete">✕</button></span>`,
+          )
+          .join("") || "<small>No presets saved yet.</small>"}</div></div><small>When a session ends you get a chime, a vibration and a device notification. Finish a focus session to earn 20 XP. Float timer opens a small always-on-top window.</small>`;
+      };
+      // Daily countdown budgets (e.g. doomscrolling allowance). Only the active
+      // budget runs; remaining seconds are stored in S and survive reloads.
+      let budgetIv = 0, budgetLast = 0;
+      const budgetData = () => {
+        if (!S.detBudget || S.detBudget.date !== td()) S.detBudget = { date: td(), items: (S.detBudget?.items || []).map(x => ({...x, remaining: x.limit})) };
+        S.detBudget.items = S.detBudget.items || [];
+        return S.detBudget;
+      };
+      const budgetFmt = (sec) => `${Math.floor(Math.max(0,sec)/3600)}h ${pad(Math.floor(Math.max(0,sec)%3600/60))}m`;
+      const budgetTick = () => {
+        const b = budgetData(), now = Date.now(), elapsed = Math.max(0, Math.floor((now-budgetLast)/1000)); budgetLast = now;
+        const x = b.items.find(x => x.running);
+        if (x && elapsed) { x.remaining = Math.max(0, x.remaining-elapsed); if (!x.remaining) x.running = false; save(false); }
+        const el = $("#budgetlist"); if (el) el.innerHTML = budgetRows();
+        if (!x || !x.running) { clearInterval(budgetIv); budgetIv = 0; save(); }
+      };
+      const budgetRows = () => budgetData().items.map(x => `<div class=card><b>${esc(x.name)}</b><div class=sum><span>Remaining<br><b>${budgetFmt(x.remaining)}</b></span><span>Daily limit<br><b>${budgetFmt(x.limit)}</b></span></div><div class=row><button onclick="A.budgetToggle('${x.id}')">${x.running ? 'Pause' : x.remaining ? 'Start use' : 'Used up'}</button><button class=s onclick="A.budgetReset('${x.id}')">Reset</button><button class=s onclick="A.budgetDel('${x.id}')">✕</button></div></div>`).join("") || "<small>Add a countdown allowance below.</small>";
+      const TS = ["To watch", "Watching", "Done"],
+        yt = (u) => window.open(u, "_blank", "noopener");
+      const vTV = () => {
+        const body = [0, 1, 2]
+          .map((s) => {
+            const L = S.tv.filter((x) => x.s == s);
+            return L.length
+              ? `<h4>${TS[s]} (${L.length})</h4><div class=gal>${L.map((x) => `<div class=tc style="border-top-color:${QC[s + 1]}"><b style="cursor:pointer" onclick="A.ytn('${x.id}')">▶ ${esc(x.n)}</b><div class=tags><em>${esc(x.k)}</em></div><div class=row><button class=s onclick="A.vnext('${x.id}')">${s < 2 ? "→ " + TS[s + 1] : "↺ Again"}</button><button class=s onclick="A.vdel('${x.id}')">✕</button></div></div>`).join("")}</div>`
+              : "";
+          })
+          .join("");
+        return (
+          `<div class=row><input id=vq placeholder="Search YouTube" onkeydown="event.key=='Enter'&&A.ytq('v')"><button onclick="A.ytq('v')">Search</button></div><button style="width:100%" onclick="yt('https://www.youtube.com')">▶ Open YouTube</button><h4>My watchlist</h4><small>Tap a title to search it on YouTube.</small><div class=row><input id=vn placeholder="Show, channel or video"><select id=vk style="max-width:100px"><option>Video</option><option>Series</option><option>Movie</option><option>Channel</option></select><button onclick="A.vadd()">Add</button></div>` +
+          (body || "<p>Nothing saved yet.</p>")
+        );
+      };
+      const vRadio = () =>
+        `<div class=row><input id=rq placeholder="Search YouTube Music" onkeydown="event.key=='Enter'&&A.ytq('r')"><button onclick="A.ytq('r')">Search</button></div><button style="width:100%" onclick="yt('https://music.youtube.com')">🎵 Open YouTube Music</button><h4>My playlists</h4><input id=rdn placeholder="Playlist name"><div class=row><input id=rdu placeholder="Paste a YouTube Music link"><button onclick="A.oadd()">Save</button></div>` +
+        (S.radio
+          .map(
+            (x) =>
+              `<div class=row><a href="${esc(x.u)}" target=_blank rel=noopener style="flex:1;color:var(--r);font-weight:700">🎵 ${esc(x.n)}</a><button class=s onclick="A.odel('${x.id}')">✕</button></div>`,
+          )
+          .join("") || "<p>Paste a playlist link to keep it here.</p>");
+      const WX = [
+        "☀️ Sunny",
+        "⛅ Partly cloudy",
+        "☁️ Cloudy",
+        "🌧 Rainy",
+        "⛈ Stormy",
+        "🌫 Foggy",
+        "🥵 Hot",
+        "❄️ Cold",
+      ];
+      let pc, pv;
+      function drawT() {
+        if (!pc) return;
+        const x = pc.getContext("2d");
+        x.fillStyle = "#a8203a";
+        x.fillRect(0, 0, 320, 180);
+        x.fillStyle = "#fff3e0";
+        x.textAlign = "center";
+        x.font = "bold 78px serif";
+        x.fillText(fmt(T.left), 160, 105);
+        x.font = "22px sans-serif";
+        x.fillText(
+          (T.m == "f" ? "♥ Focus" : "☕ Break") + (T.run ? "" : " · paused"),
+          160,
+          150,
+        );
+      }
+      // ---------- manifest hub
+      const PA = [
+          "What would make today feel magical?",
+          "Who do I want to be today?",
+          "What am I ready to receive?",
+          "Which small action moves me closer to my vision?",
+          "What am I excited about today?",
+          "How do I want to feel today, and how will I create it?",
+          "What would my future self thank me for today?",
+        ],
+        PN = [
+          "What made me smile today?",
+          "What did I learn about myself?",
+          "What am I proud of today?",
+          "What would I do differently tomorrow?",
+          "Where did I feel most aligned today?",
+          "What am I letting go of tonight?",
+          "What small win deserves a celebration?",
+        ],
+        AF = [
+          "I am worthy of everything I desire.",
+          "I attract love, abundance and joy.",
+          "I am becoming the best version of myself.",
+          "Everything I need is already on its way to me.",
+          "I am calm, confident and grateful.",
+          "My dreams are unfolding beautifully.",
+        ],
+        MG = [
+          ["💝", "Loving"],
+          ["🌺", "Content"],
+          ["💭", "Reflective"],
+          ["🌟", "Energetic"],
+          ["🌸", "Peaceful"],
+          ["💫", "Motivated"],
+          ["🙏", "Grateful"],
+          ["🌧", "Anxious"],
+          ["😴", "Tired"],
+        ];
+      let md = td(),
+        mtab = "am",
+        wf = "all";
+      const pick = (a, d, o) => {
+          const n = Math.floor(new Date(d + "T12:00:00") / 864e5) + (o || 0);
+          return a[((n % a.length) + a.length) % a.length];
+        },
+        dayoff = (d, n) => td(new Date(+new Date(d + "T12:00:00") + n * 864e5)),
+        mw = (k, l, r = 2) =>
+          `<label class=fl>${l}</label><textarea rows=${r} oninput="A.mf('${k}',this.value)">${esc((S.mj[md] || {})[k])}</textarea>`,
+        auto = (d) => {
+          const H = S.habits,
+            hd = H.filter((h) => S.hl[d + h.id]).length,
+            tn = (S.tdn || {})[d] || 0,
+            ml = S.food.filter((x) => x.d == d).length,
+            wa = (S.water || {})[d] || 0,
+            fo = S.focus[d] || 0,
+            P = [];
+          if (H.length) P.push(`ticked ${hd} of ${H.length} habits`);
+          if (tn) P.push(`finished ${tn} task${tn > 1 ? "s" : ""}`);
+          if (ml) P.push(`logged ${ml} meal${ml > 1 ? "s" : ""}`);
+          if (wa) P.push(`drank ${wa} glass${wa > 1 ? "es" : ""} of water`);
+          if (fo) P.push(`completed ${fo} focus session${fo > 1 ? "s" : ""}`);
+          const r = H.length ? hd / H.length : 0;
+          return (
+            (P.length
+              ? `On this day you ${P.join(", ")}. `
+              : "No activity recorded for this day. ") +
+            (r >= 0.7
+              ? "Beautiful consistency, you are showing up for your vision. ✨"
+              : r > 0
+                ? "Every small step counts. Be proud of what you did. 🌷"
+                : "Tomorrow is a fresh page. Be gentle with yourself. 🌙")
+          );
+        };
+      const vMani = () => {
+        const f = S.mj[md] || {},
+          T = [
+            ["am", "☀️ Morning"],
+            ["pm", "🌙 Night"],
+            ["vg", "🎯 Vision"],
+            ["wn", "🏆 Wins"],
+          ],
+          nav = `<div class=row><button class=s onclick="A.mday(-1)">◀</button><input type=date value="${md}" onchange="A.mset(this.value)" style="max-width:170px"><button class=s onclick="A.mday(1)">▶</button></div>`,
+          mood = `<h4>How I feel</h4><div class=chips>${MG.map(([e, n]) => `<button class="s ${(f.moods || []).includes(n) ? "on" : ""}" onclick="A.mmood('${n}')">${e} ${n}</button>`).join("")}</div>`;
+        let b = `<div class="tabs sc">${T.map(([k, l]) => `<button class="${mtab == k ? "on" : ""}" onclick="mtab='${k}';R()">${l}</button>`).join("")}</div>`;
+        if (mtab == "am") {
+          const af = pick([...S.affs, ...AF], md, f.ao),
+            tm = (S.mj[dayoff(md, -1)] || {}).tom;
+          b +=
+            nav +
+            `<div class=card style="background:#fff3e0;text-align:center"><small>Affirmation of the day</small><div style="font:700 22px 'Dancing Script',Mali,Mali,cursive;color:var(--r)">${esc(af)}</div><div class=row><button class=s onclick="A.mshuf('ao')">🔀 Another</button><button class="s ${f.said ? "on" : ""}" onclick="A.mtog('said')">${f.said ? "✔ Said it" : "Say it aloud"}</button></div></div>` +
+            mw("aff", "My own affirmation") +
+            `<details><summary>My affirmation list</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class=s onclick="A.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Add an affirmation"><button onclick="A.aadd()">Add</button></div></details>` +
+            `<h4>✨ Guided prompt</h4><div class=row><i style="flex:1">${esc(pick(PA, md, f.po))}</i><button class=s onclick="A.mshuf('po')">🔀</button></div>` +
+            mw("pa", "My answer", 3) +
+            (tm
+              ? `<div class=card><small>The intention you set last night</small><br>${esc(tm)}</div>`
+              : "") +
+            mw("int", "Today's intention") +
+            mw("gra", "I'm grateful for (3 things)", 3) +
+            mw("goal", "My top goal for today") +
+            mw("man", "What I'm manifesting") +
+            mw("act", "Aligned action I'll take today") +
+            `<button class="${f.viz ? "on" : ""}" style="width:100%;margin-top:8px" onclick="A.mtog('viz')">${f.viz ? "✔ Visualized my vision" : "🔮 I visualized my vision (2 min)"}</button>` +
+            mood;
+        } else if (mtab == "pm") {
+          b +=
+            nav +
+            `<div class=card style="background:#fff3e0"><small>🌙 Automated reflection</small><br>${esc(auto(md))}</div><h4>✨ Reflection prompt</h4><div class=row><i style="flex:1">${esc(pick(PN, md, f.no2))}</i><button class=s onclick="A.mshuf('no2')">🔀</button></div>` +
+            mw("pa2", "My answer", 3) +
+            mw("well", "What went well today") +
+            mw("les", "A lesson I learned") +
+            mw("win", "One win I'm celebrating") +
+            `<button class=s onclick="A.wfrom()">🏆 Add this win to my log</button>` +
+            mw("lim", "Limiting belief I release") +
+            mw("emp", "Chosen empowered thought") +
+            mw("gran", "Grateful tonight") +
+            mw("tom", "Tomorrow's intention") +
+            mood +
+            `<h4>How I felt today (1–10)</h4><div class=chips>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<button class="s ${f.rate === n ? "on" : ""}" onclick="A.mrate(${n})">${n}</button>`).join("")}</div>`;
+        } else if (mtab == "vg") {
+          b +=
+            `<div class=row><input id=vgn placeholder="A long-term vision goal"><input id=vgd type=date style="max-width:150px"></div><button style="width:100%" onclick="A.vgadd()">Add goal</button>` +
+            (S.vg
+              .map(
+                (g) =>
+                  `<div class=card><div class=row>${ring(g.p || 0, "#a8203a")}<b style="flex:1">${esc(g.n)}</b><button class=s onclick="A.vgdel('${g.id}')">${dc == g.id ? "Delete?" : "✕"}</button></div><small>${g.d ? "Target " + g.d + " · " + Math.max(0, dd(g.d)) + " days left" : "No target date"}</small><input type=range min=0 max=100 step=5 value="${g.p || 0}" onchange="A.vgset('${g.id}','p',+this.value)"><textarea rows=2 placeholder="Why this matters, next steps…" onchange="A.vgset('${g.id}','w',this.value)">${esc(g.w)}</textarea></div>`,
+              )
+              .join("") ||
+              "<p>Dream big. Add your first long-term vision.</p>");
+        } else {
+          const t = td(),
+            L = S.wins.filter(
+              (w) =>
+                wf == "all" ||
+                (wf == "t"
+                  ? w.d == t
+                  : wf == "w"
+                    ? w.d >= ago(6)
+                    : w.d.startsWith(t.slice(0, 7))),
+            );
+          b +=
+            `<div class=row><input id=wnt placeholder="Celebrate a win 🎉" onkeydown="event.key=='Enter'&&A.wadd()"><button onclick="A.wadd()">Add</button></div><div class="tabs sc">${[
+              ["t", "Today"],
+              ["w", "Week"],
+              ["m", "Month"],
+              ["all", "All time"],
+            ]
+              .map(
+                ([k, l]) =>
+                  `<button class="${wf == k ? "on" : ""}" onclick="wf='${k}';R()">${l}</button>`,
+              )
+              .join("")}</div>` +
+            (L.length
+              ? [...L]
+                  .reverse()
+                  .map(
+                    (w) =>
+                      `<div class=card><div class=row><span>🎉 ${esc(w.t)}</span><button class=s onclick="A.wdel('${w.id}')" aria-label="Delete">✕</button></div><small>${w.d}</small></div>`,
+                  )
+                  .join("")
+              : "<p>No wins here yet. You deserve to celebrate!</p>") +
+            `<small>${S.wins.length} wins so far</small>`;
+        }
+        return b;
+      };
+      let acct = "";
+      const AV = () => (S.prof.img ? `<img src="${S.prof.img}" alt="">` : "♥"),
+        ios =
+          /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform == "MacIntel" && navigator.maxTouchPoints > 1),
+        sa =
+          matchMedia("(display-mode: standalone)").matches ||
+          navigator.standalone;
+      const vSet =
+        () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
+<h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
+<h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
+      // ---------- level, install, arrange
+      const xp = (n) => {
+        S.xp = Math.max(0, (S.xp || 0) + n);
+      };
+      function badge() {
+        $("#lv").innerHTML =
+          `<span class=av>${AV()}</span>${esc(S.prof.name || "")} Lv ${1 + Math.floor(S.xp / 100)}<i style="width:${S.xp % 100}%"></i>`;
+      }
+      let dip,
+        arr = 0,
+        dg,
+        selK,
+        lockAspect = 0,
+        dockPos = null,
+        dragDock = null;
+      const sv = $("svg"),
+        centers = new Map();
+      document.querySelectorAll(".w").forEach((g) => {
+        const b = g.getBBox();
+        centers.set(g.dataset.k, [b.x + b.width / 2, b.y + b.height / 2]);
+      });
+      addEventListener("beforeinstallprompt", (e) => {
+        e.preventDefault();
+        dip = e;
+      });
+      function applyPos() {
+        document.querySelectorAll(".w").forEach((g) => {
+          const k = g.dataset.k,
+            [b, c] = g.dataset.b.split(" ").map(Number),
+            p = S.pos[k] || [0, 0],
+            [sx, sy] = S.size[k] || [1, 1],
+            [cx, cy] = centers.get(k) || [0, 0];
+          g.setAttribute(
+            "transform",
+            `translate(${b + p[0] + cx - cx * sx} ${c + p[1] + cy - cy * sy}) scale(${sx} ${sy})`,
+          );
+          const lab = g.querySelector("text.lb, text.pc");
+          if (lab) {
+            const lp = S.labelPos[k] || [0, 0],
+              lf = S.labelFont[k];
+            lab.setAttribute("transform", `translate(${lp[0]} ${lp[1]})`);
+            lab.style.fontSize = lf?.s ? lf.s + "px" : "";
+            lab.style.fontFamily = lf?.f || "";
+            lab.style.display = S.labelHide[k] ? "none" : "";
+          }
+        });
+        applyZ(sv);
+        const gymSvg = document.getElementById("sv-gym");
+        if (gymSvg) applyZ(gymSvg);
+      }
+      // ---- layers: furniture keep their DOM "slots"; we only swap which furniture sits in which slot
+      const zSlots = new Map(),
+        zDef = new Map(),
+        roomSvgFor = (key = selK) => {
+          const gymSvg = document.getElementById("sv-gym");
+          return key && gymSvg &&
+            [...gymSvg.querySelectorAll(".w")].some((g) => g.dataset.k == key)
+            ? gymSvg
+            : sv;
+        },
+        zWs = (root = roomSvgFor()) => [...root.querySelectorAll(".w")],
+        zEl = (k, root = roomSvgFor(k)) =>
+          zWs(root).find((w) => w.dataset.k == k),
+        zBuild = (root = roomSvgFor()) => {
+          const ws = zWs(root),
+            slots = zSlots.get(root);
+          if (slots && slots.length == ws.length) return;
+          if (slots) slots.forEach((m) => m.remove());
+          zSlots.set(root, ws.map((w) => {
+            const m = document.createComment("");
+            w.before(m);
+            return m;
+          }));
+          zDef.set(root, ws.map((w) => w.dataset.k));
+        },
+        zOrder = (root = roomSvgFor()) => {
+          zBuild(root);
+          const defs = zDef.get(root) || [],
+            saved = root === sv ? S.zo : S.zoGym,
+            base = [...new Set(saved || [])].filter((k) => defs.includes(k));
+          return [...base, ...defs.filter((k) => !base.includes(k))];
+        },
+        overlap = (a, b) => {
+          const r = a.getBoundingClientRect(),
+            q = b.getBoundingClientRect();
+          return r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top;
+        },
+        updZ = () => {
+          const e = $("#zl");
+          if (!e) return;
+          const o = zOrder();
+          e.textContent = selK ? o.indexOf(selK) + 1 + " / " + o.length : "";
+        };
+      function applyZ(root = roomSvgFor()) {
+        if (!window.zReady) return; // wait until the add-on has inserted its furniture
+        const ord = zOrder(root),
+          ws = zWs(root),
+          slots = zSlots.get(root);
+        if (ws.map((w) => w.dataset.k).join() == ord.join()) return;
+        ord.forEach((k, i) => slots[i].after(zEl(k, root)));
+      }
+      const pt = (e, targetSvg = sv) => {
+        const q = targetSvg.createSVGPoint();
+        q.x = e.clientX;
+        q.y = e.clientY;
+        return q.matrixTransform(targetSvg.getScreenCTM().inverse());
+      };
+      function updateLock() {
+        const b = $("#lk");
+        if (b) {
+          b.textContent = lockAspect ? "🔗 Locked" : "🔗 Free";
+          b.classList.toggle("on", !!lockAspect);
+        }
+      }
+      function updateHide() {
+        const b = $("#lh");
+        if (b) {
+          b.textContent = S.labelHide[selK] ? "🙈 Hidden" : "👁 Visible";
+          b.classList.toggle("on", !!S.labelHide[selK]);
+        }
+      }
+      function bindArrangeSvg(targetSvg) {
+        if (targetSvg.dataset.arrangeBound) return;
+        targetSvg.dataset.arrangeBound = "true";
+        targetSvg.addEventListener("pointerdown", (e) => {
+          if (!arr) return;
+          const g = e.target.closest(".w");
+          if (!g || !targetSvg.contains(g)) return;
+          e.preventDefault();
+          targetSvg.setPointerCapture(e.pointerId);
+          const p = pt(e, targetSvg),
+            k = g.dataset.k;
+          selK = k;
+          const sz = $("#sz");
+          if (sz) {
+            sz.hidden = false;
+            sz.dataset.k = k;
+            $("#szn").textContent =
+              g.dataset.n || g.querySelector("text.lb")?.textContent || k;
+            updZ();
+            const lf = S.labelFont[k];
+            if ($("#lf")) $("#lf").value = lf?.f || "Dancing Script";
+            updateHide();
+            updateLock();
+          }
+          dg = { k, svg: targetSvg, x: p.x, y: p.y, o: [...(S.pos[k] || [0, 0])] };
+        });
+        targetSvg.addEventListener("pointermove", (e) => {
+          if (!dg || dg.svg !== targetSvg) return;
+          const p = pt(e, targetSvg);
+          S.pos[dg.k] = [
+            Math.round(dg.o[0] + p.x - dg.x),
+            Math.round(dg.o[1] + p.y - dg.y),
+          ];
+          applyPos();
+        });
+        const finishDrag = () => {
+          if (!dg || dg.svg !== targetSvg) return;
+          save();
+          dg = null;
+        };
+        targetSvg.addEventListener("pointerup", finishDrag);
+        targetSvg.addEventListener("pointercancel", finishDrag);
+      }
+      bindArrangeSvg(sv);
+      const setupArrangeDock = () => {
+        const dh = $("#dockhead");
+        if (!dh) return;
+        dh.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          try {
+            dh.setPointerCapture(e.pointerId);
+          } catch {}
+          const r = $("#ab").getBoundingClientRect();
+          dragDock = { x: e.clientX, y: e.clientY, l: r.left, t: r.top };
+        });
+        dh.addEventListener("pointermove", (e) => {
+          if (!dragDock) return;
+          const ab = $("#ab"),
+            x = Math.max(
+              0,
+              Math.min(
+                innerWidth - ab.offsetWidth,
+                dragDock.l + e.clientX - dragDock.x,
+              ),
+            ),
+            y = Math.max(
+              0,
+              Math.min(
+                innerHeight - ab.offsetHeight,
+                dragDock.t + e.clientY - dragDock.y,
+              ),
+            );
+          ab.style.left = x + "px";
+          ab.style.top = y + "px";
+          dockPos = [x, y];
+        });
+        dh.addEventListener("pointerup", () => {
+          dragDock = null;
+        });
+      };
+      if (document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", setupArrangeDock, {
+          once: true,
+        });
+      else setupArrangeDock();
+      applyPos();
+      badge();
+      // ---------- actions
+      const A = {
+        open: (k) =>
+          arr
+            ? 0
+            : {
+                set: () => show("⚙ Settings", vSet),
+                timer: () => show("⏱ Focus timer", vTimer),
+                mani: () => {
+                  md = td();
+                  show("📚 Logs", vMani);
+                },
+                tv: () => show("📺 Watchlist", vTV),
+                radio: () => show("📻 Radio", vRadio),
+                cal: () => show("🗓 Calendar", vCal),
+                hab: () => show("📌 Habit board", vHab),
+                food: () => show("🍎 Fridge", vFood),
+                book: () => {
+                  bk = "j";
+                  pg = 1e9;
+                  lst = 0;
+                  show("📚 Journal shelf", vBook);
+                },
+                safe: () => show("🔐 Safe box", vMoney),
+                task: () => show("💻 Desk", vTask),
+              }[k](),
+        close: () => {
+          $("#m").hidden = true;
+          cur = 0;
+        },
+        login: async () => {
+          syncState("Connecting…");
+          await fbReady;
+          if (!fb || !FB.apiKey)
+            return alert(
+              "Firebase config was not loaded. Check firebase-config.js.",
+            );
+          const email = v("lemail").trim(),
+            pw = v("lpw");
+          if (!email || !pw) return alert("Enter your email and password.");
+          try {
+            await fb.a.signInWithEmailAndPassword(fb.auth, email, pw);
+            R();
+          } catch (e) {
+            alert(`Sign-in failed: ${e.message}`);
+          }
+        },
+        signup: async () => {
+          await fbReady;
+          if (!fb || !FB.apiKey)
+            return alert(
+              "Firebase config was not loaded. Check firebase-config.js.",
+            );
+          const email = v("lemail").trim(),
+            pw = v("lpw");
+          if (!email || !pw) return alert("Enter your email and password.");
+          try {
+            await fb.a.createUserWithEmailAndPassword(fb.auth, email, pw);
+            R();
+          } catch (e) {
+            alert(`Could not create account: ${e.message}`);
+          }
+        },
+        gcal: () =>
+          window.open(
+            "https://calendar.google.com/calendar/u/0/r",
+            "_blank",
+            "noopener",
+          ),
+        day: (k) => {
+          cd = k;
+          R();
+        },
+        nav: (n) => {
+          cm = new Date(cm.getFullYear(), cm.getMonth() + n, 1);
+          R();
+        },
+        cadd: () => {
+          const t = v("et").trim();
+          if (!t) return;
+          const stamp = (time) =>
+            cd.replaceAll("-", "") + "T" + time.replace(":", "") + "00";
+          window.open(
+            "https://calendar.google.com/calendar/u/0/r/eventedit?text=" +
+              encodeURIComponent(t) +
+              "&dates=" +
+              stamp(v("es")) +
+              "/" +
+              stamp(v("ee")),
+            "_blank",
+            "noopener",
+          );
+        },
+        hadd: () => {
+          const n = v("hn").trim();
+          if (n) {
+            S.habits.push({ id: id(), n });
+            save();
+            R();
+          }
+        },
+        hx: (i) => {
+          hx = hx == i ? null : i;
+          R();
+        },
+        hset: (i, x) => {
+          if (x.trim()) {
+            S.habits.find((h) => h.id == i).n = x.trim();
+            save();
+          }
+        },
+        hcolor: (i, x) => {
+          const h = S.habits.find((item) => item.id == i);
+          if (!h || !/^#[0-9a-f]{6}$/i.test(x)) return;
+          h.c = x;
+          save();
+          R();
+        },
+        hdel: (i) => {
+          if (sure(i)) {
+            S.habits = S.habits.filter((x) => x.id != i);
+            save();
+            R();
+          }
+        },
+        tick: (d, i) => {
+          S.hl[d + i] = !S.hl[d + i];
+          xp(S.hl[d + i] ? 5 : -5);
+          save();
+          R();
+        },
+        note: () => {
+          S.notes[td()] = v("nt");
+          save();
+        },
+        pic: (i) => {
+          const f = i.files[0];
+          if (!f) return;
+          const im = new Image();
+          im.onload = () => {
+            const c = document.createElement("canvas");
+            c.width = c.height = 96;
+            const s = Math.min(im.width, im.height);
+            c.getContext("2d").drawImage(
+              im,
+              (im.width - s) / 2,
+              (im.height - s) / 2,
+              s,
+              s,
+              0,
+              0,
+              96,
+              96,
+            );
+            fimg = c.toDataURL("image/jpeg", 0.6);
+          };
+          im.src = URL.createObjectURL(f);
+        },
+        fadd: () => {
+          const n = v("fn").trim();
+          if (!n) return;
+          const x = {
+            id: id(),
+            d: fd,
+            n,
+            mt: v("fmt"),
+            tm: v("ftm"),
+            k: +v("fk") || 0,
+            p: +v("fp") || 0,
+            c: +v("fc") || 0,
+            f: +v("ff") || 0,
+            img: fimg,
+          };
+          S.food.push(x);
+          if ($("#fsv").checked) savefav(x);
+          fimg = "";
+          xp(3);
+          save();
+          R();
+        },
+        fdel: (i) => {
+          S.food = S.food.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        fav: (i) => {
+          savefav(S.food.find((x) => x.id == i));
+          save();
+          R();
+        },
+        fuse: (i) => {
+          const x = S.favs.find((y) => y.id == i);
+          S.food.push({ ...x, id: id(), d: fd, mt: v("fmt"), tm: v("ftm") });
+          xp(3);
+          save();
+          R();
+        },
+        fvdel: (i) => {
+          S.favs = S.favs.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        fw: (n) => {
+          fd = td(new Date(+new Date(fd + "T12:00:00") + n * 864e5));
+          R();
+        },
+        fm: (n) => {
+          const x = new Date(fd + "T12:00:00");
+          x.setDate(1);
+          x.setMonth(x.getMonth() + n);
+          fd = td(x);
+          R();
+        },
+        goal: () => {
+          const k = +v("gk"),
+            p = +v("gp"),
+            c = +v("gc"),
+            f = +v("gf");
+          if (k > 0 && p > 0 && c > 0 && f > 0) {
+            S.goals = { k, p, c, f, w: +v("gw") || 8 };
+            save();
+            R();
+          }
+        },
+        bf: (k, x) => {
+          pgs()[pg].f[k] = x;
+          save();
+        },
+        bmood: (m) => {
+          const p = pgs()[pg];
+          p.f.mood = p.f.mood === m ? null : m;
+          save();
+          R();
+        },
+        brate: (n) => {
+          const p = pgs()[pg];
+          p.f.rate = p.f.rate === n ? null : n;
+          save();
+          R();
+        },
+        bdate: (x) => {
+          pgs()[pg].d = x || td();
+          srt();
+          save();
+          R();
+        },
+        bgo: (i) => {
+          pg = i;
+          lst = 0;
+          fl = 1;
+          R();
+        },
+        bp: (k) => {
+          const B = pgs();
+          if (k == 2) {
+            B.push({ d: td(), f: {} });
+            xp(5);
+            pg = B.length - 1;
+            srt();
+            fl = 1;
+          } else if (k < 0) {
+            pg = Math.max(0, pg - 1);
+            fl = 2;
+          } else {
+            pg = Math.min(B.length - 1, pg + 1);
+            fl = 1;
+          }
+          save();
+          R();
+        },
+        madd: () => {
+          const a = +v("ma");
+          if (!a) return;
+          S.money.push({
+            id: id(),
+            t: v("mt"),
+            a: Math.abs(a),
+            cat: v("mcat"),
+            c: v("mc"),
+            d: v("md") || td(),
+          });
+          xp(2);
+          save();
+          R();
+        },
+        mdel: (i) => {
+          S.money = S.money.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        mnav: (n) => {
+          const a = new Date(ma0 + "T12:00:00");
+          if (mr == "y") a.setFullYear(a.getFullYear() + n);
+          else if (mr == "m") {
+            a.setDate(1);
+            a.setMonth(a.getMonth() + n);
+          } else a.setDate(a.getDate() + 7 * n);
+          ma0 = td(a);
+          R();
+        },
+        mbud: (c, x) => {
+          S.bud[c] = +x || 0;
+          save();
+          R();
+        },
+        ytq: (k) => {
+          const q = v(k == "v" ? "vq" : "rq").trim(),
+            h =
+              k == "v"
+                ? "https://www.youtube.com"
+                : "https://music.youtube.com";
+          yt(
+            q
+              ? (k == "v" ? h + "/results?search_query=" : h + "/search?q=") +
+                  encodeURIComponent(q)
+              : h,
+          );
+        },
+        ytn: (i) =>
+          yt(
+            "https://www.youtube.com/results?search_query=" +
+              encodeURIComponent(S.tv.find((x) => x.id == i).n),
+          ),
+        tadd: () => {
+          const n = v("tn").trim();
+          if (!n) return;
+          const t = {
+            id: id(),
+            n,
+            dl: "",
+            pl: "",
+            rp: "none",
+            ef: 2,
+            im: 3,
+            ur: 1,
+            no: "",
+          };
+          S.tasks.push(t);
+          tx = t.id;
+          save();
+          R();
+        },
+        tx: (i) => {
+          tx = tx == i ? null : i;
+          R();
+          setTimeout(
+            () =>
+              document
+                .querySelector(".tc.wide")
+                ?.scrollIntoView({ block: "nearest" }),
+            50,
+          );
+        },
+        tf: (k) => {
+          tf = k;
+          R();
+        },
+        tset: (i, f, x) => {
+          if (f == "n" && !x.trim()) return;
+          S.tasks.find((t) => t.id == i)[f] = x;
+          save();
+          R();
+        },
+        tdone: (i) => {
+          const t = S.tasks.find((x) => x.id == i),
+            pt = 10 + t.ef * 5,
+            completedAt = Date.now(),
+            completedDate = td();
+          S.doneTasks = S.doneTasks || []; // keep the full history (the size guard trims the oldest only when needed)
+          S.doneTasks.push({
+            cid: id(),
+            task: { ...t },
+            completedAt,
+            completedDate,
+            points: pt,
+          });
+          S.pts += pt;
+          xp(pt);
+          S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
+          if (t.rp && t.rp != "none") {
+            const adv = (x) => {
+              const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
+              if (t.rp == "daily") d.setDate(d.getDate() + 1);
+              else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
+              else d.setMonth(d.getMonth() + 1);
+              return td(d);
+            };
+            if (t.dl) t.dl = adv(t.dl);
+            t.pl = adv(t.pl);
+          } else S.tasks = S.tasks.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        tundo: (i) => {
+          const x = (S.doneTasks || []).find((d) => d.cid == i);
+          if (!x) return;
+          const task = S.tasks.find((t) => t.id == x.task.id);
+          if (task) Object.assign(task, x.task);
+          else S.tasks.push({ ...x.task });
+          S.doneTasks = S.doneTasks.filter((d) => d.cid != i);
+          S.pts = Math.max(0, S.pts - x.points);
+          xp(-x.points);
+          const count = (S.tdn[x.completedDate] || 0) - 1;
+          if (count > 0) S.tdn[x.completedDate] = count;
+          else delete S.tdn[x.completedDate];
+          tx = null;
+          tf = "all";
+          save();
+          R();
+        },
+        tdel: (i) => {
+          if (sure(i)) {
+            S.tasks = S.tasks.filter((x) => x.id != i);
+            save();
+            R();
+          }
+        },
+        radd: () => {
+          if (v("rn") && +v("rc") > 0) {
+            S.rewards.push({ id: id(), n: v("rn"), c: +v("rc") });
+            save();
+            R();
+          }
+        },
+        rclaim: (i) => {
+          const r = S.rewards.find((x) => x.id == i);
+          if (S.pts < r.c) return alert("Not enough points yet. Keep going!");
+          S.pts -= r.c;
+          S.claimed++;
+          S.rewards = S.rewards.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        arr: () => {
+          arr = !arr;
+          document.body.classList.toggle("arr", arr);
+          $("#ab").hidden = !arr;
+          if (arr) {
+            A.close();
+            const ab = $("#ab"),
+              p = dockPos || [
+                Math.max(0, (innerWidth - ab.offsetWidth) / 2),
+                Math.max(0, innerHeight - ab.offsetHeight - 14),
+              ];
+            ab.style.left = p[0] + "px";
+            ab.style.top = p[1] + "px";
+          } else {
+            const sz = $("#sz");
+            if (sz) sz.hidden = true;
+            selK = null;
+          }
+        },
+        tpip: async () => {
+          try {
+            if (!pc) {
+              pc = document.createElement("canvas");
+              pc.width = 320;
+              pc.height = 180;
+              pv = document.createElement("video");
+              pv.muted = true;
+              pv.playsInline = true;
+              pv.style.cssText =
+                "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
+              document.body.appendChild(pv);
+              pv.srcObject = pc.captureStream(5);
+            }
+            drawT();
+            await pv.play();
+            if (pv.requestPictureInPicture) await pv.requestPictureInPicture();
+            else if (pv.webkitSetPresentationMode)
+              pv.webkitSetPresentationMode("picture-in-picture");
+            else throw 0;
+          } catch (e) {
+            alert(
+              "Floating timer is not supported in this browser. Try Chrome or Safari on a recent device.",
+            );
+          }
+        },
+        pset: (k, x) => {
+          (S.plan[cd] = S.plan[cd] || {})[k] = x;
+          save();
+        },
+        ps: (h, x) => {
+          const P = (S.plan[cd] = S.plan[cd] || {});
+          (P.s = P.s || {})[h] = x;
+          save();
+        },
+        pl: (k, i, f, x) => {
+          const P = (S.plan[cd] = S.plan[cd] || {});
+          P[k] = P[k] || [{}, {}, {}, {}];
+          P[k][i][f] = x;
+          save();
+        },
+        bwx: (i) => {
+          const p = pgs()[pg];
+          p.f.wx = p.f.wx === i ? null : i;
+          save();
+          R();
+        },
+        wset: (n) => {
+          const c = S.water[fd] || 0;
+          S.water[fd] = Math.max(0, c == n ? n - 1 : n);
+          if (S.water[fd] > c) xp(1);
+          save();
+          R();
+        },
+        mf: (k, x) => {
+          (S.mj[md] = S.mj[md] || {})[k] = x;
+          save();
+        },
+        mtog: (k) => {
+          const f = (S.mj[md] = S.mj[md] || {});
+          f[k] = !f[k];
+          if (f[k]) xp(3);
+          save();
+          R();
+        },
+        mmood: (n) => {
+          const f = (S.mj[md] = S.mj[md] || {});
+          f.moods = f.moods || [];
+          const i = f.moods.indexOf(n);
+          i < 0 ? f.moods.push(n) : f.moods.splice(i, 1);
+          save();
+          R();
+        },
+        mrate: (n) => {
+          const f = (S.mj[md] = S.mj[md] || {});
+          f.rate = f.rate === n ? null : n;
+          save();
+          R();
+        },
+        mshuf: (k) => {
+          const f = (S.mj[md] = S.mj[md] || {});
+          f[k] = (f[k] || 0) + 1;
+          save();
+          R();
+        },
+        mday: (n) => {
+          md = dayoff(md, n);
+          R();
+        },
+        mset: (x) => {
+          md = x || td();
+          R();
+        },
+        aadd: () => {
+          const a = v("afn").trim();
+          if (a) {
+            S.affs.push(a);
+            save();
+            R();
+          }
+        },
+        adel: (i) => {
+          S.affs.splice(i, 1);
+          save();
+          R();
+        },
+        vgadd: () => {
+          const n = v("vgn").trim();
+          if (n) {
+            S.vg.push({ id: id(), n, d: v("vgd"), p: 0, w: "" });
+            xp(2);
+            save();
+            R();
+          }
+        },
+        vgdel: (i) => {
+          if (sure(i)) {
+            S.vg = S.vg.filter((g) => g.id != i);
+            save();
+            R();
+          }
+        },
+        vgset: (i, k, x) => {
+          S.vg.find((g) => g.id == i)[k] = x;
+          save();
+          if (k == "p") R();
+        },
+        wadd: () => {
+          const t = v("wnt").trim();
+          if (t) {
+            S.wins.push({ id: id(), d: td(), t });
+            xp(5);
+            save();
+            R();
+          }
+        },
+        wdel: (i) => {
+          S.wins = S.wins.filter((w) => w.id != i);
+          save();
+          R();
+        },
+        wfrom: () => {
+          const t = ((S.mj[md] || {}).win || "").trim();
+          if (t && !S.wins.some((w) => w.t == t && w.d == md)) {
+            S.wins.push({ id: id(), d: md, t });
+            xp(5);
+            save();
+            R();
+          }
+        },
+        tnew: () => {
+          const t = {
+            id: id(),
+            n: "New task",
+            dl: "",
+            pl: "",
+            rp: "none",
+            ef: 2,
+            im: 3,
+            ur: 1,
+            no: "",
+          };
+          S.tasks.push(t);
+          tx = t.id;
+          tf = "all";
+          save();
+          R();
+          setTimeout(() => {
+            const e = $("#tni");
+            if (e) {
+              e.focus();
+              e.select();
+            }
+          }, 60);
+        },
+        resize: (dw, dh) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const [sx, sy] = S.size[selK] || [1, 1],
+            cl = (x) => Math.max(0.4, Math.min(2.5, +x.toFixed(2)));
+          let nx = cl(sx + dw),
+            ny = cl(sy + dh);
+          if (lockAspect) {
+            if (dw) ny = cl(sy * (nx / sx));
+            else if (dh) nx = cl(sx * (ny / sy));
+          }
+          S.size[selK] = [nx, ny];
+          applyPos();
+          save();
+        },
+        rsize: () => {
+          if (!selK) return alert("Tap a furniture first.");
+          S.size[selK] = [1, 1];
+          applyPos();
+          save();
+        },
+        lockToggle: () => {
+          lockAspect = !lockAspect;
+          updateLock();
+        },
+        moveL: (dx, dy) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const p = S.labelPos[selK] || [0, 0];
+          S.labelPos[selK] = [p[0] + dx, p[1] + dy];
+          applyPos();
+          save();
+        },
+        fontL: (d) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const f =
+            S.labelFont[selK] ||
+            (selK == "trpct" ? { s: 10 } : { s: 17, f: "Dancing Script" });
+          f.s = Math.max(9, Math.min(40, f.s + d));
+          S.labelFont[selK] = f;
+          applyPos();
+          save();
+        },
+        fontF: (f) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const o = S.labelFont[selK] || { s: selK == "trpct" ? 10 : 17 };
+          S.labelFont[selK] = { ...o, f };
+          applyPos();
+          save();
+        },
+        resetL: () => {
+          if (!selK) return alert("Tap a furniture first.");
+          delete S.labelPos[selK];
+          delete S.labelFont[selK];
+          delete S.labelHide[selK];
+          applyPos();
+          updateHide();
+          save();
+        },
+        hideL: () => {
+          if (!selK) return alert("Tap a furniture first.");
+          S.labelHide[selK] = !S.labelHide[selK];
+          applyPos();
+          updateHide();
+          save();
+        },
+        zmove: (d) => {
+          if (!selK) return alert("Tap a furniture first.");
+          const root = roomSvgFor(),
+            o = zOrder(root),
+            i = o.indexOf(selK);
+          if (i < 0) return;
+          let j;
+          if (d == "top") j = o.length - 1;
+          else if (d == "bot") j = 0;
+          else {
+            // step to just past the next furniture it actually overlaps, so a tap always changes what you see
+            const me = zEl(selK);
+            j = i + d;
+            while (j >= 0 && j < o.length && !overlap(me, zEl(o[j]))) j += d;
+            j = Math.max(0, Math.min(o.length - 1, j));
+          }
+          o.splice(i, 1);
+          o.splice(j, 0, selK);
+          if (root === sv) S.zo = o;
+          else S.zoGym = o;
+          applyZ(root);
+          updZ();
+          save();
+        },
+        zreset: () => {
+          const root = roomSvgFor();
+          if (root === sv) S.zo = [];
+          else S.zoGym = [];
+          applyZ(root);
+          updZ();
+          save();
+        },
+        rlay: () => {
+          S.pos = {};
+          save();
+          applyPos();
+        },
+        pname: (x) => {
+          S.prof.name = x.trim();
+          save();
+        },
+        logout: async () => {
+          try {
+            clearTimeout(tm);
+            if (uid && fb && (dirty || S.t)) await push();
+          } catch {}
+          if (unsub) {
+            unsub();
+            unsub = null;
+          }
+          try {
+            await fb.a.signOut(fb.auth);
+          } catch {}
+          uid = null;
+          acct = "";
+          S = { ...D };
+          dirty = 0;
+          localStorage[KEY] = JSON.stringify(S);
+          try {
+            window.guard && window.guard();
+          } catch {}
+          applyPos();
+          badge();
+          R();
+        },
+        ppic: (i) => {
+          const f = i.files[0];
+          if (!f) return;
+          const im = new Image();
+          im.onload = () => {
+            const c = document.createElement("canvas");
+            c.width = c.height = 96;
+            const q = Math.min(im.width, im.height);
+            c.getContext("2d").drawImage(
+              im,
+              (im.width - q) / 2,
+              (im.height - q) / 2,
+              q,
+              q,
+              0,
+              0,
+              96,
+              96,
+            );
+            S.prof.img = c.toDataURL("image/jpeg", 0.7);
+            save();
+            R();
+          };
+          im.src = URL.createObjectURL(f);
+        },
+        inst: async () => {
+          if (dip) {
+            dip.prompt();
+          } else
+            alert(
+              "On iPhone/iPad: tap Share, then Add to Home Screen. On Android: open the browser menu and tap Install app.",
+            );
+        },
+        // timer: editable durations, presets and device notifications
+        budgetAdd: () => {
+          const name = v("budgetname").trim(), hours = Math.max(0.1, Math.min(24, +v("budgethours") || 4));
+          if (!name) return alert("Name the activity first.");
+          const b = budgetData(); b.items.push({id:id(), name, limit:Math.round(hours*3600), remaining:Math.round(hours*3600), running:false}); save(); R();
+        },
+        budgetToggle: (i) => {
+          const b=budgetData(), x=b.items.find(y=>y.id==i); if(!x || (!x.remaining && !x.running)) return;
+          b.items.forEach(y=>y.running=false); x.running=!x.running; budgetLast=Date.now();
+          if(x.running && !budgetIv) budgetIv=setInterval(budgetTick,1000); else if(!x.running){clearInterval(budgetIv);budgetIv=0;}
+          save(); R();
+        },
+        budgetReset: (i) => { const x=budgetData().items.find(y=>y.id==i); if(x){x.remaining=x.limit;x.running=false;save();R();} },
+        budgetDel: (i) => { const b=budgetData(); b.items=b.items.filter(x=>x.id!=i); if(!b.items.some(x=>x.running)){clearInterval(budgetIv);budgetIv=0;} save();R(); },
+        tsetdur: (k, x) => {
+          const n = Math.max(1, Math.min(180, +x || (k == "f" ? 25 : 5)));
+          S.timer = S.timer || { f: 25, b: 5 };
+          S.timer[k] = n;
+          if (T.m == k && !T.run) T.left = dur(k);
+          save();
+          R();
+        },
+        notif: async () => {
+          if (typeof Notification === "undefined")
+            return alert("This browser does not support notifications.");
+          try {
+            await Notification.requestPermission();
+          } catch {}
+          R();
+        },
+        tpadd: () => {
+          const n = v("tpname").trim(),
+            f = Math.max(1, Math.min(180, +v("tpf") || 25)),
+            b = Math.max(1, Math.min(180, +v("tpb") || 5));
+          if (!n) return alert("Give the preset a name.");
+          S.presets = S.presets || [];
+          S.presets.push({ id: id(), n, f, b });
+          save();
+          R();
+        },
+        tpload: (i) => {
+          const p = (S.presets || []).find((x) => x.id == i);
+          if (!p) return;
+          clearInterval(T.iv);
+          T.run = 0;
+          T.m = "f";
+          S.timer = { f: p.f, b: p.b };
+          T.left = dur("f");
+          save();
+          R();
+        },
+        tpdel: (i) => {
+          S.presets = (S.presets || []).filter((p) => p.id != i);
+          save();
+          R();
+        },
+        // calendar: repeat a schedule hour daily / weekly / monthly
+        psr: (h, mode) => {
+          const s = (S.plan[cd] || {}).s || {};
+          let text = s[h];
+          if (text === undefined) {
+            const r = repFor(+h);
+            text = r ? r.t : "";
+          }
+          S.calRep = (S.calRep || []).filter(
+            (r) => !(r.h == +h && r.from <= cd),
+          );
+          if (mode != "none" && text)
+            S.calRep.push({ id: id(), h: +h, t: text, rep: mode, from: cd });
+          save();
+          R();
+        },
+        // storage housekeeping
+        slim: () => {
+          S.storeLimit = Math.max(1, Math.min(500, +v("slim") || 500));
+          save();
+          R();
+        },
+        clean: () => {
+          const before = bytes(),
+            n = prune(limitBytes() * 0.7);
+          save();
+          R();
+          alert(
+            n
+              ? `Removed ${n} old entries. Data size: ${(bytes() / 1048576).toFixed(2)} MB (was ${(before / 1048576).toFixed(2)} MB).`
+              : "Nothing old enough to clean yet.",
+          );
+        },
+        tmode: (k) => {
+          clearInterval(T.iv);
+          T.run = 0;
+          T.m = k;
+          T.left = dur(k);
+          R();
+        },
+        trs: () => {
+          clearInterval(T.iv);
+          T.run = 0;
+          T.left = dur(T.m);
+          R();
+        },
+        tgo: () => {
+          try {
+            if (typeof Notification !== "undefined" && Notification.permission == "default") {
+              const p = Notification.requestPermission();
+              p?.catch?.(() => {});
+            }
+            if (window.AudioContext || window.webkitAudioContext) {
+              const C = window.AudioContext || window.webkitAudioContext;
+              ac = ac || new C();
+              ac.resume?.();
+            }
+          } catch {}
+          if (T.run) {
+            clearInterval(T.iv);
+            T.run = 0;
+            T.left = Math.ceil((T.end - Date.now()) / 1000);
+          } else {
+            T.end = Date.now() + T.left * 1000;
+            T.run = 1;
+            T.iv = setInterval(tick2, 500);
+          }
+          R();
+        },
+        vadd: () => {
+          const n = v("vn").trim();
+          if (n) {
+            S.tv.push({ id: id(), n, k: v("vk"), s: 0 });
+            save();
+            R();
+          }
+        },
+        vnext: (i) => {
+          const x = S.tv.find((y) => y.id == i);
+          x.s = (x.s + 1) % 3;
+          if (x.s == 2) xp(5);
+          save();
+          R();
+        },
+        vdel: (i) => {
+          S.tv = S.tv.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        oadd: () => {
+          const n = v("rdn").trim();
+          let u = v("rdu").trim();
+          if (!n || !u) return;
+          if (!/^https?:\/\//i.test(u)) u = "https://" + u;
+          S.radio.push({ id: id(), n, u });
+          save();
+          R();
+        },
+        odel: (i) => {
+          S.radio = S.radio.filter((x) => x.id != i);
+          save();
+          R();
+        },
+        rdel: (i) => {
+          S.rewards = S.rewards.filter((x) => x.id != i);
+          save();
+          R();
+        },
+      };
+      document
+        .querySelectorAll(".f")
+        .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
+      // ---------- Firebase sync (loads only when configured; app works locally without it)
+      const fbReady = (async () => {
+        if (!FB.apiKey) return null;
+        try {
+          const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-",
+            [a, p, s] = await Promise.all(
+              ["app", "auth", "firestore"].map((m) => import(u + m + ".js")),
+            ),
+            app = a.initializeApp(FB);
+          fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
+          // Replace local state with the cloud copy for this account.
+          const adopt = (r) => {
+            S = { ...D, ...r, uid };
+            localStorage[KEY] = JSON.stringify(S);
+            dirty = 0;
+            try {
+              window.guard && window.guard();
+            } catch {}
+            applyPos();
+            badge();
+            syncState("Synced " + new Date().toLocaleTimeString());
+            if (!document.activeElement.matches("input,textarea")) R();
+          };
+          p.onAuthStateChanged(fb.auth, (us) => {
+            uid = us?.uid || null;
+            acct = us?.email || "";
+            if (unsub) {
+              unsub();
+              unsub = null;
+            }
+            if (curF == vSet) R();
+            if (!uid) return syncState("Not signed in");
+            let first = true;
+            unsub = s.onSnapshot(
+              s.doc(fb.db, "users", uid),
+              (d) => {
+                const r = d.data(),
+                  mine = S.uid === uid; // local copy already belongs to this account
+                if (!r) {
+                  // Brand-new account: keep guest data, but never inherit another account's data.
+                  if (S.uid && S.uid !== uid) S = { ...D };
+                  S.uid = uid;
+                  S.t = Date.now();
+                  first = false;
+                  return push();
+                }
+                if (d.metadata.hasPendingWrites) return; // echo of our own local write
+                if (first && !mine) {
+                  // First time this account is used on this device: the cloud is the truth.
+                  if (!S.uid && S.t)
+                    localStorage[KEY + "_guest"] = JSON.stringify(S); // safety backup of guest data
+                  adopt(r);
+                } else if (r.t > S.t) adopt(r);
+                else if (r.t < S.t) push();
+                else if (!S.uid) S.uid = uid;
+                first = false;
+              },
+              (e) => {
+                console.error("Firestore listener failed:", e);
+                syncState("Sync failed: " + e.message);
+              },
+            );
+          });
+          return fb;
+        } catch (e) {
+          console.error("Firebase init failed:", e);
+          syncState("Firebase unavailable");
+          return null;
+        }
+      })();
+      // ---------- optional background image for the room and the page (dimmed; default if missing)
+      (function () {
+        const candidates = [
+          "asset/bg.jpg",
+          "assets/bg.png",
+          "assets/background.jpg",
+        ];
+        const apply = (src) => {
+          const imageUrl = new URL(src, document.baseURI).href;
+          document.body.style.setProperty("--bg", 'url("' + imageUrl + '")');
+          const room = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "image",
+          );
+          room.setAttribute("x", "0");
+          room.setAttribute("y", "0");
+          room.setAttribute("width", "400");
+          room.setAttribute("height", "600");
+          room.setAttribute("preserveAspectRatio", "xMidYMid slice");
+          room.setAttribute("pointer-events", "none");
+          room.setAttribute("href", imageUrl);
+          const floor = [...sv.querySelectorAll("rect")].find(
+            (r) => r.getAttribute("y") == "350",
+          );
+          if (floor) floor.after(room);
+          else sv.prepend(room);
+        };
+        const tryNext = (i) => {
+          if (i >= candidates.length) return;
+          const im = new Image();
+          im.onload = () => apply(candidates[i]);
+          im.onerror = () => tryNext(i + 1);
+          im.src = candidates[i];
+        };
+        tryNext(0);
+      })();
+      if ("serviceWorker" in navigator)
+        navigator.serviceWorker.register("sw.js");

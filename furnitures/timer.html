@@ -1,0 +1,41 @@
+<g class="w" data-k="timer" data-b="0 0">
+          <g
+            class="f"
+            onclick="A.open('timer')"
+            role="button"
+            tabindex="0"
+            aria-label="Timer"
+          >
+            <g class="fb">
+              <circle
+                cx="136"
+                cy="84"
+                r="25"
+                fill="#fff3e0"
+                stroke="#d9a93b"
+                stroke-width="5"
+              />
+              <path
+                d="M136 68v16l10 6"
+                fill="none"
+                stroke-width="3"
+                stroke-linecap="round"
+              />
+              <circle cx="136" cy="84" r="2.5" fill="#b32642" stroke="none" />
+            </g>
+            <image
+              href="assets/timer.png"
+              x="108"
+              y="56"
+              width="56"
+              height="56"
+              preserveAspectRatio="xMidYMax meet"
+              visibility="hidden"
+              onload="
+                this.setAttribute('visibility', 'visible');
+                this.parentNode.querySelector('.fb').style.display = 'none';
+              "
+            />
+            <text class="lb" x="136" y="126" text-anchor="middle">Timer</text>
+          </g>
+        </g>

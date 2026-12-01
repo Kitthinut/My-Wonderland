@@ -1,0 +1,43 @@
+<g class="w" data-k="cal" data-b="0 0">
+          <g
+            class="f"
+            onclick="A.open('cal')"
+            role="button"
+            tabindex="0"
+            aria-label="Calendar"
+          >
+            <g class="fb">
+              <path d="M60 40v12" fill="none" stroke="#d9a93b" />
+              <rect x="22" y="52" width="76" height="90" rx="6" fill="#fff" />
+              <path
+                d="M22 74V58a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6v16z"
+                fill="#b32642"
+              />
+              <circle cx="42" cy="52" r="3.5" fill="#d9a93b" />
+              <circle cx="78" cy="52" r="3.5" fill="#d9a93b" />
+              <rect
+                x="28"
+                y="80"
+                width="64"
+                height="54"
+                fill="url(#dg)"
+                stroke="none"
+              />
+              <use href="#h" x="66" y="108" fill="#b32642" stroke="none" />
+            </g>
+            <image
+              href="assets/calendar.png"
+              x="18"
+              y="40"
+              width="84"
+              height="106"
+              preserveAspectRatio="xMidYMax meet"
+              visibility="hidden"
+              onload="
+                this.setAttribute('visibility', 'visible');
+                this.parentNode.querySelector('.fb').style.display = 'none';
+              "
+            />
+            <text class="lb" x="60" y="162" text-anchor="middle">Calendar</text>
+          </g>
+        </g>

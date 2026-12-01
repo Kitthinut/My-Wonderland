@@ -1,0 +1,899 @@
+/* js/gym.js — Multi-Room Slider & Wonderland Gym Room (Wall TV + Walk Machine + Fridge + Habits)
+   v2: compact, clearer, friendlier UI. Same data model (S.gym) and same host hooks
+   (S, td, dd, esc, id, xp, save, R, show, A.open, window.guard). */
+(() => {
+  /* ================= 1. STYLES ================= */
+  document.head.insertAdjacentHTML(
+    "beforeend",
+    `
+<style>
+/* ---------- Room switcher (segmented control) ---------- */
+#room-nav {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin: 6px auto 4px; max-width: 440px; padding: 0 6px;
+}
+.r-seg {
+  display: inline-flex; background: #352b72; border: 1.5px solid #ffc94d;
+  border-radius: 999px; padding: 2px; gap: 2px;
+}
+.r-tab {
+  border: 0; background: transparent; color: #d9ccff; font: inherit; font-size: 13px;
+  font-weight: 600; padding: 5px 16px; border-radius: 999px; cursor: pointer;
+  transition: background .18s, color .18s;
+}
+.r-tab.on { background: #ffc94d; color: #2f2a5a; }
+.r-tab:focus-visible, .g-btn:focus-visible, .g-seg button:focus-visible,
+.q-card:focus-visible, .q-chk:focus-visible, .mv:focus-visible { outline: 2px solid #ffc94d; outline-offset: 2px; }
+.r-hint { font-size: 11px; color: #8f7be0; }
+
+/* ---------- Room viewport ---------- */
+#room-stage { position: relative; width: 100%; overflow: hidden; touch-action: pan-y; }
+#room-track {
+  display: flex; width: 200%;
+  transition: transform .36s cubic-bezier(.22, 1, .36, 1); will-change: transform;
+}
+.room-pane { width: 50%; flex-shrink: 0; display: flex; justify-content: center; }
+.room-pane svg { width: 100%; max-width: 440px; height: auto; display: block; }
+@media (prefers-reduced-motion: reduce) {
+  #room-track, .q-card, .g-bar i { transition: none !important; }
+}
+
+/* ---------- Shared bits ---------- */
+.g-seg {
+  display: flex; background: #efe9ff; border-radius: 12px; padding: 3px; gap: 3px; margin-bottom: 8px;
+}
+.g-seg button {
+  flex: 1; border: 0; background: transparent; color: #5a4a8f; font: inherit; font-size: 13px;
+  font-weight: 600; padding: 6px 4px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+}
+.g-seg button.on { background: #fff; color: #2f2a5a; box-shadow: 0 1px 4px rgba(53,43,114,.18); }
+.g-btn {
+  border: 1.5px solid #c9b6ff; background: #fff; color: #3a2f7a; font: inherit; font-size: 13px;
+  font-weight: 600; padding: 6px 12px; border-radius: 10px; cursor: pointer;
+}
+.g-btn.pri { background: #46358c; color: #fff; border-color: #46358c; }
+.g-btn.gold { background: #ffc94d; color: #2f2a5a; border-color: #ffc94d; }
+.g-btn.block { width: 100%; padding: 10px; font-size: 15px; }
+.g-bar { height: 6px; background: rgba(120,100,190,.18); border-radius: 99px; overflow: hidden; }
+.g-bar i { display: block; height: 100%; background: #ffc94d; border-radius: 99px; transition: width .3s; }
+.g-bar.lt { background: rgba(255,255,255,.2); }
+.g-sub { font-size: 12px; color: #7a6a8f; }
+.g-empty { text-align: center; padding: 18px 8px; color: #7a6a8f; font-size: 13px; }
+
+/* ---------- TV: hero ---------- */
+.g-hero {
+  background: linear-gradient(135deg, #2e2463 0%, #46358c 60%, #6b489c 100%);
+  color: #fff8ff; border-radius: 16px; padding: 12px; margin-bottom: 8px; border: 2px solid #ffc94d;
+}
+.g-hero-top { display: flex; justify-content: space-between; font-size: 11px; color: #ffe38f; font-weight: 600; }
+.g-class { font-size: 24px; font-weight: 700; letter-spacing: .8px; margin-top: 2px; text-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.g-tag { font-size: 12px; opacity: .88; }
+.g-xp { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; }
+.g-xp .g-bar { flex: 1; }
+.g-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 10px; }
+.g-stat {
+  background: rgba(24,18,56,.6); border: 1px solid rgba(255,217,236,.3);
+  border-radius: 10px; padding: 5px 2px; text-align: center;
+}
+.g-stat em { display: block; font-style: normal; font-size: 13px; line-height: 1.1; }
+.g-stat b { display: block; font-size: 15px; color: #ffe38f; line-height: 1.15; }
+.g-stat span { font-size: 8.5px; text-transform: uppercase; opacity: .85; letter-spacing: .2px; }
+.g-stat.top { border-color: #ffc94d; background: rgba(255,201,77,.2); }
+
+/* ---------- TV: tiles & attribute bars ---------- */
+.g-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.g-tile { background: #f6f1ff; border: 1.5px solid #e4d9ff; border-radius: 12px; padding: 7px 6px; text-align: center; }
+.g-tile b { display: block; font-size: 18px; color: #3a2f7a; line-height: 1.1; }
+.g-tile small { font-size: 10px; color: #7a6a8f; }
+.g-lvl-box {
+  display: flex; align-items: center; gap: 10px; background: #261e54; color: #fff;
+  border-radius: 16px; padding: 10px; border: 1.5px solid #9a86e6; margin-bottom: 8px;
+}
+.g-lvl-badge {
+  background: linear-gradient(135deg, #ff7fae, #ff9e5e); border-radius: 12px;
+  padding: 6px 10px; text-align: center; min-width: 56px;
+}
+.g-lvl-badge b { display: block; font-size: 22px; line-height: 1; }
+.g-lvl-badge small { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.g-attr { display: grid; grid-template-columns: 96px 1fr 38px; align-items: center; gap: 8px; padding: 6px 2px; }
+.g-attr + .g-attr { border-top: 1px solid #efe9ff; }
+.g-attr-name { font-size: 12px; font-weight: 700; letter-spacing: .3px; color: #3a2f7a; white-space: nowrap; }
+.g-attr-val { text-align: right; font-size: 15px; font-weight: 700; color: #3a2f7a; }
+
+/* ---------- Walk machine: list ---------- */
+.q-top { background: #261e54; color: #fff; border-radius: 16px; padding: 10px 12px; margin-bottom: 8px; border: 1.5px solid #9a86e6; }
+.q-top-row { display: flex; justify-content: space-between; align-items: baseline; }
+.q-day { font-size: 22px; font-weight: 700; line-height: 1; }
+.q-day small { font-size: 12px; opacity: .7; font-weight: 500; }
+.q-top .g-bar { margin-top: 7px; }
+.q-add { display: flex; gap: 6px; margin-bottom: 8px; }
+.q-add input, .mv-add input {
+  flex: 1; min-width: 0; border: 1.5px solid #c9b6ff; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 14px;
+}
+.q-card {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; margin-bottom: 7px;
+  border-radius: 14px; background: #fff; border: 1.5px solid #e4d9ff; cursor: pointer;
+  transition: transform .14s, box-shadow .14s;
+}
+.q-card:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(53,43,114,.14); }
+.q-card.done { background: #eef9f3; border-color: #b8e2cc; }
+.q-chk {
+  width: 36px; height: 36px; border-radius: 50%; border: 2px solid #9a86e6; background: #fff;
+  color: transparent; font-size: 17px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+}
+.q-card.done .q-chk { background: #3f9c72; border-color: #3f9c72; color: #fff; }
+.q-main { flex: 1; min-width: 0; }
+.q-title { font-size: 15px; font-weight: 700; color: #2f2a5a; line-height: 1.2; display: flex; align-items: center; gap: 6px; }
+.q-title span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-card.done .q-title span.t { text-decoration: line-through; opacity: .65; }
+.q-fire { font-size: 11px; font-weight: 700; color: #b8741a; background: #fff1d4; border-radius: 8px; padding: 0 6px; flex-shrink: 0; }
+.q-meta { font-size: 11.5px; color: #7a6a8f; margin: 2px 0 5px; display: flex; gap: 8px; flex-wrap: wrap; }
+.q-go { color: #b3a5e0; font-size: 20px; flex-shrink: 0; }
+
+/* ---------- Walk machine: workout detail ---------- */
+.ws-top { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.ws-banner {
+  background: linear-gradient(135deg, #281f57, #593d99); color: #fff;
+  border-radius: 16px; padding: 12px; border: 2px solid #ffc94d; margin-bottom: 8px;
+}
+.ws-banner h3 { margin: 0 0 6px; font-size: 18px; color: #fff; }
+.ws-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+.ws-pills span { background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 8px; color: #ffe38f; font-size: 11px; font-weight: 700; }
+.ws-banner .g-bar { margin-top: 9px; }
+.mv-list { margin: 8px 0; }
+.mv {
+  display: flex; align-items: center; gap: 9px; padding: 8px 9px; margin-bottom: 5px;
+  background: #fff; border: 1.5px solid #e4d9ff; border-radius: 11px; cursor: pointer; font-size: 14px;
+}
+.mv.done { background: #eef9f3; border-color: #b8e2cc; }
+.mv .bx {
+  width: 22px; height: 22px; border-radius: 7px; border: 2px solid #9a86e6; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; color: transparent;
+}
+.mv.done .bx { background: #3f9c72; border-color: #3f9c72; color: #fff; }
+.mv .nm { flex: 1; min-width: 0; }
+.mv.done .nm { text-decoration: line-through; opacity: .65; }
+.mv .st { font-size: 12px; font-weight: 700; color: #8f6fe0; }
+.mv .x { border: 0; background: transparent; color: #b3a5e0; font-size: 16px; cursor: pointer; padding: 0 2px; }
+.mv-add { display: flex; gap: 6px; }
+.g-more { background: #f6f1ff; border: 1.5px solid #e4d9ff; border-radius: 12px; padding: 8px 10px; margin-top: 10px; }
+.g-more summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #3a2f7a; }
+.g-chips { display: flex; gap: 6px; margin: 8px 0 2px; }
+.g-log { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; margin-top: 6px; border-top: 1px solid #e4d9ff; font-size: 13px; }
+</style>`,
+  );
+
+  /* ================= 2. MULTI-ROOM SLIDER ================= */
+  // Pane 0 (left) = Gym Room, Pane 1 (right / default) = Main Room.
+  // Swipe finger RIGHT to reveal the Gym on the left; swipe LEFT to go back.
+  let curRoom = 1;
+
+  const mainSvg = document.getElementById("sv") || document.querySelector("svg");
+  if (!mainSvg) return;
+
+  const navBar = document.createElement("div");
+  navBar.id = "room-nav";
+  navBar.innerHTML = `
+    <div class="r-seg" role="tablist" aria-label="Rooms">
+      <button class="r-tab" id="rtab-0" role="tab" onclick="RM.go(0)">🏋️ Gym Room</button>
+      <button class="r-tab on" id="rtab-1" role="tab" onclick="RM.go(1)">🏠 Main Room</button>
+    </div>
+    <span class="r-hint" aria-hidden="true">swipe ↔</span>`;
+
+  const stage = document.createElement("div");
+  stage.id = "room-stage";
+  const track = document.createElement("div");
+  track.id = "room-track";
+  const gymPane = document.createElement("div");
+  gymPane.className = "room-pane";
+  gymPane.id = "pane-gym";
+  const mainPane = document.createElement("div");
+  mainPane.className = "room-pane";
+  mainPane.id = "pane-main";
+
+  mainSvg.parentNode.insertBefore(navBar, mainSvg);
+  mainSvg.parentNode.insertBefore(stage, mainSvg);
+  mainPane.appendChild(mainSvg);
+  track.appendChild(gymPane);
+  track.appendChild(mainPane);
+  stage.appendChild(track);
+
+  // The fridge now lives in the Gym Room.
+  const mainFridge = mainSvg.querySelector('.w[data-k="fridge"]');
+  if (mainFridge) mainFridge.style.display = "none";
+
+  const vb = mainSvg.getAttribute("viewBox") || "0 0 400 600";
+  gymPane.innerHTML = `
+<svg id="sv-gym" viewBox="${vb}" xmlns="http://www.w3.org/2000/svg">
+  <!-- Wonderland Gym Wall & Checkered Floor -->
+  <rect x="0" y="0" width="400" height="410" fill="#cdbdfa"/>
+  <path d="M0 0h400v410H0z" fill="#bfacf5" opacity=".45"/>
+  <path d="M40 0v410M120 0v410M200 0v410M280 0v410M360 0v410" stroke="#ffd36b" stroke-width="1.5" opacity=".35"/>
+  <g opacity=".85">
+    <path d="M148 165V88a42 42 0 0 1 84 0v77z" fill="#352b72" stroke="#ffd36b" stroke-width="3"/>
+    <path d="M190 46v119M148 108h84" stroke="#ffd36b" stroke-width="2"/>
+    <circle cx="172" cy="76" r="2" fill="#ffe38f"/>
+    <circle cx="206" cy="90" r="1.5" fill="#ffe38f"/>
+  </g>
+  <rect x="0" y="395" width="400" height="15" fill="#8f7be0"/>
+  <rect x="0" y="410" width="400" height="190" fill="#fff6e6"/>
+  <g fill="#d9ccff" opacity=".75">
+    <rect x="0" y="410" width="50" height="32"/><rect x="100" y="410" width="50" height="32"/>
+    <rect x="200" y="410" width="50" height="32"/><rect x="300" y="410" width="50" height="32"/>
+    <rect x="50" y="442" width="50" height="32"/><rect x="150" y="442" width="50" height="32"/>
+    <rect x="250" y="442" width="50" height="32"/><rect x="350" y="442" width="50" height="32"/>
+    <rect x="0" y="474" width="50" height="32"/><rect x="100" y="474" width="50" height="32"/>
+    <rect x="200" y="474" width="50" height="32"/><rect x="300" y="474" width="50" height="32"/>
+    <rect x="50" y="506" width="50" height="32"/><rect x="150" y="506" width="50" height="32"/>
+    <rect x="250" y="506" width="50" height="32"/><rect x="350" y="506" width="50" height="32"/>
+    <rect x="0" y="538" width="50" height="32"/><rect x="100" y="538" width="50" height="32"/>
+    <rect x="200" y="538" width="50" height="32"/><rect x="300" y="538" width="50" height="32"/>
+    <rect x="50" y="570" width="50" height="32"/><rect x="150" y="570" width="50" height="32"/>
+    <rect x="250" y="570" width="50" height="32"/><rect x="350" y="570" width="50" height="32"/>
+  </g>
+  <image href="assets/gym.png" x="0" y="0" width="400" height="600" preserveAspectRatio="xMidYMid slice" visibility="hidden" onload="this.setAttribute('visibility','visible')"/>
+
+  <g stroke="#4b3a8a" stroke-width="2.5" stroke-linejoin="round">
+    <!-- 1. WALL TV -->
+    <g class="w" data-k="gymtv" data-b="0 0">
+      <g class="f" onclick="A.open('gymtv')" role="button" tabindex="0" aria-label="Progress TV">
+        <g class="fb">
+          <rect x="24" y="54" width="164" height="104" rx="14" fill="#8f7be0" stroke="#ffd36b" stroke-width="3"/>
+          <rect x="34" y="64" width="144" height="82" rx="8" fill="#241d4f"/>
+          <path d="M46 116h24l8-18 10 30 10-22 8 10h48" fill="none" stroke="#ff7fae" stroke-width="2.5" stroke-linecap="round"/>
+          <text id="gtv-lvl" x="106" y="86" text-anchor="middle" font-size="12" font-weight="700" fill="#ffe38f" stroke="none">LVL 1 · INSIGHT</text>
+          <path d="M98 46l8-8 8 8" fill="none" stroke="#ffd36b" stroke-width="2.5"/>
+        </g>
+        <image href="assets/gym_tv.png" x="18" y="46" width="176" height="114" preserveAspectRatio="xMidYMid meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <text class="lb" x="106" y="176" text-anchor="middle">Progress TV</text>
+      </g>
+    </g>
+
+    <!-- 2. HABITS BOARD -->
+    <g class="w" data-k="gymhabits" data-b="0 0">
+      <g class="f" onclick="A.open('hab')" role="button" tabindex="0" aria-label="Habits and Workout Board">
+        <g class="fb">
+          <rect x="246" y="62" width="108" height="96" rx="12" fill="#8f7be0" stroke="#ffd36b" stroke-width="3"/>
+          <rect x="255" y="71" width="90" height="78" rx="6" fill="#fff0c8"/>
+          <rect x="264" y="80" width="28" height="24" rx="3" fill="#ffd9ec" stroke="none"/>
+          <rect x="302" y="84" width="32" height="26" rx="3" fill="#d9ccff" stroke="none"/>
+          <rect x="274" y="114" width="44" height="24" rx="3" fill="#ffe38f" stroke="none"/>
+        </g>
+        <image href="assets/habits.png" x="246" y="60" width="108" height="100" preserveAspectRatio="xMidYMid meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <text class="lb" x="300" y="176" text-anchor="middle">Habits</text>
+      </g>
+    </g>
+
+    <!-- 3. FRIDGE (moved from Main Room) -->
+    <g class="w" data-k="fridge" data-b="0 0">
+      <g class="f" onclick="A.open('fridge')" role="button" tabindex="0" aria-label="Fridge">
+        <g class="fb">
+          <rect x="254" y="246" width="98" height="190" rx="18" fill="#d9ccff" stroke="#ffd36b" stroke-width="3"/>
+          <line x1="254" y1="316" x2="352" y2="316" stroke="#8f7be0" stroke-width="2.5"/>
+          <rect x="266" y="274" width="6" height="26" rx="3" fill="#ffd36b" stroke="none"/>
+          <rect x="266" y="336" width="6" height="36" rx="3" fill="#ffd36b" stroke="none"/>
+          <circle cx="322" cy="284" r="7" fill="#ff7fae" stroke="none"/>
+        </g>
+        <image href="assets/fridge.png" x="252" y="242" width="102" height="196" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <text class="lb" x="303" y="454" text-anchor="middle">Fridge</text>
+      </g>
+    </g>
+
+    <!-- 4. WALK MACHINE -->
+    <g class="w" data-k="walk" data-b="0 0">
+      <g class="f" onclick="A.open('walk')" role="button" tabindex="0" aria-label="Walk Machine Quests">
+        <g class="fb">
+          <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#8f7be0" stroke-width="7"/>
+          <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#ffd36b" stroke-width="2"/>
+          <rect x="78" y="256" width="80" height="40" rx="10" fill="#352b72" stroke="#ffd36b" stroke-width="2.5"/>
+          <rect x="86" y="264" width="64" height="22" rx="5" fill="#241d4f" stroke="none"/>
+          <text id="wm-scr" x="118" y="279" text-anchor="middle" font-size="10" fill="#ffe38f" stroke="none">DAY 1 · QUESTS</text>
+          <rect x="48" y="422" width="140" height="18" rx="8" fill="#4b3a8a" stroke="#ffd36b" stroke-width="2.5"/>
+          <rect x="58" y="426" width="120" height="6" rx="3" fill="#ff7fae" stroke="none"/>
+        </g>
+        <image href="assets/treadmil.png" x="52" y="252" width="132" height="188" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <text class="lb" x="118" y="456" text-anchor="middle">Walk Machine</text>
+      </g>
+    </g>
+  </g>
+  <g fill="none" stroke="#ffd36b" pointer-events="none">
+    <rect x="3" y="3" width="394" height="594" rx="8" stroke-width="3"/>
+    <rect x="8" y="8" width="384" height="584" rx="5" opacity=".65"/>
+    <path d="M20 44V20h24M356 20h24v24M20 556v24h24M356 580h24v-24" stroke-width="2"/>
+  </g>
+  <g fill="#ffd36b" stroke="#4b3a8a" stroke-width="1" pointer-events="none" text-anchor="middle" font-family="Georgia,serif" font-size="20">
+    <text x="25" y="35">♥</text>
+    <text x="375" y="35">♠</text>
+    <text x="25" y="590">♣</text>
+    <text x="375" y="590">♦</text>
+  </g>
+</svg>`;
+  const gymSvg = gymPane.querySelector("#sv-gym");
+  gymSvg.querySelectorAll(".w").forEach((g) => {
+    const box = g.getBBox();
+    centers.set(g.dataset.k, [box.x + box.width / 2, box.y + box.height / 2]);
+  });
+  bindArrangeSvg(gymSvg);
+  applyPos();
+
+  /* ================= 3. ROOM SWITCHING ================= */
+  const syncRoomUI = () => {
+    track.style.transform = `translateX(${curRoom === 0 ? "0%" : "-50%"})`;
+    [0, 1].forEach((i) => {
+      const b = document.getElementById("rtab-" + i);
+      b.classList.toggle("on", curRoom === i);
+      b.setAttribute("aria-selected", curRoom === i ? "true" : "false");
+    });
+    // Keep the off-screen room out of the tab order / screen readers.
+    gymPane.inert = curRoom !== 0;
+    mainPane.inert = curRoom !== 1;
+    gymPane.setAttribute("aria-hidden", curRoom !== 0);
+    mainPane.setAttribute("aria-hidden", curRoom !== 1);
+  };
+
+  window.RM = {
+    go: (idx) => {
+      curRoom = idx === 0 ? 0 : 1;
+      syncRoomUI();
+    },
+  };
+
+  let sx = 0, sy = 0;
+  stage.addEventListener("touchstart", (e) => {
+    sx = e.touches[0].clientX;
+    sy = e.touches[0].clientY;
+  }, { passive: true });
+  stage.addEventListener("touchend", (e) => {
+    const dx = e.changedTouches[0].clientX - sx;
+    const dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      if (dx > 0 && curRoom === 1) RM.go(0); // drag right → reveal Gym (left)
+      if (dx < 0 && curRoom === 0) RM.go(1); // drag left → back to Main (right)
+    }
+  }, { passive: true });
+
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (document.querySelector(".ov.on, #ov.on")) return;
+    if (e.key === "ArrowLeft") RM.go(0);
+    if (e.key === "ArrowRight") RM.go(1);
+  });
+
+  syncRoomUI();
+
+  /* ================= 4. DATA SEED & HABITS ================= */
+  const GYM_HABITS = [
+    ["h_gym_q", "🏃 Daily gym quest completed"],
+    ["h_gym_str", "🔥 Workout streak active"],
+  ];
+
+  const seedGym = () => {
+    S.gym = S.gym || {
+      startDay: td(),
+      challengeDays: 66,
+      quests: [
+        {
+          id: "q_run", title: "Run 5km", freq: "3x/week", diff: "Hard",
+          cur: 0, target: 5, unit: "km", streak: 9, attr: "STR", xp: 120,
+          doneDates: {}, skippedDates: {},
+          session: {
+            name: "Cardio Endurance", duration: "32 min",
+            moves: [
+              { id: "m1", name: "Warm-up brisk walk", sets: "1×5 min", done: false },
+              { id: "m2", name: "Steady 5km run", sets: "1×5 km", done: false },
+              { id: "m3", name: "Cool-down calf stretch", sets: "2×1 min", done: false },
+            ],
+          },
+        },
+        {
+          id: "q_push", title: "Push Day · Upper Strength", freq: "Daily", diff: "Medium",
+          cur: 0, target: 14, unit: "sets", streak: 12, attr: "STR", xp: 150,
+          doneDates: {}, skippedDates: {},
+          session: {
+            name: "Push Day", duration: "42 min",
+            moves: [
+              { id: "p1", name: "Bench press", sets: "4×8", done: false },
+              { id: "p2", name: "Overhead press", sets: "4×6", done: false },
+              { id: "p3", name: "Push-up", sets: "3×12", done: false },
+              { id: "p4", name: "Dip", sets: "3×8", done: false },
+            ],
+          },
+        },
+        {
+          id: "q_read", title: "Read 20 pages", freq: "Daily", diff: "Easy",
+          cur: 8, target: 20, unit: "pages", streak: 7, attr: "WIS", xp: 80,
+          doneDates: {}, skippedDates: {},
+          session: {
+            name: "Deep Reading", duration: "25 min",
+            moves: [
+              { id: "r1", name: "Focused reading (no phone)", sets: "20 pages", done: false },
+              { id: "r2", name: "Write 1 key takeaway", sets: "1 note", done: false },
+            ],
+          },
+        },
+        {
+          id: "q_med", title: "Meditate 5 min", freq: "Daily", diff: "Easy",
+          cur: 0, target: 5, unit: "min", streak: 5, attr: "FOC", xp: 60,
+          doneDates: {}, skippedDates: {},
+          session: {
+            name: "Mindful Breath", duration: "5 min",
+            moves: [{ id: "md1", name: "Box breathing (4-4-4-4)", sets: "5 min", done: false }],
+          },
+        },
+      ],
+      recentLogs: [{ id: "rl1", title: "Pull Day · A", meta: "Mon · 18 sets · 48 min", vol: "5,840 kg" }],
+    };
+
+    S.hmade = S.hmade || {};
+    GYM_HABITS.forEach(([k, n]) => {
+      if (!S.hmade[k]) {
+        S.hmade[k] = 1;
+        S.habits.push({ id: k, n });
+      }
+    });
+  };
+
+  const syncGymHabits = () => {
+    if (!S.gym) return 0;
+    let ch = 0;
+    const d = td();
+    const anyDone = S.gym.quests.some((q) => q.doneDates?.[d]);
+    const anyStreak = S.gym.quests.some((q) => (q.streak || 0) >= 3);
+    const map = { h_gym_q: anyDone, h_gym_str: anyStreak };
+    Object.entries(map).forEach(([k, ok]) => {
+      if (!S.habits.some((h) => h.id === k)) return;
+      const key = d + k;
+      if (ok && !S.hl[key]) {
+        S.hl[key] = true;
+        ch = 1;
+      } else if (!ok && S.hl[key]) {
+        delete S.hl[key];
+        ch = 1;
+      }
+    });
+    return ch;
+  };
+
+  /* ================= 5. STATS ================= */
+  const computeStats = () => {
+    const d = td();
+    const fdToday = (S.food || []).filter((x) => x.d === d);
+    const protToday = fdToday.reduce((a, x) => a + (+x.p || 0), 0);
+    const waterToday = (S.water || {})[d] || 0;
+    const focusTotal = Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0);
+    const habitsDone = Object.values(S.hl || {}).filter(Boolean).length;
+    const gymQuestsDone = S.gym.quests.reduce((a, q) => a + Object.keys(q.doneDates || {}).length, 0);
+    const tasksDone = (S.doneTasks || []).length + gymQuestsDone;
+    const booksDone = (S.lg?.books || []).filter((b) => b.s === 1).length;
+    const lessonsDone = (S.lg?.lessons || []).length;
+    const journalDays = Object.keys(S.jr || {}).length;
+    const streakSum = S.gym.quests.reduce((a, q) => a + (q.streak || 0), 0);
+
+    const wisdom = Math.min(999, 25 + focusTotal * 4 + booksDone * 15 + lessonsDone * 5);
+    const confidence = Math.min(999, 30 + journalDays * 4 + habitsDone * 2);
+    const strength = Math.min(999, 25 + gymQuestsDone * 12 + Math.round(protToday / 10));
+    const discipline = Math.min(999, 20 + habitsDone * 3 + streakSum);
+    const focus = Math.min(999, 25 + focusTotal * 5 + waterToday * 2);
+
+    const attrs = [
+      { k: "WISDOM", short: "WIS", v: wisdom, icon: "🔮", color: "#a882ff" },
+      { k: "CONFIDENCE", short: "CON", v: confidence, icon: "🛡️", color: "#3f9c72" },
+      { k: "STRENGTH", short: "STR", v: strength, icon: "⚔️", color: "#ff7fae" },
+      { k: "DISCIPLINE", short: "DIS", v: discipline, icon: "🔒", color: "#4b8bb3" },
+      { k: "FOCUS", short: "FOC", v: focus, icon: "🎯", color: "#ffc94d" },
+    ];
+
+    const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0];
+    const classMap = {
+      WISDOM: ["SCHOLAR", "Knowledge compounds every page you turn."],
+      CONFIDENCE: ["PALADIN", "Your consistency builds unshakable self-trust."],
+      STRENGTH: ["VALKYRIE", "Your body grows stronger with every rep."],
+      DISCIPLINE: ["ROGUE", "Your peak days are who you are."],
+      FOCUS: ["ARCHER", "Locked-in attention turns effort into mastery."],
+    };
+    const [clsName, clsTag] = classMap[topAttr.k];
+
+    const totalXp = (S.xp || 0) + tasksDone * 25 + habitsDone * 15;
+    const level = Math.max(1, Math.floor(totalXp / 500) + 1);
+    const xpInLvl = totalXp % 500;
+
+    return {
+      attrs, topAttr, clsName, clsTag, totalXp, level, xpInLvl,
+      xpToNext: 500 - xpInLvl,
+      dayNum: Math.max(1, dd(S.gym.startDay || td()) + 1),
+      tasksDone,
+      todayTasks: S.gym.quests.filter((q) => q.doneDates?.[d]).length,
+      protToday, streakSum,
+      focusToday: (S.focus || {})[d] || 0,
+      waterLiters: (waterToday * 0.25).toFixed(1),
+    };
+  };
+
+  /* ================= 6. WALL TV ================= */
+  let tvTab = "insight"; // 'insight' | 'rating'
+  let ratingSpan = "current"; // 'current' | 'day1' | 'day66'
+
+  const vGymTv = () => {
+    const st = computeStats();
+    const total = S.gym.quests.length;
+    const mult = ratingSpan === "day1" ? 0.35 : ratingSpan === "day66" ? 1.65 : 1;
+    const seg = (items, cur, fn) =>
+      `<div class="g-seg" role="tablist">${items
+        .map(([k, l]) => `<button class="${cur === k ? "on" : ""}" role="tab" aria-selected="${cur === k}" onclick="GTV.${fn}('${k}')">${l}</button>`)
+        .join("")}</div>`;
+
+    const head = seg([["insight", "📊 Insight"], ["rating", "⭐ Rating"]], tvTab, "tab");
+
+    if (tvTab === "insight") {
+      return `${head}
+        <div class="g-hero">
+          <div class="g-hero-top">
+            <span>DAY ${st.dayNum} / ${S.gym.challengeDays || 66}</span>
+            <span>TODAY ${st.todayTasks}/${total} quests</span>
+          </div>
+          <div class="g-class">${st.clsName}</div>
+          <div class="g-tag">${st.clsTag}</div>
+          <div class="g-xp">
+            <b style="color:#ffe38f">LVL ${st.level}</b>
+            <div class="g-bar lt"><i style="width:${(st.xpInLvl / 500) * 100}%"></i></div>
+            <span>${st.xpToNext} XP to go</span>
+          </div>
+          <div class="g-stats">
+            ${st.attrs
+              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
+              .join("")}
+          </div>
+        </div>
+        <div class="g-tiles">
+          <div class="g-tile"><b>${st.tasksDone}</b><small>✅ Tasks done</small></div>
+          <div class="g-tile"><b>${st.streakSum}d</b><small>🔥 Streaks</small></div>
+          <div class="g-tile"><b>${st.focusToday}</b><small>🎯 Focus today</small></div>
+          <div class="g-tile"><b>${st.protToday}g</b><small>🥩 / ${S.goals?.p || 120}g protein</small></div>
+          <div class="g-tile"><b>${st.waterLiters}L</b><small>💧 Water</small></div>
+          <div class="g-tile"><b>+${st.todayTasks}</b><small>⚡ Quests today</small></div>
+        </div>`;
+    }
+
+    const maxV = Math.max(100, ...st.attrs.map((a) => Math.round(a.v * mult)));
+    return `${head}
+      ${seg([["current", "Now"], ["day1", "Day 1"], ["day66", "Day 66 (est.)"]], ratingSpan, "span")}
+      <div class="g-lvl-box">
+        <div class="g-lvl-badge"><b>${Math.max(1, Math.round(st.level * mult))}</b><small>LEVEL</small></div>
+        <div style="flex:1">
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <b style="font-size:20px;color:#ffe38f">${Math.round(st.totalXp * mult).toLocaleString()}</b>
+            <small style="opacity:.8">XP earned</small>
+          </div>
+          <div class="g-bar lt" style="margin-top:6px"><i style="width:${(st.xpInLvl / 500) * 100}%"></i></div>
+          <small style="display:block;margin-top:3px;opacity:.85">${st.xpToNext} XP to next level</small>
+        </div>
+      </div>
+      <div class="card">
+        ${st.attrs
+          .map((a) => {
+            const v = Math.round(a.v * mult);
+            return `<div class="g-attr">
+              <div class="g-attr-name">${a.icon} ${a.k}</div>
+              <div class="g-bar"><i style="width:${Math.round((v / maxV) * 100)}%;background:${a.color}"></i></div>
+              <div class="g-attr-val">${v}</div>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
+  };
+
+  window.GTV = {
+    tab: (t) => { tvTab = t; R(); },
+    span: (s) => { ratingSpan = s; R(); },
+  };
+
+  /* ================= 7. WALK MACHINE ================= */
+  let wmTab = "todo"; // 'todo' | 'done' | 'skip'
+  let activeQuestId = null; // null = list, id = workout detail
+  let wmAdding = false;
+
+  const vWalkList = () => {
+    const d = td();
+    const total = S.gym.challengeDays || 66;
+    const dayNum = Math.max(1, dd(S.gym.startDay || d) + 1);
+    const qs = S.gym.quests;
+    const todos = qs.filter((q) => !q.doneDates?.[d] && !q.skippedDates?.[d]);
+    const dones = qs.filter((q) => q.doneDates?.[d]);
+    const skips = qs.filter((q) => q.skippedDates?.[d]);
+    const list = wmTab === "done" ? dones : wmTab === "skip" ? skips : todos;
+    const emptyMsg = {
+      todo: qs.length && !todos.length ? "🎉 All quests handled for today. Nice work!" : "No quests yet. Tap ＋ to add one.",
+      done: "Nothing completed yet. Tap the circle on a quest to finish it.",
+      skip: "No skipped quests today.",
+    }[wmTab];
+
+    return `
+      <div class="q-top">
+        <div class="q-top-row">
+          <div class="q-day">DAY ${dayNum} <small>/ ${total}</small></div>
+          <small>${dones.length}/${qs.length} done today</small>
+        </div>
+        <div class="g-bar lt"><i style="width:${Math.min(100, (dayNum / total) * 100)}%"></i></div>
+      </div>
+
+      <div class="g-seg" role="tablist">
+        <button class="${wmTab === "todo" ? "on" : ""}" onclick="WM.tab('todo')">To-do ${todos.length}</button>
+        <button class="${wmTab === "done" ? "on" : ""}" onclick="WM.tab('done')">Done ${dones.length}</button>
+        <button class="${wmTab === "skip" ? "on" : ""}" onclick="WM.tab('skip')">Skipped ${skips.length}</button>
+        <button onclick="WM.toggleAdd()" aria-label="Add quest" style="flex:0 0 40px">${wmAdding ? "✕" : "＋"}</button>
+      </div>
+
+      ${
+        wmAdding
+          ? `<div class="q-add">
+              <input id="wm-new-q" placeholder="New quest (e.g. Squats 3×12)" onkeydown="event.key=='Enter'&&WM.addQuest()">
+              <button class="g-btn pri" onclick="WM.addQuest()">Add</button>
+            </div>`
+          : ""
+      }
+
+      ${
+        list.length
+          ? list
+              .map((q) => {
+                const isDone = !!q.doneDates?.[d];
+                const curVal = isDone ? q.target : q.cur || 0;
+                const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
+                return `
+                <div class="q-card ${isDone ? "done" : ""}" tabindex="0" role="button"
+                     onclick="WM.open('${q.id}')" onkeydown="event.key=='Enter'&&WM.open('${q.id}')">
+                  <button class="q-chk" onclick="event.stopPropagation();WM.toggle('${q.id}')"
+                          aria-label="${isDone ? "Undo" : "Complete"} ${esc(q.title)}">✓</button>
+                  <div class="q-main">
+                    <div class="q-title"><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${q.streak || 0}</span></div>
+                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span></div>
+                    <div class="g-bar"><i style="width:${pct}%"></i></div>
+                  </div>
+                  <span class="q-go" aria-hidden="true">›</span>
+                </div>`;
+              })
+              .join("")
+          : `<div class="g-empty">${emptyMsg}</div>`
+      }
+    `;
+  };
+
+  const vWalkDetail = (q) => {
+    const d = td();
+    const isDone = !!q.doneDates?.[d];
+    const sess = q.session || { name: q.title, duration: "30 min", moves: [] };
+    const moves = sess.moves || [];
+    const mDone = moves.filter((m) => m.done).length;
+    const mPct = moves.length ? Math.round((mDone / moves.length) * 100) : 0;
+    const allTicked = moves.length > 0 && mDone === moves.length;
+
+    return `
+      <div class="ws-top">
+        <button class="g-btn" onclick="WM.open(null)">← Quests</button>
+        <button class="g-btn" onclick="WM.skip('${q.id}')">${q.skippedDates?.[d] ? "Unskip" : "Skip today"}</button>
+      </div>
+
+      <div class="ws-banner">
+        <h3>${esc(sess.name || q.title)}</h3>
+        <div class="ws-pills">
+          <span>⏱ ${esc(sess.duration)}</span>
+          <span>🎯 ${q.target} ${esc(q.unit)}</span>
+          <span>🔥 ${q.streak || 0}d</span>
+          <span>+${q.xp || 100} XP</span>
+        </div>
+        <div class="g-bar lt"><i style="width:${isDone ? 100 : mPct}%"></i></div>
+        <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} moves done`}</small>
+      </div>
+
+      <button class="g-btn block ${isDone ? "" : allTicked ? "gold" : "pri"}" onclick="WM.toggle('${q.id}')">
+        ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete workout" : "▶ Complete workout (+XP)"}
+      </button>
+
+      <div class="mv-list">
+        ${
+          moves.length
+            ? moves
+                .map(
+                  (m) => `
+          <div class="mv ${m.done ? "done" : ""}" tabindex="0" role="checkbox" aria-checked="${!!m.done}"
+               onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))">
+            <span class="bx">✓</span>
+            <span class="nm">${esc(m.name)}</span>
+            <span class="st">${esc(m.sets)}</span>
+            <button class="x" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
+          </div>`,
+                )
+                .join("")
+            : `<div class="g-empty">No exercises yet. Add one below or pick a preset.</div>`
+        }
+      </div>
+
+      <div class="mv-add">
+        <input id="wm-new-move" placeholder="Add exercise · sets (e.g. Plank · 3×45s)" onkeydown="event.key=='Enter'&&WM.addMove('${q.id}')">
+        <button class="g-btn pri" onclick="WM.addMove('${q.id}')">＋</button>
+      </div>
+
+      <details class="g-more">
+        <summary>⚡ Presets &amp; recent sessions</summary>
+        <div class="g-chips">
+          <button class="g-btn" onclick="WM.quickPreset('Push')">Push</button>
+          <button class="g-btn" onclick="WM.quickPreset('Pull')">Pull</button>
+          <button class="g-btn" onclick="WM.quickPreset('Legs')">Legs</button>
+        </div>
+        ${(S.gym.recentLogs || [])
+          .slice(0, 3)
+          .map(
+            (r) => `
+          <div class="g-log">
+            <div><b>${esc(r.title)}</b><br><span class="g-sub">${esc(r.meta)}</span></div>
+            <b style="color:#3a2f7a">${esc(r.vol)}</b>
+          </div>`,
+          )
+          .join("")}
+      </details>
+    `;
+  };
+
+  const vWalk = () => {
+    const q = activeQuestId ? S.gym.quests.find((x) => x.id === activeQuestId) : null;
+    if (activeQuestId && !q) activeQuestId = null;
+    return q ? vWalkDetail(q) : vWalkList();
+  };
+
+  const findQ = (qid) => S.gym.quests.find((x) => x.id === qid);
+  const focusEl = (elId) => setTimeout(() => document.getElementById(elId)?.focus(), 30);
+
+  window.WM = {
+    tab: (t) => { wmTab = t; R(); },
+    open: (qid) => { activeQuestId = qid; R(); },
+    toggleAdd: () => {
+      wmAdding = !wmAdding;
+      R();
+      if (wmAdding) focusEl("wm-new-q");
+    },
+    toggle: (qid) => {
+      const q = findQ(qid);
+      if (!q) return;
+      const d = td();
+      q.doneDates = q.doneDates || {};
+      if (q.doneDates[d]) {
+        delete q.doneDates[d];
+        q.cur = 0;
+        q.streak = Math.max(0, (q.streak || 1) - 1);
+      } else {
+        q.doneDates[d] = true;
+        if (q.skippedDates) delete q.skippedDates[d];
+        q.cur = q.target;
+        q.streak = (q.streak || 0) + 1;
+        xp(Math.round((q.xp || 100) / 10));
+        S.gym.recentLogs.unshift({
+          id: id(),
+          title: q.session?.name || q.title,
+          meta: `${d} · ${q.target} ${q.unit}`,
+          vol: `+${q.xp || 100} XP`,
+        });
+        S.gym.recentLogs = S.gym.recentLogs.slice(0, 20);
+      }
+      syncGymHabits();
+      save();
+      R();
+    },
+    skip: (qid) => {
+      const q = findQ(qid);
+      if (!q) return;
+      const d = td();
+      q.skippedDates = q.skippedDates || {};
+      if (q.skippedDates[d]) delete q.skippedDates[d];
+      else q.skippedDates[d] = true;
+      activeQuestId = null;
+      save();
+      R();
+    },
+    moveTick: (qid, mid) => {
+      const q = findQ(qid);
+      const m = q?.session?.moves?.find((x) => x.id === mid);
+      if (!m) return;
+      m.done = !m.done;
+      const mv = q.session.moves;
+      q.cur = Math.round((mv.filter((x) => x.done).length / Math.max(1, mv.length)) * q.target);
+      save();
+      R();
+    },
+    delMove: (qid, mid) => {
+      const q = findQ(qid);
+      if (!q?.session?.moves) return;
+      q.session.moves = q.session.moves.filter((x) => x.id !== mid);
+      save();
+      R();
+    },
+    addMove: (qid) => {
+      const q = findQ(qid);
+      const inp = document.getElementById("wm-new-move");
+      const val = inp?.value.trim();
+      if (!q || !val) return;
+      const [name, sets] = val.split("·").map((s) => s.trim());
+      q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
+      q.session.moves.push({ id: id(), name: name || val, sets: sets || "3×10", done: false });
+      save();
+      R();
+      focusEl("wm-new-move");
+    },
+    addQuest: () => {
+      const title = document.getElementById("wm-new-q")?.value.trim();
+      if (!title) return;
+      S.gym.quests.unshift({
+        id: id(), title, freq: "Daily", diff: "Medium",
+        cur: 0, target: 1, unit: "session", streak: 0, attr: "STR", xp: 100,
+        doneDates: {}, skippedDates: {},
+        session: {
+          name: title, duration: "25 min",
+          moves: [{ id: id(), name: title, sets: "3×10", done: false }],
+        },
+      });
+      wmAdding = false;
+      wmTab = "todo";
+      save();
+      R();
+    },
+    quickPreset: (type) => {
+      const presets = {
+        Push: ["Bench press · 4×8", "Incline dumbbell press · 3×10", "Tricep pushdown · 3×12"],
+        Pull: ["Lat pulldown · 4×10", "Seated cable row · 3×10", "Bicep curls · 3×12"],
+        Legs: ["Barbell squat · 4×8", "Romanian deadlift · 3×10", "Walking lunges · 3×12"],
+      };
+      const q = findQ(activeQuestId);
+      if (!q || !presets[type]) return;
+      if ((q.session?.moves || []).length && !confirm(`Replace the current exercises with the ${type} preset?`)) return;
+      q.session = q.session || { name: q.title, duration: "30 min", moves: [] };
+      q.session.name = `${type} Day`;
+      q.session.moves = presets[type].map((str) => {
+        const [name, sets] = str.split("·").map((s) => s.trim());
+        return { id: id(), name, sets, done: false };
+      });
+      save();
+      R();
+    },
+  };
+
+  /* ================= 8. WIRE INTO A.open & GUARD ================= */
+  const prevOpen = A.open;
+  const GYM_VIEWS = {
+    gymtv: ["📺 Progress & Insight TV", vGymTv],
+    walk: ["🏃 Walk Machine · Quests", vWalk],
+  };
+
+  A.open = (k) => {
+    if (window.arr) return 0;
+    if (GYM_VIEWS[k]) {
+      if (k === "walk") { activeQuestId = null; wmAdding = false; }
+      return show(...GYM_VIEWS[k]);
+    }
+    return prevOpen(k);
+  };
+
+  const updateGymLabels = () => {
+    if (!S.gym) return;
+    const st = computeStats();
+    const tvLbl = document.getElementById("gtv-lvl");
+    if (tvLbl) tvLbl.textContent = `LVL ${st.level} · ${st.clsName}`;
+    const wmLbl = document.getElementById("wm-scr");
+    if (wmLbl) wmLbl.textContent = `DAY ${st.dayNum} · ${st.todayTasks}/${S.gym.quests.length}`;
+  };
+
+  const prevGuard = window.guard;
+  window.guard = () => {
+    if (prevGuard) prevGuard();
+    try {
+      seedGym();
+      syncGymHabits();
+      updateGymLabels();
+    } catch (e) {
+      console.log(e);
+    }
+  };
+
+  seedGym();
+  syncGymHabits();
+  updateGymLabels();
+  gymPane.querySelectorAll(".f").forEach((g) => (g.onkeydown = (e) => e.key === "Enter" && g.onclick()));
+})();
