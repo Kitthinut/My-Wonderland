@@ -1,5 +1,6 @@
 /* js/gym.js — Multi-Room Slider & Wonderland Gym Room (Wall TV + Walk Machine + Fridge + Habits)
-   v2.1: Full Quest CRUD (Add / Edit / Delete), accurate day & streak calculation, full state sync.
+   v2.2: Wonderland-themed quest cards & progress UI, working Add / Edit / Delete quests for every attribute,
+   starter templates, weekly-goal tracking, XP refunds on undo, safer host hooks.
    Same data model (S.gym) and same host hooks (S, td, dd, esc, id, xp, save, R, show, A.open, window.guard). */
 (() => {
   /* ================= 1. STYLES ================= */
@@ -7,23 +8,30 @@
     "beforeend",
     `
 <style>
+:root {
+  --g-ink: #2f2a5a; --g-deep: #261e54; --g-violet: #46358c; --g-soft: #7a6a8f;
+  --g-lav: #d9ccff; --g-line: #e4d9ff; --g-paper: #fffdf6; --g-gold: #ffc94d; --g-gold2: #ffe38f;
+  --g-rose: #ff7fae; --g-mint: #3f9c72; --g-serif: Georgia, "Times New Roman", serif;
+}
+
 /* ---------- Room switcher (segmented control) ---------- */
 #room-nav {
   display: flex; align-items: center; justify-content: center; gap: 8px;
   margin: 6px auto 4px; max-width: 440px; padding: 0 6px;
 }
 .r-seg {
-  display: inline-flex; background: #352b72; border: 1.5px solid #ffc94d;
+  display: inline-flex; background: #352b72; border: 1.5px solid var(--g-gold);
   border-radius: 999px; padding: 2px; gap: 2px;
 }
 .r-tab {
-  border: 0; background: transparent; color: #d9ccff; font: inherit; font-size: 13px;
+  border: 0; background: transparent; color: var(--g-lav); font: inherit; font-size: 13px;
   font-weight: 600; padding: 5px 16px; border-radius: 999px; cursor: pointer;
   transition: background .18s, color .18s;
 }
-.r-tab.on { background: #ffc94d; color: #2f2a5a; }
+.r-tab.on { background: var(--g-gold); color: var(--g-ink); }
 .r-tab:focus-visible, .g-btn:focus-visible, .g-seg button:focus-visible,
-.q-card:focus-visible, .q-chk:focus-visible, .mv:focus-visible { outline: 2px solid #ffc94d; outline-offset: 2px; }
+.q-card:focus-visible, .q-chk:focus-visible, .mv:focus-visible, .q-ico:focus-visible,
+.g-stat:focus-visible, .g-attr:focus-visible { outline: 2px solid var(--g-gold); outline-offset: 2px; }
 .r-hint { font-size: 11px; color: #8f7be0; }
 
 /* ---------- Room viewport ---------- */
@@ -36,149 +44,217 @@
 .room-pane svg { width: 100%; max-width: 440px; height: auto; display: block; }
 @media (prefers-reduced-motion: reduce) {
   #room-track, .q-card, .g-bar i { transition: none !important; }
+  .g-bar i::after { animation: none !important; }
 }
 
 /* ---------- Shared bits ---------- */
 .g-seg {
-  display: flex; background: #efe9ff; border-radius: 12px; padding: 3px; gap: 3px; margin-bottom: 8px;
+  display: flex; background: #efe9ff; border: 1.5px solid var(--g-line);
+  border-radius: 14px; padding: 3px; gap: 3px; margin-bottom: 8px;
 }
 .g-seg button {
   flex: 1; border: 0; background: transparent; color: #5a4a8f; font: inherit; font-size: 13px;
-  font-weight: 600; padding: 6px 4px; border-radius: 9px; cursor: pointer; white-space: nowrap;
+  font-weight: 600; padding: 6px 4px; border-radius: 10px; cursor: pointer; white-space: nowrap;
 }
-.g-seg button.on { background: #fff; color: #2f2a5a; box-shadow: 0 1px 4px rgba(53,43,114,.18); }
+.g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 1px 4px rgba(53,43,114,.18), inset 0 -2px 0 var(--g-gold); }
 .g-btn {
   border: 1.5px solid #c9b6ff; background: #fff; color: #3a2f7a; font: inherit; font-size: 13px;
   font-weight: 600; padding: 6px 12px; border-radius: 10px; cursor: pointer;
 }
-.g-btn.pri { background: #46358c; color: #fff; border-color: #46358c; }
-.g-btn.gold { background: #ffc94d; color: #2f2a5a; border-color: #ffc94d; }
+.g-btn:hover { background: #f6f1ff; }
+.g-btn.pri { background: var(--g-violet); color: #fff; border-color: var(--g-violet); }
+.g-btn.pri:hover { background: #3a2c78; }
+.g-btn.gold { background: var(--g-gold); color: var(--g-ink); border-color: var(--g-gold); }
 .g-btn.danger { background: #fff0f4; color: #b82952; border-color: #f3b8ca; }
 .g-btn.sm { padding: 4px 8px; font-size: 12px; }
-.g-btn.block { width: 100%; padding: 10px; font-size: 15px; }
-.g-bar { height: 6px; background: rgba(120,100,190,.18); border-radius: 99px; overflow: hidden; }
-.g-bar i { display: block; height: 100%; background: #ffc94d; border-radius: 99px; transition: width .3s; }
+.g-btn.block { width: 100%; padding: 11px; font-size: 15px; font-family: var(--g-serif); letter-spacing: .3px; }
+.g-bar { height: 8px; background: rgba(120,100,190,.18); border-radius: 99px; overflow: hidden; }
+.g-bar i {
+  display: block; height: 100%; border-radius: 99px; transition: width .3s; position: relative;
+  background: linear-gradient(90deg, #ffb347, var(--g-gold), var(--g-gold2));
+}
+.g-bar i::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%);
+  background-size: 200% 100%; animation: g-shine 2.8s linear infinite;
+}
+@keyframes g-shine { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .g-bar.lt { background: rgba(255,255,255,.2); }
-.g-sub { font-size: 12px; color: #7a6a8f; }
-.g-empty { text-align: center; padding: 18px 8px; color: #7a6a8f; font-size: 13px; }
+.g-sub { font-size: 12px; color: var(--g-soft); }
+.g-empty {
+  text-align: center; padding: 20px 10px; color: var(--g-soft); font-size: 13px;
+  border: 1.5px dashed #c9b6ff; border-radius: 14px; background: #faf7ff;
+}
+.g-empty b { display: block; font-size: 22px; margin-bottom: 4px; color: #b3a5e0; }
+.g-h {
+  display: flex; align-items: center; gap: 8px; margin: 12px 0 6px;
+  font-family: var(--g-serif); font-size: 13px; font-weight: 700; color: #5a4a8f; letter-spacing: .6px; text-transform: uppercase;
+}
+.g-h::before, .g-h::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #c9b6ff, transparent); }
+
+/* ---------- Week strip (7 gems) ---------- */
+.g-week { display: flex; gap: 5px; margin-top: 8px; }
+.g-wd { flex: 1; text-align: center; font-size: 9px; letter-spacing: .5px; text-transform: uppercase; opacity: .9; }
+.g-wd i {
+  display: flex; align-items: center; justify-content: center; margin: 2px auto 0;
+  width: 22px; height: 22px; border-radius: 7px; transform: rotate(45deg) scale(.82);
+  border: 1.5px solid rgba(255,255,255,.35); background: rgba(255,255,255,.08); font-style: normal;
+}
+.g-wd i b { transform: rotate(-45deg); font-size: 11px; color: transparent; }
+.g-wd.on i { background: var(--g-gold); border-color: var(--g-gold2); box-shadow: 0 0 8px rgba(255,201,77,.6); }
+.g-wd.on i b { color: var(--g-ink); }
+.g-wd.today span { color: var(--g-gold2); font-weight: 800; }
 
 /* ---------- TV: hero ---------- */
 .g-hero {
+  position: relative; overflow: hidden;
   background: linear-gradient(135deg, #2e2463 0%, #46358c 60%, #6b489c 100%);
-  color: #fff8ff; border-radius: 16px; padding: 12px; margin-bottom: 8px; border: 2px solid #ffc94d;
+  color: #fff8ff; border-radius: 18px; padding: 12px; margin-bottom: 8px; border: 2px solid var(--g-gold);
+  box-shadow: 0 6px 18px rgba(46,36,99,.35), inset 0 0 0 3px rgba(255,201,77,.15);
 }
-.g-hero-top { display: flex; justify-content: space-between; font-size: 11px; color: #ffe38f; font-weight: 600; }
-.g-class { font-size: 24px; font-weight: 700; letter-spacing: .8px; margin-top: 2px; text-shadow: 0 2px 8px rgba(0,0,0,.35); }
-.g-tag { font-size: 12px; opacity: .88; }
+.g-hero::after {
+  content: "♠ ♥ ♣ ♦"; position: absolute; right: 10px; top: 28px; font-size: 20px; letter-spacing: 6px;
+  color: rgba(255,227,143,.14); font-family: var(--g-serif); pointer-events: none;
+}
+.g-hero-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--g-gold2); font-weight: 600; }
+.g-class { font-family: var(--g-serif); font-size: 26px; font-weight: 700; letter-spacing: 1.2px; margin-top: 2px; text-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.g-tag { font-size: 12px; opacity: .88; font-style: italic; }
 .g-xp { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; }
 .g-xp .g-bar { flex: 1; }
 .g-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 10px; }
 .g-stat {
   background: rgba(24,18,56,.6); border: 1px solid rgba(255,217,236,.3);
-  border-radius: 10px; padding: 5px 2px; text-align: center;
+  border-radius: 10px; padding: 5px 2px; text-align: center; cursor: pointer;
 }
 .g-stat em { display: block; font-style: normal; font-size: 13px; line-height: 1.1; }
-.g-stat b { display: block; font-size: 15px; color: #ffe38f; line-height: 1.15; }
+.g-stat b { display: block; font-size: 15px; color: var(--g-gold2); line-height: 1.15; }
 .g-stat span { font-size: 8.5px; text-transform: uppercase; opacity: .85; letter-spacing: .2px; }
-.g-stat.top { border-color: #ffc94d; background: rgba(255,201,77,.2); }
+.g-stat.top { border-color: var(--g-gold); background: rgba(255,201,77,.2); }
 
 /* ---------- TV: tiles & attribute bars ---------- */
 .g-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
-.g-tile { background: #f6f1ff; border: 1.5px solid #e4d9ff; border-radius: 12px; padding: 7px 6px; text-align: center; }
-.g-tile b { display: block; font-size: 18px; color: #3a2f7a; line-height: 1.1; }
-.g-tile small { font-size: 10px; color: #7a6a8f; }
+.g-tile {
+  background: var(--g-paper); border: 1.5px solid var(--g-line); border-radius: 12px; padding: 7px 6px; text-align: center;
+  box-shadow: inset 0 -3px 0 rgba(255,201,77,.45);
+}
+.g-tile b { display: block; font-family: var(--g-serif); font-size: 19px; color: #3a2f7a; line-height: 1.1; }
+.g-tile small { font-size: 10px; color: var(--g-soft); }
 .g-lvl-box {
-  display: flex; align-items: center; gap: 10px; background: #261e54; color: #fff;
-  border-radius: 16px; padding: 10px; border: 1.5px solid #9a86e6; margin-bottom: 8px;
+  display: flex; align-items: center; gap: 10px; background: var(--g-deep); color: #fff;
+  border-radius: 16px; padding: 10px; border: 1.5px solid var(--g-gold); margin-bottom: 8px;
 }
 .g-lvl-badge {
   background: linear-gradient(135deg, #ff7fae, #ff9e5e); border-radius: 12px;
-  padding: 6px 10px; text-align: center; min-width: 56px;
+  padding: 6px 10px; text-align: center; min-width: 56px; box-shadow: 0 0 0 2px rgba(255,255,255,.25);
 }
-.g-lvl-badge b { display: block; font-size: 22px; line-height: 1; }
+.g-lvl-badge b { display: block; font-family: var(--g-serif); font-size: 22px; line-height: 1; }
 .g-lvl-badge small { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
-.g-attr { display: grid; grid-template-columns: 96px 1fr 38px; align-items: center; gap: 8px; padding: 6px 2px; }
+.g-attr { display: grid; grid-template-columns: 104px 1fr 38px; align-items: center; gap: 8px; padding: 7px 2px; cursor: pointer; border-radius: 8px; }
+.g-attr:hover { background: #faf7ff; }
 .g-attr + .g-attr { border-top: 1px solid #efe9ff; }
 .g-attr-name { font-size: 12px; font-weight: 700; letter-spacing: .3px; color: #3a2f7a; white-space: nowrap; }
-.g-attr-val { text-align: right; font-size: 15px; font-weight: 700; color: #3a2f7a; }
+.g-attr-val { text-align: right; font-family: var(--g-serif); font-size: 16px; font-weight: 700; color: #3a2f7a; }
 
 /* ---------- Walk machine: list & quest forms ---------- */
-.q-top { background: #261e54; color: #fff; border-radius: 16px; padding: 10px 12px; margin-bottom: 8px; border: 1.5px solid #9a86e6; }
+.q-top {
+  background: linear-gradient(135deg, #261e54, #3b2d7c); color: #fff; border-radius: 16px; padding: 10px 12px;
+  margin-bottom: 8px; border: 2px solid var(--g-gold); box-shadow: inset 0 0 0 3px rgba(255,201,77,.12);
+}
 .q-top-row { display: flex; justify-content: space-between; align-items: baseline; }
-.q-day { font-size: 22px; font-weight: 700; line-height: 1; }
+.q-day { font-family: var(--g-serif); font-size: 24px; font-weight: 700; line-height: 1; letter-spacing: .8px; }
 .q-day small { font-size: 12px; opacity: .7; font-weight: 500; }
-.q-top .g-bar { margin-top: 7px; }
+.q-top .g-bar { margin-top: 8px; }
 .q-form {
   background: #f6f1ff; border: 1.5px solid #c9b6ff; border-radius: 14px;
   padding: 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 7px;
 }
-.q-form-title { font-size: 12px; font-weight: 700; color: #3a2f7a; text-transform: uppercase; letter-spacing: .4px; }
+.q-form-title { font-family: var(--g-serif); font-size: 12px; font-weight: 700; color: #3a2f7a; text-transform: uppercase; letter-spacing: .6px; }
 .q-form-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .q-form input, .q-form select, .mv-add input {
   flex: 1; min-width: 0; border: 1.5px solid #c9b6ff; border-radius: 10px;
-  padding: 7px 9px; font: inherit; font-size: 13px; background: #fff; color: #2f2a5a;
+  padding: 7px 9px; font: inherit; font-size: 13px; background: #fff; color: var(--g-ink);
 }
+.q-form input.bad { border-color: #e0446f; background: #fff5f8; }
 .q-form label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 72px; font-size: 11px; font-weight: 600; color: #5a4a8f; }
 .q-form-acts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 2px; }
+
+/* Quest = playing card */
 .q-card {
-  display: flex; align-items: center; gap: 10px; padding: 9px 10px; margin-bottom: 7px;
-  border-radius: 14px; background: #fff; border: 1.5px solid #e4d9ff; cursor: pointer;
-  transition: transform .14s, box-shadow .14s;
+  position: relative; overflow: hidden;
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; margin-bottom: 8px;
+  border-radius: 14px; background: var(--g-paper); border: 2px solid var(--g-line); cursor: pointer;
+  box-shadow: 0 2px 0 #e4d9ff; transition: transform .14s, box-shadow .14s;
 }
-.q-card:hover { transform: translateY(-1px); box-shadow: 0 5px 14px rgba(53,43,114,.14); }
-.q-card.done { background: #eef9f3; border-color: #b8e2cc; }
+.q-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--qc, #8f7be0); }
+.q-card::after {
+  content: attr(data-suit); position: absolute; right: 52px; bottom: -12px; font-family: var(--g-serif);
+  font-size: 54px; line-height: 1; color: var(--qc, #8f7be0); opacity: .1; pointer-events: none;
+}
+.q-card:hover { transform: translateY(-1px); box-shadow: 0 6px 14px rgba(53,43,114,.16); }
+.q-card.done { background: #f0faf4; border-color: #b8e2cc; }
+.q-card.done::before { background: var(--g-mint); }
+.q-card.skipped { opacity: .75; background: #f7f5fb; }
 .q-chk {
-  width: 36px; height: 36px; border-radius: 50%; border: 2px solid #9a86e6; background: #fff;
+  width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--g-gold); background: #fff;
   color: transparent; font-size: 17px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+  box-shadow: inset 0 0 0 3px #fff5d6;
 }
-.q-card.done .q-chk { background: #3f9c72; border-color: #3f9c72; color: #fff; }
-.q-main { flex: 1; min-width: 0; }
-.q-title { font-size: 15px; font-weight: 700; color: #2f2a5a; line-height: 1.2; display: flex; align-items: center; gap: 6px; }
+.q-chk:hover { background: #fff5d6; }
+.q-card.done .q-chk { background: var(--g-mint); border-color: var(--g-mint); color: #fff; box-shadow: none; }
+.q-main { flex: 1; min-width: 0; position: relative; z-index: 1; }
+.q-title { font-family: var(--g-serif); font-size: 15px; font-weight: 700; color: var(--g-ink); line-height: 1.2; display: flex; align-items: center; gap: 6px; }
+.q-suit { color: var(--qc, #8f7be0); font-size: 14px; flex-shrink: 0; }
 .q-title span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-card.done .q-title span.t { text-decoration: line-through; opacity: .65; }
 .q-fire { font-size: 11px; font-weight: 700; color: #b8741a; background: #fff1d4; border-radius: 8px; padding: 0 6px; flex-shrink: 0; }
-.q-meta { font-size: 11.5px; color: #7a6a8f; margin: 2px 0 5px; display: flex; gap: 8px; flex-wrap: wrap; }
-.q-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.q-wk { font-size: 10.5px; font-weight: 700; color: #5a4a8f; background: #efe9ff; border-radius: 8px; padding: 0 6px; flex-shrink: 0; }
+.q-wk.hit { color: #1f6b49; background: #d9f2e5; }
+.q-meta { font-size: 11.5px; color: var(--g-soft); margin: 2px 0 5px; display: flex; gap: 8px; flex-wrap: wrap; }
+.q-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; position: relative; z-index: 1; }
 .q-ico {
   border: 0; background: transparent; color: #8f7be0; font-size: 14px;
-  width: 26px; height: 26px; border-radius: 7px; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 7px; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; padding: 0;
 }
 .q-ico:hover { background: #efe9ff; color: #3a2f7a; }
 .q-ico.del:hover { background: #ffe6ee; color: #b82952; }
-.q-go { color: #b3a5e0; font-size: 20px; flex-shrink: 0; padding-left: 2px; }
+.q-go { color: #b3a5e0; font-size: 20px; flex-shrink: 0; padding-left: 2px; position: relative; z-index: 1; }
 
 /* ---------- Walk machine: workout detail ---------- */
 .ws-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 8px; }
 .ws-top-r { display: flex; gap: 6px; }
 .ws-banner {
   background: linear-gradient(135deg, #281f57, #593d99); color: #fff;
-  border-radius: 16px; padding: 12px; border: 2px solid #ffc94d; margin-bottom: 8px;
+  border-radius: 16px; padding: 12px; border: 2px solid var(--g-gold); margin-bottom: 8px;
+  box-shadow: inset 0 0 0 3px rgba(255,201,77,.12);
 }
-.ws-banner h3 { margin: 0 0 6px; font-size: 18px; color: #fff; }
+.ws-banner h3 { margin: 0 0 6px; font-family: var(--g-serif); font-size: 19px; color: #fff; letter-spacing: .4px; }
 .ws-pills { display: flex; flex-wrap: wrap; gap: 5px; }
-.ws-pills span { background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 8px; color: #ffe38f; font-size: 11px; font-weight: 700; }
+.ws-pills span { background: rgba(0,0,0,.35); padding: 2px 8px; border-radius: 8px; color: var(--g-gold2); font-size: 11px; font-weight: 700; }
 .ws-banner .g-bar { margin-top: 9px; }
-.mv-list { margin: 8px 0; }
+.mv-list { margin: 10px 0; }
 .mv {
   display: flex; align-items: center; gap: 9px; padding: 8px 9px; margin-bottom: 5px;
-  background: #fff; border: 1.5px solid #e4d9ff; border-radius: 11px; cursor: pointer; font-size: 14px;
+  background: var(--g-paper); border: 1.5px solid var(--g-line); border-radius: 11px; cursor: pointer; font-size: 14px;
 }
-.mv.done { background: #eef9f3; border-color: #b8e2cc; }
+.mv:hover { border-color: #c9b6ff; }
+.mv.done { background: #f0faf4; border-color: #b8e2cc; }
 .mv .bx {
-  width: 22px; height: 22px; border-radius: 7px; border: 2px solid #9a86e6; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center; font-size: 13px; color: transparent;
+  width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--g-gold); flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; color: transparent; background: #fff;
 }
-.mv.done .bx { background: #3f9c72; border-color: #3f9c72; color: #fff; }
+.mv.done .bx { background: var(--g-mint); border-color: var(--g-mint); color: #fff; }
 .mv .nm { flex: 1; min-width: 0; }
 .mv.done .nm { text-decoration: line-through; opacity: .65; }
 .mv .st { font-size: 12px; font-weight: 700; color: #8f6fe0; }
-.mv .x { border: 0; background: transparent; color: #b3a5e0; font-size: 16px; cursor: pointer; padding: 0 2px; }
+.mv .x { border: 0; background: transparent; color: #b3a5e0; font-size: 15px; cursor: pointer; padding: 0 3px; border-radius: 6px; }
+.mv .x:hover { color: #3a2f7a; background: #efe9ff; }
+.mv .x.rm:hover { color: #b82952; background: #ffe6ee; }
 .mv-add { display: flex; gap: 6px; }
-.g-more { background: #f6f1ff; border: 1.5px solid #e4d9ff; border-radius: 12px; padding: 8px 10px; margin-top: 10px; }
+.g-more { background: #f6f1ff; border: 1.5px solid var(--g-line); border-radius: 12px; padding: 8px 10px; margin-top: 10px; }
 .g-more summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #3a2f7a; }
 .g-chips { display: flex; gap: 6px; margin: 8px 0 2px; flex-wrap: wrap; }
-.g-log { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; margin-top: 6px; border-top: 1px solid #e4d9ff; font-size: 13px; }
+.g-log { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; margin-top: 6px; border-top: 1px solid var(--g-line); font-size: 13px; }
 </style>`,
   );
 
@@ -328,12 +404,19 @@
   </g>
 </svg>`;
   const gymSvg = gymPane.querySelector("#sv-gym");
-  gymSvg.querySelectorAll(".w").forEach((g) => {
-    const box = g.getBBox();
-    centers.set(g.dataset.k, [box.x + box.width / 2, box.y + box.height / 2]);
-  });
-  bindArrangeSvg(gymSvg);
-  applyPos();
+  // Host "arrange mode" hooks — guarded so the gym still loads if the host doesn't expose them.
+  try {
+    if (typeof centers !== "undefined") {
+      gymSvg.querySelectorAll(".w").forEach((g) => {
+        const box = g.getBBox();
+        centers.set(g.dataset.k, [box.x + box.width / 2, box.y + box.height / 2]);
+      });
+    }
+    if (typeof bindArrangeSvg === "function") bindArrangeSvg(gymSvg);
+    if (typeof applyPos === "function") applyPos();
+  } catch (e) {
+    console.log("gym arrange hooks:", e);
+  }
 
   /* ================= 3. ROOM SWITCHING ================= */
   const syncRoomUI = () => {
@@ -399,6 +482,32 @@
         (new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5,
       );
 
+  // Every attribute can own quests. Each gets a playing-card suit + colour for the quest card.
+  const ATTR_STYLE = {
+    STR: { suit: "♠", color: "#ff7fae", name: "Strength" },
+    WIS: { suit: "♦", color: "#a882ff", name: "Wisdom" },
+    FOC: { suit: "✦", color: "#e0a21b", name: "Focus" },
+    CON: { suit: "♥", color: "#3f9c72", name: "Confidence" },
+    DIS: { suit: "♣", color: "#4b8bb3", name: "Discipline" },
+  };
+  const attrStyle = (a) => ATTR_STYLE[a] || ATTR_STYLE.STR;
+
+  // Starter exercise lists, used by the New Quest form and the Presets chips.
+  const TEMPLATES = {
+    Push: ["Bench press · 4×8", "Incline dumbbell press · 3×10", "Tricep pushdown · 3×12"],
+    Pull: ["Lat pulldown · 4×10", "Seated cable row · 3×10", "Bicep curls · 3×12"],
+    Legs: ["Barbell squat · 4×8", "Romanian deadlift · 3×10", "Walking lunges · 3×12"],
+    Cardio: ["Warm-up brisk walk · 5 min", "Main set · 20 min", "Cool-down stretch · 3 min"],
+    Mobility: ["Cat-cow · 2×10", "Hip flexor stretch · 2×45s", "Thoracic rotation · 2×10"],
+    Reading: ["Focused reading · 20 pages", "Write 1 key takeaway · 1 note"],
+    Meditation: ["Box breathing (4-4-4-4) · 5 min"],
+  };
+  const tplMoves = (type) =>
+    (TEMPLATES[type] || []).map((str) => {
+      const [name, sets] = str.split("·").map((s) => s.trim());
+      return { id: id(), name, sets: sets || "3×10" };
+    });
+
   const seedGym = () => {
     if (!S.gym) {
       S.gym = {
@@ -453,17 +562,26 @@
         recentLogs: [],
       };
     }
+    S.gym.quests = S.gym.quests || [];
     S.gym.challengeDays = Math.max(1, +S.gym.challengeDays || 66);
     S.gym.startDay = S.gym.startDay || td();
     S.gym.recentLogs = S.gym.recentLogs || [];
-    // Migrate old static progress into real, dated history.
-    (S.gym.quests || []).forEach((q) => {
+    // Normalise every quest (also repairs quests created by older versions).
+    S.gym.quests.forEach((q) => {
       q.doneDates = q.doneDates || {};
       q.skippedDates = q.skippedDates || {};
       q.moveLog = q.moveLog || {};
+      q.attr = ATTR_STYLE[q.attr] ? q.attr : "STR";
+      q.target = Math.max(1, +q.target || 1);
+      q.unit = q.unit || "session";
+      q.freq = q.freq || "Daily";
+      q.diff = q.diff || "Medium";
+      q.xp = Math.max(10, +q.xp || 100);
+      q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
+      q.session.moves = q.session.moves || [];
       delete q.cur;
       delete q.streak;
-      (q.session?.moves || []).forEach((m) => {
+      q.session.moves.forEach((m) => {
         if (m.done) {
           const k = td();
           (q.moveLog[k] = q.moveLog[k] || []).push(m.id);
@@ -516,13 +634,36 @@
     const done = mv.filter((m) => moveDone(q, m.id, d)).length;
     return mv.length ? Math.round((done / mv.length) * (q.target || 0)) : 0;
   };
+  const dayHasDone = (d) => (S.gym?.quests || []).some((q) => q.doneDates?.[d]);
+
+  // Weekly goal for "3x/week"-style quests (week runs Mon → Sun).
+  const weekInfo = (q, d = td()) => {
+    const need = q.freq === "Daily" ? 7 : q.freq === "Weekly" ? 1 : Math.max(1, parseInt(q.freq, 10) || 7);
+    const dow = (new Date(d + "T12:00:00").getDay() + 6) % 7;
+    const ws = shift(d, -dow);
+    const n = Object.keys(q.doneDates || {}).filter((k) => q.doneDates[k] && k >= ws && k <= d).length;
+    return { n, need, daily: q.freq === "Daily", hit: n >= need };
+  };
+
+  // Last 7 days as gems (gold = at least one quest finished that day).
+  const weekStrip = () => {
+    const names = ["S", "M", "T", "W", "T", "F", "S"];
+    return `<div class="g-week" aria-label="Last 7 days">${[6, 5, 4, 3, 2, 1, 0]
+      .map((i) => {
+        const d = shift(td(), -i);
+        const on = dayHasDone(d);
+        const lbl = names[new Date(d + "T12:00:00").getDay()];
+        return `<div class="g-wd ${on ? "on" : ""} ${i === 0 ? "today" : ""}" title="${d}"><span>${lbl}</span><i><b>✓</b></i></div>`;
+      })
+      .join("")}</div>`;
+  };
 
   // Same safety habit as the main room: old gym history is trimmed before the doc fills up.
   const pruneGym = (force = false) => {
     if (!S.gym) return 0;
     if (!force && (typeof bytes !== "function" || bytes() <= 900 * 1024 * 0.7)) return 0;
     let n = 0,
-      lim = shift(td(), -(force ? 30 : 90)),
+      lim,
       keepFirst = firstDay();
     const cut = (before) => {
       lim = shift(td(), before);
@@ -571,6 +712,7 @@
   // Keep this hook for the daily refresh so callers don't break when nothing needs creating.
   const syncDailyQuests = () => 0;
 
+  // One call keeps everything in step: habits, TV label, Walk Machine screen, storage, UI.
   const syncAll = (shouldRender = true) => {
     syncDailyQuests();
     syncGymHabits();
@@ -607,7 +749,8 @@
     FOCUS: ["FOC", "🎯", "#ffc94d"],
   };
 
-  // Legacy local calculation kept only as a reference; the shared engine below is authoritative.
+  // Local fallback used only when the shared engine (window.WLSTAT) isn't present.
+  // Quests of every attribute now feed their matching stat.
   const legacyStats = (date = td(), mode = "now") => {
     const upto = mode === "day1" ? firstDay() : date;
     const qs = S.gym.quests || [];
@@ -616,8 +759,9 @@
       dated(q.doneDates).filter((d) => q.doneDates[d]).map((d) => ({ d, q })),
     );
     const skips = qs.reduce((a, q) => a + dated(q.skippedDates).length, 0);
-    const strDone = completions.filter((x) => x.q.attr === "STR").length;
-    const focDone = completions.filter((x) => x.q.attr === "FOC").length;
+    const byAttr = (a) => completions.filter((x) => x.q.attr === a).length;
+    const strDone = byAttr("STR"), focDone = byAttr("FOC"), wisDone = byAttr("WIS"),
+      conDone = byAttr("CON"), disDone = byAttr("DIS");
     const gymDays = new Set(completions.map((x) => x.d)).size;
     const bestStreak = Math.max(0, ...qs.map((q) => streakOf(q, upto)));
     const focusSessions = Object.entries(S.focus || {})
@@ -648,14 +792,14 @@
       return { k, short, icon, color, v: cap(v), why };
     };
     const attrs = [
-      mk("WISDOM", BASE + focusSessions * 2 + booksDone * 12 + lessonsDone * 4,
-        `${focusSessions} focus sessions · ${booksDone} books finished · ${lessonsDone} lessons`),
-      mk("CONFIDENCE", BASE + journalDays * 3 + rate * 40 + hr * 30,
-        `${journalDays} journal days · ${Math.round(rate * 100)}% quest completion · ${Math.round(hr * 100)}% habit rate`),
+      mk("WISDOM", BASE + focusSessions * 2 + booksDone * 12 + lessonsDone * 4 + wisDone * 4,
+        `${focusSessions} focus sessions · ${booksDone} books finished · ${lessonsDone} lessons · ${wisDone} wisdom quests`),
+      mk("CONFIDENCE", BASE + journalDays * 3 + rate * 40 + hr * 30 + conDone * 4,
+        `${journalDays} journal days · ${Math.round(rate * 100)}% quest completion · ${Math.round(hr * 100)}% habit rate · ${conDone} confidence quests`),
       mk("STRENGTH", BASE + strDone * 3 + protToday / 10,
         `${strDone} strength quests done · ${protToday}g protein today`),
-      mk("DISCIPLINE", BASE + gymDays * 2 + bestStreak * 3 + hr * 40,
-        `${gymDays} active days · best streak ${bestStreak}d · ${Math.round(hr * 100)}% habit rate`),
+      mk("DISCIPLINE", BASE + gymDays * 2 + bestStreak * 3 + hr * 40 + disDone * 3,
+        `${gymDays} active days · best streak ${bestStreak}d · ${Math.round(hr * 100)}% habit rate · ${disDone} discipline quests`),
       mk("FOCUS", BASE + focusSessions * 3 + focDone * 3 + waterToday * 2,
         `${focusSessions} focus sessions · ${focDone} focus quests · ${waterToday} glasses of water`),
     ];
@@ -712,28 +856,32 @@
     WISDOM: (c) => [
       ["Finish tasks in the main room", "+4 each", `${c.tasks} tasks done`],
       ["Finish a gym quest", "+4 each", `${c.gym} gym quests done`],
+      ["Finish a ♦ Wisdom gym quest", "+2 extra", `${c.byAttr?.WIS || 0} wisdom quests`],
       ["Finish a focus session", "+1 each", `${c.focus} sessions`],
       ["Finish a book / log a lesson", "+12 / +4", `${c.books} books · ${c.lessons} lessons`],
     ],
     CONFIDENCE: (c) => [
       ["Finish tasks (either room)", "+2 each", `${c.tasks} tasks · ${c.gym} gym quests`],
+      ["Finish a ♥ Confidence gym quest", "+3 extra", `${c.byAttr?.CON || 0} confidence quests`],
       ["Rate mood Happy / Very happy", "+5 per day", `${c.mood} good-mood days`],
       ["Write a real journal entry", "+4 per day", `${c.journal} good journal days`],
       ["Mood + journal on the same day", "+3 bonus", "both together"],
     ],
     STRENGTH: (c) => [
-      ["Finish gym quests only", "+6 each", `${c.gym} gym quests done`],
+      ["Finish gym quests only", "+4 each", `${c.gym} gym quests done`],
+      ["Finish a ♠ Strength gym quest", "+6 extra", `${c.byAttr?.STR || 0} strength quests`],
       ["Keep a gym streak", "+2 per streak day", `best ${c.streak}d`],
     ],
     DISCIPLINE: (c) => [
       ["Do something every day", "+4 per streak day", `${c.streak}d current streak`],
       ["Have an active day", "+1 per day", `${c.active} active days`],
       ["Tick your habits", "+20 max", `${c.habits}% habit rate`],
+      ["Finish a ♣ Discipline gym quest", "+3 extra", `${c.byAttr?.DIS || 0} discipline quests`],
     ],
     FOCUS: (c) => [
       ["Finish a focus session", "+4 each", `${c.focus} sessions`],
       ["Finish tasks", "+1 each", `${c.tasks} tasks`],
-      ["Finish focus-type gym quests", "+2 each", "meditation / reading quests"],
+      ["Finish a ✦ Focus gym quest", "+3 each", `${c.byAttr?.FOC || 0} focus quests`],
     ],
   };
   const statCounts = () => {
@@ -741,9 +889,15 @@
       done = qs.flatMap((q) =>
         Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]),
       );
+    const byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
+    qs.forEach((q) => {
+      const n = Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]).length;
+      if (byAttr[q.attr] != null) byAttr[q.attr] += n;
+    });
     return {
       tasks: (S.doneTasks || []).length,
       gym: done.length,
+      byAttr,
       focus: Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0),
       books: (S.lg?.books || []).filter((b) => b.s === 1).length,
       lessons: (S.lg?.lessons || []).length,
@@ -772,9 +926,9 @@
       document.body.appendChild(pop);
     }
     pop.innerHTML = `<div style="max-width:520px;width:100%;max-height:85vh;overflow:auto;background:#f6f1ff;border:3px solid #ffc94d;border-radius:22px;padding:14px;color:#2f2a5a;font-family:inherit">
-      <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:20px;color:#8f6fe0">${a.icon} ${a.k}</b><button class="g-btn" onclick="GSTAT.close()">✕</button></div>
-      <div class="card" style="text-align:center"><b style="font-size:26px;color:#8f6fe0">${a.v}</b><div class="g-sub">${esc(a.why)}</div></div>
-      <h4 style="margin:8px 0 4px">How to level up ${a.k}</h4>
+      <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-family:Georgia,serif;font-size:20px;color:#8f6fe0">${a.icon} ${a.k}</b><button class="g-btn" onclick="GSTAT.close()">✕</button></div>
+      <div class="card" style="text-align:center"><b style="font-family:Georgia,serif;font-size:28px;color:#8f6fe0">${a.v}</b><div class="g-sub">${esc(a.why)}</div></div>
+      <div class="g-h">How to level up ${a.k}</div>
       ${(G_GUIDE[a.k] || G_GUIDE.WISDOM)(c)
         .map(
           ([t, p, now]) =>
@@ -806,19 +960,21 @@
         <label style="flex:1">Challenge length<input id="gy-days" type="number" min="1" max="365" value="${horizon}"></label>
       </div>
       <small>Day 1 is normally detected from your first recorded workout. Change it here if you started earlier.</small>
-      <div class="row" style="margin-top:6px"><button class="g-btn pri" onclick="GTV.settings()">Save settings</button><button class="g-btn" onclick="GTV.clean()">🧹 Clean old gym history</button></div>
+      <div class="row" style="margin-top:6px"><button class="g-btn pri" onclick="GTV.settings()">Save settings</button><button class="g-btn" onclick="GTV.clean()">🧹 Clean old gym history</button><button class="g-btn" onclick="typeof A.sync==='function'?A.sync():alert('Sign in first to sync')">↻ Sync now</button></div>
+      <small>Every quest edit, completion and move tick is saved and synced to your account automatically.</small>
     </details>`;
     const how = `<details class="g-more"><summary>ℹ️ What these numbers mean</summary>
       <div class="g-sub" style="line-height:1.6">
         <b>Day 1</b> = ${first} (your first recorded workout; falls back to your chosen start day).<br>
         <b>Day ${horizon}</b> is a <b>prediction only</b> — it is not earned XP. It assumes you keep the pace of your last 7 days.<br>
-        <b>Strength</b> counts completed strength quests and protein.<b>Wisdom</b> uses focus sessions, finished books and lessons.<b>Confidence</b> uses journal days and quest completion rate.<b>Discipline</b> uses active days, best streak and habit rate.<b>Focus</b> uses focus sessions, focus quests and water.<br>
+        <b>Strength</b> counts completed strength quests and protein. <b>Wisdom</b> uses focus sessions, finished books and lessons. <b>Confidence</b> uses journal days and quest completion rate. <b>Discipline</b> uses active days, best streak and habit rate. <b>Focus</b> uses focus sessions, focus quests and water.<br>
         Every attribute starts at ${BASE} and is capped at ${CAP}. Tap an attribute on the Rating tab to see its exact inputs.
       </div>
     </details>`;
 
     if (tvTab === "insight") {
       const st = computeStats();
+      const chPct = Math.min(100, Math.round((st.dayNum / horizon) * 100));
       return `${head}
         <div class="g-hero">
           <div class="g-hero-top">
@@ -834,9 +990,10 @@
           </div>
           <div class="g-stats">
             ${st.attrs
-              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
+              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}" role="button" tabindex="0" title="${esc(a.why)}" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
               .join("")}
           </div>
+          ${weekStrip()}
         </div>
         <div class="g-tiles">
           <div class="g-tile"><b>${st.questsDone}</b><small>✅ Quests done</small></div>
@@ -846,7 +1003,11 @@
           <div class="g-tile"><b>${st.protToday}g</b><small>🥩 / ${S.goals?.p || 120}g protein</small></div>
           <div class="g-tile"><b>${st.waterLiters}L</b><small>💧 Water</small></div>
         </div>
-        <div class="card"><small>Started ${first} · today ${td()} · ${horizon}-day challenge. Numbers above come from your real logs. <b>Tap a stat</b> to see how to raise it.</small></div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between"><b style="font-family:Georgia,serif">${horizon}-day challenge</b><small>${chPct}%</small></div>
+          <div class="g-bar" style="margin:6px 0"><i style="width:${chPct}%"></i></div>
+          <small>Started ${first} · today ${td()}. Numbers come from your real logs. <b>Tap a stat</b> to see how to raise it.</small>
+        </div>
         ${settings}${how}`;
     }
 
@@ -874,7 +1035,7 @@
         <div class="g-lvl-badge"><b>${view.level}</b><small>LEVEL</small></div>
         <div style="flex:1">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <b style="font-size:20px;color:#ffe38f">${view.totalXP.toLocaleString()}</b>
+            <b style="font-family:Georgia,serif;font-size:20px;color:#ffe38f">${view.totalXP.toLocaleString()}</b>
             <small style="opacity:.8">${ratingSpan === "day66" ? "projected XP" : "XP earned"}</small>
           </div>
           <div class="g-bar lt" style="margin-top:6px"><i style="width:${(view.xpInLvl / 500) * 100}%"></i></div>
@@ -883,7 +1044,7 @@
       </div>
       <div class="card">
         ${view.attrs
-          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')">
+          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')">
             <div class="g-attr-name">${a.icon} ${a.k}</div>
             <div class="g-bar"><i style="width:${Math.round((a.v / maxV) * 100)}%;background:${a.color}"></i></div>
             <div class="g-attr-val">${a.v}</div>
@@ -902,13 +1063,11 @@
       const dn = +document.getElementById("gy-days")?.value;
       if (sd) S.gym.startDay = sd;
       if (dn >= 1 && dn <= 365) S.gym.challengeDays = dn;
-      save();
-      R();
+      syncAll();
     },
     clean: () => {
       const n = pruneGym(true);
-      save();
-      R();
+      syncAll();
       alert(n ? `Removed ${n} old gym entries.` : "No old gym entries to remove.");
     },
   };
@@ -918,7 +1077,6 @@
   let activeQuestId = null; // null = list, id = workout detail
   let wmAdding = false;
   let editingQuestId = null; // quest ID currently being edited (list or detail)
-  let editingMoveId = null; // move ID currently being edited
 
   const renderQuestForm = (q) => {
     const isEdit = !!q;
@@ -931,35 +1089,25 @@
     const attr = q ? (q.attr || "STR") : "STR";
     const xpVal = q ? (q.xp || 100) : 100;
     const dur = q?.session?.duration || "25 min";
+    const opts = (arr, cur, label = (x) => x) =>
+      arr.map((o) => `<option value="${o}" ${cur === o ? "selected" : ""}>${label(o)}</option>`).join("");
 
     return `
       <div class="q-form">
-        <div class="q-form-title">${isEdit ? "✎ Edit Quest" : "＋ New Quest"}</div>
+        <div class="q-form-title">${isEdit ? "✎ Edit Quest" : "♠ New Quest"}</div>
         <div class="q-form-row">
-          <input id="${pfx}-title" value="${esc(title)}" placeholder="Quest title (e.g. Squats 3×12)"
+          <input id="${pfx}-title" value="${esc(title)}" placeholder="Quest title (e.g. Squats 3×12)" maxlength="80"
                  onkeydown="event.key=='Enter'&&WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">
         </div>
         <div class="q-form-row">
           <label>Frequency
-            <select id="${pfx}-freq">
-              ${["Daily", "3x/week", "4x/week", "5x/week", "Weekly"]
-                .map((f) => `<option value="${f}" ${freq === f ? "selected" : ""}>${f}</option>`)
-                .join("")}
-            </select>
+            <select id="${pfx}-freq">${opts(["Daily", "3x/week", "4x/week", "5x/week", "Weekly"], freq)}</select>
           </label>
           <label>Difficulty
-            <select id="${pfx}-diff">
-              ${["Easy", "Medium", "Hard"]
-                .map((df) => `<option value="${df}" ${diff === df ? "selected" : ""}>${df}</option>`)
-                .join("")}
-            </select>
+            <select id="${pfx}-diff">${opts(["Easy", "Medium", "Hard"], diff)}</select>
           </label>
           <label>Attribute
-            <select id="${pfx}-attr">
-              ${["STR", "WIS", "FOC", "CON", "DIS"]
-                .map((at) => `<option value="${at}" ${attr === at ? "selected" : ""}>${at}</option>`)
-                .join("")}
-            </select>
+            <select id="${pfx}-attr">${opts(Object.keys(ATTR_STYLE), attr, (a) => `${ATTR_STYLE[a].suit} ${a} · ${ATTR_STYLE[a].name}`)}</select>
           </label>
         </div>
         <div class="q-form-row">
@@ -976,6 +1124,15 @@
             <input id="${pfx}-xp" type="number" min="10" max="5000" step="10" value="${xpVal}">
           </label>
         </div>
+        ${isEdit ? "" : `
+        <div class="q-form-row">
+          <label>Starter exercises
+            <select id="${pfx}-tpl">
+              <option value="">Just the quest itself</option>
+              ${Object.keys(TEMPLATES).map((t) => `<option value="${t}">${t}</option>`).join("")}
+            </select>
+          </label>
+        </div>`}
         <div class="q-form-acts">
           <button class="g-btn sm" onclick="WM.${isEdit ? "cancelEdit()" : "toggleAdd()"}">Cancel</button>
           <button class="g-btn sm pri" onclick="WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">${isEdit ? "Save changes" : "Add quest"}</button>
@@ -990,28 +1147,32 @@
     const qs = S.gym.quests;
     const todos = qs.filter((q) => !q.doneDates?.[d] && !q.skippedDates?.[d]);
     const dones = qs.filter((q) => q.doneDates?.[d]);
-    const skips = qs.filter((q) => q.skippedDates?.[d]);
+    const skips = qs.filter((q) => q.skippedDates?.[d] && !q.doneDates?.[d]);
     const list = wmTab === "done" ? dones : wmTab === "skip" ? skips : todos;
+    const xpToday = dones.reduce((a, q) => a + (+q.xp || 0), 0);
     const emptyMsg = {
-      todo: qs.length && !todos.length ? "🎉 All quests handled for today. Nice work!" : "No quests yet. Tap ＋ to add one.",
-      done: "Nothing completed yet. Tap the circle on a quest to finish it.",
-      skip: "No skipped quests today.",
+      todo: qs.length && !todos.length
+        ? "<b>♥</b>All quests handled for today. Nice work!"
+        : "<b>♠</b>No quests yet. Tap ＋ to add your first one.",
+      done: "<b>♦</b>Nothing completed yet. Tap the circle on a quest to finish it.",
+      skip: "<b>♣</b>No skipped quests today.",
     }[wmTab];
 
     return `
       <div class="q-top">
         <div class="q-top-row">
           <div class="q-day">DAY ${dayNum} <small>/ ${total}</small></div>
-          <small>${dones.length}/${qs.length} done today</small>
+          <small>${dones.length}/${qs.length} done · +${xpToday} XP today</small>
         </div>
         <div class="g-bar lt"><i style="width:${Math.min(100, (dayNum / total) * 100)}%"></i></div>
+        ${weekStrip()}
       </div>
 
       <div class="g-seg" role="tablist">
         <button class="${wmTab === "todo" ? "on" : ""}" onclick="WM.tab('todo')">To-do ${todos.length}</button>
         <button class="${wmTab === "done" ? "on" : ""}" onclick="WM.tab('done')">Done ${dones.length}</button>
         <button class="${wmTab === "skip" ? "on" : ""}" onclick="WM.tab('skip')">Skipped ${skips.length}</button>
-        <button onclick="WM.toggleAdd()" aria-label="Add quest" style="flex:0 0 40px">${wmAdding ? "✕" : "＋"}</button>
+        <button onclick="WM.toggleAdd()" aria-label="${wmAdding ? "Close form" : "Add quest"}" style="flex:0 0 40px">${wmAdding ? "✕" : "＋"}</button>
       </div>
 
       ${wmAdding ? renderQuestForm(null) : ""}
@@ -1024,14 +1185,16 @@
                 const isDone = !!q.doneDates?.[d];
                 const curVal = questCur(q, d);
                 const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
+                const st = attrStyle(q.attr);
+                const wk = weekInfo(q, d);
                 return `
-                <div class="q-card ${isDone ? "done" : ""}" tabindex="0" role="button"
+                <div class="q-card ${isDone ? "done" : ""} ${q.skippedDates?.[d] ? "skipped" : ""}" data-suit="${st.suit}" style="--qc:${st.color}" tabindex="0" role="button"
                      onclick="WM.open('${q.id}')" onkeydown="event.key=='Enter'&&WM.open('${q.id}')">
                   <button class="q-chk" onclick="event.stopPropagation();WM.toggle('${q.id}')"
                           aria-label="${isDone ? "Undo" : "Complete"} ${esc(q.title)}">✓</button>
                   <div class="q-main">
-                    <div class="q-title"><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span></div>
-                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span></div>
+                    <div class="q-title"><span class="q-suit" aria-hidden="true">${st.suit}</span><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span>${wk.daily ? "" : `<span class="q-wk ${wk.hit ? "hit" : ""}">${wk.n}/${wk.need} wk</span>`}</div>
+                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${esc(q.attr)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span><span>+${q.xp} XP</span></div>
                     <div class="g-bar"><i style="width:${pct}%"></i></div>
                   </div>
                   <div class="q-acts" onclick="event.stopPropagation()">
@@ -1055,6 +1218,8 @@
     const mDone = moves.filter((m) => moveDone(q, m.id, d)).length;
     const mPct = moves.length ? Math.round((mDone / moves.length) * 100) : 0;
     const allTicked = moves.length > 0 && mDone === moves.length;
+    const st = attrStyle(q.attr);
+    const wk = weekInfo(q, d);
 
     return `
       <div class="ws-top">
@@ -1068,12 +1233,13 @@
       ${editingQuestId === q.id ? renderQuestForm(q) : ""}
 
       <div class="ws-banner">
-        <h3>${esc(sess.name || q.title)}</h3>
+        <h3>${st.suit} ${esc(sess.name || q.title)}</h3>
         <div class="ws-pills">
           <span>⏱ ${esc(sess.duration)}</span>
           <span>🎯 ${q.target} ${esc(q.unit)}</span>
           <span>🔥 ${streakOf(q, d)}d</span>
-          <span>+${q.xp || 100} XP</span>
+          ${wk.daily ? "" : `<span>🗓 ${wk.n}/${wk.need} this week</span>`}
+          <span>${esc(q.attr)} · +${q.xp} XP</span>
         </div>
         <div class="g-bar lt"><i style="width:${isDone ? 100 : mPct}%"></i></div>
         <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} moves done`}</small>
@@ -1083,7 +1249,8 @@
         ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete workout" : "▶ Complete workout (+XP)"}
       </button>
 
-      <div class="mv-list">
+      <div class="g-h">Moves</div>
+      <div class="mv-list" style="margin-top:0">
         ${
           moves.length
             ? moves
@@ -1094,28 +1261,28 @@
             <span class="bx">✓</span>
             <span class="nm">${esc(m.name)}</span>
             <span class="st">${esc(m.sets)}</span>
-            <button class="x" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
+            <button class="x" title="Edit" aria-label="Edit ${esc(m.name)}" onclick="event.stopPropagation();WM.editMove('${q.id}','${m.id}')">✎</button>
+            <button class="x rm" title="Remove" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
           </div>`,
                 )
                 .join("")
-            : `<div class="g-empty">No exercises yet. Add one below or pick a preset.</div>`
+            : `<div class="g-empty"><b>♣</b>No exercises yet. Add one below or pick a preset.</div>`
         }
       </div>
 
       <div class="mv-add">
         <input id="wm-new-move" placeholder="Add exercise · sets (e.g. Plank · 3×45s)" onkeydown="event.key=='Enter'&&WM.addMove('${q.id}')">
-        <button class="g-btn pri" onclick="WM.addMove('${q.id}')">＋</button>
+        <button class="g-btn pri" aria-label="Add exercise" onclick="WM.addMove('${q.id}')">＋</button>
       </div>
 
       <details class="g-more">
         <summary>⚡ Presets, recent sessions &amp; delete</summary>
         <div class="g-chips">
-          <button class="g-btn" onclick="WM.quickPreset('Push')">Push</button>
-          <button class="g-btn" onclick="WM.quickPreset('Pull')">Pull</button>
-          <button class="g-btn" onclick="WM.quickPreset('Legs')">Legs</button>
-          <button class="g-btn danger" style="margin-left:auto" onclick="WM.delQuest('${q.id}')">🗑 Delete quest</button>
+          ${Object.keys(TEMPLATES).map((t) => `<button class="g-btn sm" onclick="WM.quickPreset('${t}')">${t}</button>`).join("")}
         </div>
+        <div class="g-chips"><button class="g-btn danger" onclick="WM.delQuest('${q.id}')">🗑 Delete quest</button></div>
         ${(S.gym.recentLogs || [])
+          .filter((r) => r.qid === q.id)
           .slice(0, 3)
           .map(
             (r) => `
@@ -1139,20 +1306,27 @@
   const focusEl = (elId) => setTimeout(() => document.getElementById(elId)?.focus(), 30);
 
   const readQuestForm = (pfx) => {
-    const title = document.getElementById(`${pfx}-title`)?.value.trim();
-    const freq = document.getElementById(`${pfx}-freq`)?.value || "Daily";
-    const diff = document.getElementById(`${pfx}-diff`)?.value || "Medium";
-    const attr = document.getElementById(`${pfx}-attr`)?.value || "STR";
-    const target = Math.max(1, parseInt(document.getElementById(`${pfx}-target`)?.value, 10) || 1);
-    const unit = document.getElementById(`${pfx}-unit`)?.value.trim() || "session";
-    const duration = document.getElementById(`${pfx}-dur`)?.value.trim() || "25 min";
-    const xpVal = Math.max(10, parseInt(document.getElementById(`${pfx}-xp`)?.value, 10) || 100);
-    return { title, freq, diff, attr, target, unit, duration, xp: xpVal };
+    const val = (k) => document.getElementById(`${pfx}-${k}`)?.value;
+    return {
+      title: (val("title") || "").trim(),
+      freq: val("freq") || "Daily",
+      diff: val("diff") || "Medium",
+      attr: ATTR_STYLE[val("attr")] ? val("attr") : "STR",
+      target: Math.max(1, parseInt(val("target"), 10) || 1),
+      unit: (val("unit") || "").trim() || "session",
+      duration: (val("dur") || "").trim() || "25 min",
+      xp: Math.max(10, parseInt(val("xp"), 10) || 100),
+      tpl: val("tpl") || "",
+    };
+  };
+  const flagBad = (pfx) => {
+    const el = document.getElementById(`${pfx}-title`);
+    if (el) { el.classList.add("bad"); el.focus(); }
   };
 
   window.WM = {
     tab: (t) => { wmTab = t; editingQuestId = null; R(); },
-    open: (qid) => { activeQuestId = qid; editingQuestId = null; editingMoveId = null; R(); },
+    open: (qid) => { activeQuestId = qid; editingQuestId = null; R(); },
     toggleAdd: () => {
       wmAdding = !wmAdding;
       if (wmAdding) editingQuestId = null;
@@ -1173,27 +1347,24 @@
       const q = findQ(qid);
       if (!q) return;
       const vals = readQuestForm("wm-ed");
-      if (!vals.title) return;
+      if (!vals.title) return flagBad("wm-ed");
       const oldTitle = q.title;
-      q.title = vals.title;
-      q.freq = vals.freq;
-      q.diff = vals.diff;
-      q.attr = vals.attr;
-      q.target = vals.target;
-      q.unit = vals.unit;
-      q.xp = vals.xp;
+      Object.assign(q, {
+        title: vals.title, freq: vals.freq, diff: vals.diff, attr: vals.attr,
+        target: vals.target, unit: vals.unit, xp: vals.xp,
+      });
       q.session = q.session || { name: vals.title, duration: vals.duration, moves: [] };
       if (!q.session.name || q.session.name === oldTitle) q.session.name = vals.title;
       q.session.duration = vals.duration;
       editingQuestId = null;
-      recalcQuestCur(q);
       syncAll();
     },
     delQuest: (qid) => {
       const q = findQ(qid);
       if (!q) return;
-      if (!confirm(`Delete quest "${q.title}"?`)) return;
+      if (!confirm(`Delete quest "${q.title}"? Its history will be removed too.`)) return;
       S.gym.quests = S.gym.quests.filter((x) => x.id !== qid);
+      S.gym.recentLogs = (S.gym.recentLogs || []).filter((r) => r.qid !== qid);
       if (activeQuestId === qid) activeQuestId = null;
       if (editingQuestId === qid) editingQuestId = null;
       syncAll();
@@ -1205,23 +1376,24 @@
       q.doneDates = q.doneDates || {};
       S.gym.recentLogs = S.gym.recentLogs || [];
       if (q.doneDates[d]) {
+        // Undo: remove completion and refund the XP that was granted for it.
         delete q.doneDates[d];
-        S.gym.recentLogs = S.gym.recentLogs.filter(
-          (r) => !(r.qid === q.id && r.d === d),
-        );
+        const log = S.gym.recentLogs.find((r) => r.qid === q.id && r.d === d);
+        if (log?.xpg && typeof xp === "function") xp(-log.xpg);
+        S.gym.recentLogs = S.gym.recentLogs.filter((r) => !(r.qid === q.id && r.d === d));
       } else {
         q.doneDates[d] = true;
         if (q.skippedDates) delete q.skippedDates[d];
-        xp(Math.round((q.xp || 100) / 10));
+        const xpg = Math.round((q.xp || 100) / 10);
+        xp(xpg);
         S.gym.recentLogs.unshift({
-          id: id(), qid: q.id, d,
+          id: id(), qid: q.id, d, xpg,
           title: q.session?.name || q.title,
           meta: `${d} · ${q.target} ${q.unit}`,
           vol: `+${q.xp || 100} XP`,
         });
-        S.gym.recentLogs = S.gym.recentLogs.slice(0, 20);
+        S.gym.recentLogs = S.gym.recentLogs.slice(0, 40);
       }
-      recalcQuestCur(q);
       syncAll();
     },
     skip: (qid) => {
@@ -1230,11 +1402,12 @@
       const d = td();
       q.skippedDates = q.skippedDates || {};
       if (q.skippedDates[d]) delete q.skippedDates[d];
-      else q.skippedDates[d] = true;
+      else {
+        q.skippedDates[d] = true;
+        if (q.doneDates?.[d]) WM.toggle(qid); // skipping a finished quest undoes it first
+      }
       activeQuestId = null;
-      syncGymHabits();
-      save();
-      R();
+      syncAll();
     },
     moveTick: (qid, mid) => {
       const q = findQ(qid);
@@ -1246,15 +1419,28 @@
       if (i >= 0) list.splice(i, 1);
       else list.push(mid);
       if (!list.length) delete q.moveLog[d];
-      save();
-      R();
+      syncAll();
     },
     delMove: (qid, mid) => {
       const q = findQ(qid);
       if (!q?.session?.moves) return;
       q.session.moves = q.session.moves.filter((x) => x.id !== mid);
-      if (editingMoveId === mid) editingMoveId = null;
-      recalcQuestCur(q);
+      Object.keys(q.moveLog || {}).forEach((k) => {
+        q.moveLog[k] = q.moveLog[k].filter((x) => x !== mid);
+        if (!q.moveLog[k].length) delete q.moveLog[k];
+      });
+      syncAll();
+    },
+    editMove: (qid, mid) => {
+      const q = findQ(qid);
+      const m = q?.session?.moves?.find((x) => x.id === mid);
+      if (!m) return;
+      const v = prompt("Edit exercise (name · sets)", `${m.name} · ${m.sets}`);
+      if (v == null) return;
+      const [name, sets] = v.split("·").map((s) => s.trim());
+      if (!name) return;
+      m.name = name;
+      m.sets = sets || m.sets;
       syncAll();
     },
     addMove: (qid) => {
@@ -1265,42 +1451,33 @@
       const [name, sets] = val.split("·").map((s) => s.trim());
       q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
       q.session.moves.push({ id: id(), name: name || val, sets: sets || "3×10" });
-      save();
-      R();
+      syncAll();
       focusEl("wm-new-move");
     },
     addQuest: () => {
       const vals = readQuestForm("wm-nw");
-      if (!vals.title) return;
+      if (!vals.title) return flagBad("wm-nw");
+      const moves = vals.tpl && TEMPLATES[vals.tpl]
+        ? tplMoves(vals.tpl)
+        : [{ id: id(), name: vals.title, sets: `${vals.target} ${vals.unit}` }];
       S.gym.quests.unshift({
-        id: id(), title, freq: "Daily", diff: "Medium",
-        target: 1, unit: "session", attr: "STR", xp: 100,
+        id: id(), title: vals.title, freq: vals.freq, diff: vals.diff,
+        target: vals.target, unit: vals.unit, attr: vals.attr, xp: vals.xp,
         doneDates: {}, skippedDates: {}, moveLog: {},
-        session: {
-          name: title, duration: "25 min",
-          moves: [{ id: id(), name: title, sets: "3×10" }],
-        },
+        session: { name: vals.title, duration: vals.duration, moves },
       });
       wmAdding = false;
       wmTab = "todo";
       syncAll();
     },
     quickPreset: (type) => {
-      const presets = {
-        Push: ["Bench press · 4×8", "Incline dumbbell press · 3×10", "Tricep pushdown · 3×12"],
-        Pull: ["Lat pulldown · 4×10", "Seated cable row · 3×10", "Bicep curls · 3×12"],
-        Legs: ["Barbell squat · 4×8", "Romanian deadlift · 3×10", "Walking lunges · 3×12"],
-      };
       const q = findQ(activeQuestId);
-      if (!q || !presets[type]) return;
+      if (!q || !TEMPLATES[type]) return;
       if ((q.session?.moves || []).length && !confirm(`Replace the current exercises with the ${type} preset?`)) return;
       q.session = q.session || { name: q.title, duration: "30 min", moves: [] };
-      q.session.name = `${type} Day`;
-      q.session.moves = presets[type].map((str) => {
-        const [name, sets] = str.split("·").map((s) => s.trim());
-        return { id: id(), name, sets };
-      });
-      recalcQuestCur(q);
+      q.session.name = `${type} Session`;
+      q.session.moves = tplMoves(type);
+      q.moveLog = {};
       syncAll();
     },
   };
@@ -1320,7 +1497,6 @@
         activeQuestId = null;
         wmAdding = false;
         editingQuestId = null;
-        editingMoveId = null;
       }
       return show(...GYM_VIEWS[k]);
     }

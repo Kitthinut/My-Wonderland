@@ -337,37 +337,37 @@
               return n;
             }),
           ),
-          focusGym = quests
-            .filter((q) => q.attr === "FOC")
-            .reduce(
-              (a, q) => a + stKeys(q.doneDates, upto).filter((d) => q.doneDates[d]).length,
-              0,
-            ),
+          // Each gym quest also feeds the stat printed on its card (STR / WIS / FOC / CON / DIS).
+          gymByAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 },
           totalXP = S.xp || 0,
           level = Math.max(1, Math.floor(totalXP / 500) + 1),
           xpInLvl = totalXP % 500;
+        quests.forEach((q) => {
+          const n = stKeys(q.doneDates, upto).filter((d) => q.doneDates[d]).length;
+          if (gymByAttr[q.attr] != null) gymByAttr[q.attr] += n;
+        });
         const mk = (k, v, why) => {
           const [short, icon, color] = ST_META[k];
           return { k, short, icon, color, v: stCap(v), why };
         };
         const attrs = [
-          mk("WISDOM", ST_BASE + tasks * 4 + gymDone * 4 + focus + books * 12 + lessons * 4,
-            `${tasks} tasks · ${gymDone} gym quests · ${focus} focus sessions · ${books} books · ${lessons} lessons`),
-          mk("CONFIDENCE", ST_BASE + tasks * 2 + gymDone * 2 + moodGood * 5 + journalGood * 4 + bothGood * 3,
-            `${tasks} tasks · ${moodGood} good-mood days · ${journalGood} good journal days`),
-          mk("STRENGTH", ST_BASE + gymDone * 6 + gymStreak * 2,
-            `${gymDone} gym quests · best gym streak ${gymStreak}d`),
-          mk("DISCIPLINE", ST_BASE + streak * 4 + active.length + hr * 20,
-            `${streak}d streak · ${active.length} active days · ${Math.round(hr * 100)}% habits`),
-          mk("FOCUS", ST_BASE + focus * 4 + tasks + focusGym * 2,
-            `${focus} focus sessions · ${tasks} tasks · ${focusGym} focus quests`),
+          mk("WISDOM", ST_BASE + tasks * 4 + gymDone * 4 + gymByAttr.WIS * 2 + focus + books * 12 + lessons * 4,
+            `${tasks} tasks · ${gymDone} gym quests (${gymByAttr.WIS} wisdom) · ${focus} focus sessions · ${books} books · ${lessons} lessons`),
+          mk("CONFIDENCE", ST_BASE + tasks * 2 + gymDone * 2 + gymByAttr.CON * 3 + moodGood * 5 + journalGood * 4 + bothGood * 3,
+            `${tasks} tasks · ${gymDone} gym quests (${gymByAttr.CON} confidence) · ${moodGood} good-mood days · ${journalGood} good journal days`),
+          mk("STRENGTH", ST_BASE + gymDone * 4 + gymByAttr.STR * 6 + gymStreak * 2,
+            `${gymDone} gym quests (${gymByAttr.STR} strength) · best gym streak ${gymStreak}d`),
+          mk("DISCIPLINE", ST_BASE + streak * 4 + active.length + hr * 20 + gymByAttr.DIS * 3,
+            `${streak}d streak · ${active.length} active days · ${Math.round(hr * 100)}% habits · ${gymByAttr.DIS} discipline quests`),
+          mk("FOCUS", ST_BASE + focus * 4 + tasks + gymByAttr.FOC * 3,
+            `${focus} focus sessions · ${tasks} tasks · ${gymByAttr.FOC} focus quests`),
         ];
         const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0],
           [clsName, clsTag] = ST_CLASS[topAttr.k];
         return {
           attrs, topAttr, clsName, clsTag, totalXP, level, xpInLvl,
           xpToNext: 500 - xpInLvl, tasks, questsDone: gymDone, focus,
-          moodGood, journalGood, books, lessons, streak, hr, gymDays,
+          moodGood, journalGood, books, lessons, streak, hr, gymDays, gymByAttr,
           bestStreak: gymStreak, activeDays: active.length, skips,
           rate: gymDone + skips ? gymDone / (gymDone + skips) : 0,
           totalQuests: quests.length,
@@ -384,28 +384,32 @@
         WISDOM: (s) => [
           ["Finish tasks in the main room", "+4 each", `${s.tasks} tasks done`, "Tasks desk → complete a task."],
           ["Finish a gym quest", "+4 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout."],
+          ["Finish a ♦ Wisdom gym quest", "+2 extra", `${s.gymByAttr?.WIS || 0} wisdom quests`, "Give a gym quest the WIS attribute for an extra boost."],
           ["Finish a focus session", "+1 each", `${s.focus} sessions`, "Timer → run and finish a focus session."],
           ["Finish a book or log a lesson", "+12 / +4", `${s.books} books · ${s.lessons} lessons`, "Journal shelf or Logs → mark finished / add a lesson."],
         ],
         CONFIDENCE: (s) => [
           ["Finish tasks (either room)", "+2 each", `${s.tasks} tasks · ${s.questsDone} gym quests`, "Every completed task counts here."],
+          ["Finish a ♥ Confidence gym quest", "+3 extra", `${s.gymByAttr?.CON || 0} confidence quests`, "Give a gym quest the CON attribute for an extra boost."],
           ["Rate your mood Happy or Very happy", "+5 per day", `${s.moodGood} good-mood days`, "Journal → tap a happy cat face on today's page."],
           ["Write a real journal entry", "+4 per day", `${s.journalGood} good journal days`, "Journal → write at least a line in Morning or Night."],
           ["Good mood + journal on the same day", "+3 bonus", "both together", "Do both on one day for an extra boost."],
         ],
         STRENGTH: (s) => [
-          ["Finish gym quests only", "+6 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout or tick its moves."],
+          ["Finish gym quests only", "+4 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout or tick its moves."],
+          ["Finish a ♠ Strength gym quest", "+6 extra", `${s.gymByAttr?.STR || 0} strength quests`, "Give a gym quest the STR attribute for the biggest boost."],
           ["Keep a gym streak", "+2 per streak day", `best ${s.bestStreak}d`, "Complete a gym quest on consecutive days."],
         ],
         DISCIPLINE: (s) => [
           ["Do something every day", "+4 per streak day", `${s.streak}d current streak`, "Any task, workout, meal, focus session or habit tick keeps the chain alive."],
           ["Have an active day", "+1 per day", `${s.activeDays} active days`, "Show up daily — consistency matters more than volume."],
           ["Tick your habits", "+20 max", `${Math.round(s.hr * 100)}% habit rate`, "Tick your habits over the last 7 days."],
+          ["Finish a ♣ Discipline gym quest", "+3 extra", `${s.gymByAttr?.DIS || 0} discipline quests`, "Give a gym quest the DIS attribute for an extra boost."],
         ],
         FOCUS: (s) => [
           ["Finish a focus session", "+4 each", `${s.focus} sessions`, "Timer → finish a focus session (not just start one)."],
           ["Finish tasks", "+1 each", `${s.tasks} tasks`, "Completing tasks sharpens focus too."],
-          ["Finish focus-type gym quests", "+2 each", "counted from gym", "Meditation / reading quests in the Gym Room add here."],
+          ["Finish a ✦ Focus gym quest", "+3 each", `${s.gymByAttr?.FOC || 0} focus quests`, "Meditation / reading quests in the Gym Room add here."],
         ],
       };
       const vStatGuide = (k) => {

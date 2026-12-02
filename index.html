@@ -147,7 +147,12 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        for (const src of ["js/app.js", "addon.js", "js/gym.js"]) {
+        const JS_V = "3";
+        for (const src of [
+          `js/app.js?v=${JS_V}`,
+          `addon.js?v=${JS_V}`,
+          `js/gym.js?v=${JS_V}`,
+        ]) {
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
             script.src = src;
