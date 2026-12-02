@@ -438,6 +438,202 @@ button.done {
   background: #c8102e;
   color: #fff;
 }
+.tq-top {
+  font-family: inherit;
+}
+.tq-summary {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tq-summary span {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 227, 143, 0.25);
+  border-radius: 10px;
+  padding: 5px 8px;
+  text-align: center;
+  color: #fff8ff;
+  font-size: 11px;
+}
+.tq-summary b {
+  display: block;
+  color: #ffe38f;
+  font-size: 16px;
+}
+.tq-tabs {
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.tq-tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+.tq-add {
+  margin: 8px 0;
+}
+.tq-add .q-form-row {
+  flex-wrap: nowrap;
+}
+.tq-card {
+  position: relative;
+  overflow: hidden;
+  border: 2px solid #e4d9ff;
+  border-top: 2px solid #e4d9ff;
+  box-shadow: 0 2px 0 #e4d9ff;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 14px;
+  background: #fffdf6;
+  --qc: #8f7be0;
+}
+.tq-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  background: var(--qc);
+}
+.tq-card::after {
+  content: attr(data-suit);
+  position: absolute;
+  right: 48px;
+  bottom: -14px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 54px;
+  line-height: 1;
+  color: var(--qc);
+  opacity: 0.08;
+  pointer-events: none;
+}
+.tq-card .q-main {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  flex: 1 1 0;
+}
+.tq-card .q-title {
+  color: #2f2a5a;
+  font-family: Georgia, "Times New Roman", serif;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.tq-card .q-title span.t {
+  display: block;
+  flex: 1 1 calc(100% - 24px);
+  min-width: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+.tq-card .q-meta {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.tq-card .q-meta span {
+  min-width: 0;
+}
+.tq-card .tt {
+  cursor: pointer;
+  line-height: 1.25;
+}
+.tq-check {
+  position: relative;
+  z-index: 1;
+  margin-top: 1px;
+}
+.tq-acts {
+  margin-left: auto;
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+}
+.tq-progress {
+  margin-top: 6px;
+  height: 7px;
+  background: rgba(120, 100, 190, 0.18);
+}
+.tq-note {
+  display: block;
+  color: #7a6a8f;
+  margin: 4px 0 1px;
+  word-break: break-word;
+}
+.tq-form {
+  width: 100%;
+  margin: 5px 0 0;
+  border: 1.5px solid #c9b6ff;
+  border-top: 1.5px solid #c9b6ff;
+  border-radius: 12px;
+  background: #f6f1ff;
+  box-shadow: none;
+}
+.tq-form .q-form-row {
+  width: 100%;
+}
+.tq-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 72px;
+  color: #5a4a8f;
+  font-size: 11px;
+  font-weight: 700;
+}
+.tq-form input,
+.tq-form select,
+.tq-form textarea {
+  border: 1.5px solid #c9b6ff;
+  border-radius: 10px;
+  background: #fff;
+  color: #2f2a5a;
+  font-size: 13px;
+}
+.tq-done {
+  background: #f0faf4;
+  border-color: #b8e2cc;
+  border-top-color: #b8e2cc;
+  opacity: 0.92;
+}
+.tq-done .q-chk {
+  background: #3f9c72;
+  border-color: #3f9c72;
+  color: #fff;
+  box-shadow: none;
+}
+.tq-claimed > .q-chk {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 17px;
+}
+.tq-reward {
+  min-height: 118px;
+}
+.gal .tq-card {
+  min-height: 86px;
+}
+@media (max-width: 420px) {
+  .tq-card {
+    gap: 7px;
+    padding: 9px 7px 9px 10px;
+  }
+  .tq-acts .q-ico {
+    width: 25px;
+  }
+  .tq-main-tabs button {
+    flex: 1;
+  }
+}
 .ed {
   display: grid;
   gap: 5px;
@@ -447,6 +643,12 @@ button.done {
 .ed label {
   font-size: 12px;
   flex: 1;
+}
+.tq-form.ed {
+  display: grid;
+  gap: 7px;
+  border-top: 1.5px solid #c9b6ff;
+  padding: 10px;
 }
 .tabs.sc {
   overflow-x: auto;

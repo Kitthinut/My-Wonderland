@@ -30,6 +30,7 @@
         tasks: [],
         doneTasks: [],
         rewards: [],
+        claimedRewards: [],
         pts: 0,
         claimed: 0,
         xp: 0,
@@ -68,8 +69,15 @@
         cur,
         curF,
         dirty = 0,
+        revision = 0,
         unsub = null,
         syncMsg = "";
+      const trimHistory =
+        (S.doneTasks || []).length > 50 ||
+        (S.claimedRewards || []).length > 50;
+      S.doneTasks = (S.doneTasks || []).slice(-50);
+      S.claimedRewards = (S.claimedRewards || []).slice(-50);
+      if (trimHistory) localStorage[KEY] = JSON.stringify(S);
       // Firestore rejects undefined field values; the add-on can create them, so strip them.
       const clean = (o) => {
           if (Array.isArray(o))
@@ -88,25 +96,47 @@
           if (e) e.textContent = m;
         },
         push = () => {
-          if (!uid || !fb) return Promise.resolve();
+          if (!uid || !fb) return Promise.resolve(false);
+          const removed = prune();
+          if (removed) {
+            revision++;
+            if (!persistLocal()) return Promise.resolve(false);
+          }
+          if (bytes() > limitBytes()) {
+            syncState("Sync blocked: data is too large; local data is kept.");
+            return Promise.resolve(false);
+          }
+          const pushedUid = uid,
+            pushedRevision = revision,
+            snapshot = clean({ ...S, uid });
           syncState("Syncing…");
           return fb.s
-            .setDoc(fb.s.doc(fb.db, "users", uid), clean({ ...S, uid }))
-            .then(() => {
+            .setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot)
+            .then(async () => {
+              if (uid !== pushedUid) return true;
+              if (revision !== pushedRevision) return push();
               dirty = 0;
-              syncState("Synced " + new Date().toLocaleTimeString());
-              flushArchive();
+              const archiveSynced = await flushArchive();
+              if (uid !== pushedUid) return true;
+              if (revision !== pushedRevision) return push();
+              syncState(
+                archiveSynced
+                  ? "Synced " + new Date().toLocaleTimeString()
+                  : "Main data synced; archive pending.",
+              );
+              return archiveSynced;
             })
             .catch((e) => {
               console.error("Firebase sync failed:", e);
               syncState("Sync failed: " + e.message);
+              return false;
             });
         };
       // ---- archive: entries the size guard removes are first queued, then saved to the account's private
       // archive in Firebase (users/{uid}/archive), so nothing is ever lost.
       const AK = KEY + "_arch";
       const archive = (gone) => {
-          if (!uid || !gone.length) return;
+          if (!uid || !gone.length) return false;
           const a = {};
           gone.forEach((g) => {
             if (g.k !== undefined) (a[g.sec] = a[g.sec] || {})[g.k] = g.v;
@@ -114,62 +144,87 @@
           });
           try {
             const q = JSON.parse(localStorage[AK] || "[]");
+            if (!Array.isArray(q)) throw new Error("Archive queue is not an array.");
             q.push({ id: id(), uid, t: Date.now(), a });
             localStorage[AK] = JSON.stringify(q);
+            return true;
           } catch (e) {
             console.error("Archive queue failed:", e);
+            syncState("Archive failed: " + e.message);
+            return false;
           }
         };
-      let flushing = 0;
-      const flushArchive = async () => {
-          if (!uid || !fb || flushing) return;
-          flushing = 1;
-          try {
+      window.archiveEntries = archive;
+      let flushing = null;
+      const flushArchive = () => {
+          if (!uid || !fb) return Promise.resolve(false);
+          if (flushing) return flushing;
+          const archiveUid = uid;
+          const work = (async () => {
             let q = [];
             try {
               q = JSON.parse(localStorage[AK] || "[]");
-            } catch {}
-            const mine = q.filter((x) => x.uid === uid),
-              left = q.filter((x) => x.uid !== uid);
+              if (!Array.isArray(q)) throw new Error("Archive queue is not an array.");
+            } catch (e) {
+              console.error("Archive queue could not be read:", e);
+              syncState("Archive queue failed: " + e.message);
+              return false;
+            }
+            const mine = q.filter((x) => x.uid === archiveUid),
+              left = q.filter((x) => x.uid !== archiveUid);
+            let ok = true;
             for (const x of mine) {
               try {
                 await fb.s.setDoc(
-                  fb.s.doc(fb.db, "users", uid, "archive", "a" + x.t + x.id),
+                  fb.s.doc(fb.db, "users", archiveUid, "archive", "a" + x.t + x.id),
                   { t: x.t, json: JSON.stringify(x.a) },
                 );
               } catch (e) {
                 console.error("Archive upload failed:", e);
+                syncState("Archive upload failed: " + e.message);
                 left.push(x); // keep it and retry on the next sync
+                ok = false;
               }
             }
-            localStorage[AK] = JSON.stringify(left);
-          } finally {
-            flushing = 0;
-          }
+            try {
+              localStorage[AK] = JSON.stringify(left);
+            } catch (e) {
+              console.error("Archive queue update failed:", e);
+              syncState("Archive queue update failed: " + e.message);
+              ok = false;
+            }
+            return ok;
+          })();
+          flushing = work.finally(() => {
+            flushing = null;
+          });
+          return flushing;
         };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
         limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
         prune = (target = limitBytes()) => {
-          if (bytes() <= target) return 0;
+          if (!uid || bytes() <= target) return 0;
           const items = [],
             collectDict = (o, sec, keep = 7) => {
               if (!o) return;
               const ks = Object.keys(o).sort();
-              ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) =>
+              ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) => {
+                const v = o[k];
                 items.push({
                   d: k.slice(0, 10),
                   sec,
                   k,
-                  v: o[k],
+                  v,
+                  restore: () => (o[k] = v),
                   del: () => delete o[k],
-                }),
-              );
+                });
+              });
             },
             collectArr = (a, sec, dateOf, keep = 7) => {
               if (!a) return;
               [...a]
-                .map((x) => ({ x, d: dateOf(x) || "" }))
+                .map((x) => ({ x, i: a.indexOf(x), d: dateOf(x) || "" }))
                 .sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))
                 .slice(0, Math.max(0, a.length - keep))
                 .forEach((o) =>
@@ -177,6 +232,7 @@
                     d: o.d,
                     sec,
                     v: o.x,
+                    restore: () => a.splice(Math.min(o.i, a.length), 0, o.x),
                     del: () => {
                       const i = a.indexOf(o.x);
                       if (i >= 0) a.splice(i, 1);
@@ -193,7 +249,7 @@
           collectDict(S.mj, "mj");
           collectArr(S.food, "food", (x) => x.d);
           collectArr(S.money, "money", (x) => x.d);
-          collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate);
+          collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate, 50);
           collectArr(S.wins, "wins", (x) => x.d);
           collectArr(S.books.j, "books.j", (x) => x.d);
           collectArr(S.books.m, "books.m", (x) => x.d);
@@ -207,17 +263,35 @@
             it.del();
             n++;
           }
-          archive(gone);
+          if (gone.length && !archive(gone)) {
+            gone
+              .slice()
+              .sort((a, b) => (a.i ?? -1) - (b.i ?? -1))
+              .forEach((it) => it.restore());
+            return 0;
+          }
           S.lastClean = Date.now();
           return n;
         };
+      const persistLocal = (data = S) => {
+        try {
+          localStorage[KEY] = JSON.stringify(data);
+          return true;
+        } catch (e) {
+          console.error("Local save failed:", e);
+          syncState("Local save failed: " + e.message);
+          alert("Your changes could not be saved on this device. Export data or free storage space, then try again.");
+          return false;
+        }
+      };
       const save = (touch = true) => {
+        revision++;
         if (touch) {
           S.t = Date.now();
           dirty = 1;
         }
         prune();
-        localStorage[KEY] = JSON.stringify(S);
+        if (!persistLocal()) return;
         badge();
         clearTimeout(tm);
         if (touch) tm = setTimeout(push, 600);
@@ -1006,15 +1080,14 @@
           return i && u ? 0 : i ? 1 : u ? 2 : 3;
         },
         sc = (t) => t.im * 3 + eu(t) * 3 - t.ef,
-        recentDone = () =>
-          (S.doneTasks || []).filter((x) => {
-            const age = Date.now() - x.completedAt;
-            return age >= 0 && age <= 10 * 864e5;
-          });
+        recentDone = () => (S.doneTasks || []).slice(-50);
       let tf = "all",
+        taskSection = "tasks",
+        rewardPage = "board",
         tx = null;
       const QC = ["#c8102e", "#d9a93b", "#4b8bb3", "#9a8a8f"],
         QS = ["🔥 Do now", "📅 Plan", "⚡ Quick", "🍃 Later"],
+        QT = ["♥", "♦", "♠", "♣"],
         RP = ["none", "daily", "weekly", "monthly"],
         RL = {
           none: "No repeat",
@@ -1029,13 +1102,16 @@
             ? `<em class="${dd(x) < 0 ? "od" : ""}">${l} ${x.slice(5)}</em>`
             : "",
         ted = (t) =>
-          `<div class=ed><label class=fl>Task</label><input id=tni value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)"><div class=row><label class=fl style="flex:1">Plan to do<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class=fl style="flex:1">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label></div><div class=row><label class=fl style="flex:1">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label><label class=fl style="flex:1">Effort${sl(t.id, "ef", t.ef)}</label><label class=fl style="flex:1">Importance${sl(t.id, "im", t.im)}</label></div><small>Urgency is automatic: <b>${eu(t)}/5</b>, from the days left until the plan date or deadline.</small><label class=fl>Notes</label><textarea rows=3 onchange="A.tset('${t.id}','no',this.value)">${esc(t.no)}</textarea><button onclick="A.tx('${t.id}')">Done editing</button></div>`,
+          `<div class="ed tq-form"><div class="q-form-title">✎ Edit Task</div><div class="q-form-row"><label class=fl>Task<input id=tni value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)"></label></div><div class="q-form-row"><label class=fl>Plan to do<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class=fl>Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label></div><div class="q-form-row"><label class=fl>Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label><label class=fl>Effort${sl(t.id, "ef", t.ef)}</label><label class=fl>Importance${sl(t.id, "im", t.im)}</label></div><small>Urgency is automatic: <b>${eu(t)}/5</b>, from the days left until the plan date or deadline.</small><div class="q-form-row"><label class=fl>Notes<textarea rows=3 onchange="A.tset('${t.id}','no',this.value)">${esc(t.no)}</textarea></label></div><div class="q-form-acts"><button class="g-btn sm pri" onclick="A.tx('${t.id}')">Done editing</button></div></div>`,
         tcard = (t) => {
           const q = qd(t);
-          return `<div class="tc ${tx == t.id ? "wide" : ""}" style="border-top-color:${QC[q]}"><div class=task-head><button class=ck onclick="A.tdone('${t.id}')" aria-label="Complete task">○</button><b class=tt onclick="A.tx('${t.id}')">${esc(t.n)}</b></div><div class=task-actions><button class="s done" onclick="A.tdone('${t.id}')" aria-label="Mark task done">✓ Done</button><button class=s onclick="A.tx('${t.id}')" aria-label="Edit">${tx == t.id ? "✔" : "✎"}</button><button class=s onclick="A.tdel('${t.id}')" aria-label="Delete">${dc == t.id ? "Delete?" : "✕"}</button></div><div class=tags><em style="background:${QC[q]}22;color:${QC[q]}">${QS[q]}</em>${dch(t.pl, "Do")}${dch(t.dl, "Due")}${t.rp && t.rp != "none" ? "<em>🔁 " + t.rp + "</em>" : ""}<em>+${10 + t.ef * 5} pts</em></div>${t.no ? `<small>📝 ${esc(t.no)}</small>` : ""}${tx == t.id ? ted(t) : ""}</div>`;
+          const pct = Math.max(10, 100 - eu(t) * 12);
+          return `<div class="tc tq-card ${tx == t.id ? "wide" : ""}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">${QT[q]}</span><span class="t tt" onclick="A.tx('${t.id}')">${esc(t.n)}</span><span class="q-fire">⚡${eu(t)}/5</span></div><div class="q-meta"><span>${QS[q]}</span><span>Effort ${t.ef}/5</span><span>Importance ${t.im}/5</span></div><div class="tags">${dch(t.pl, "Do")}${dch(t.dl, "Due")}${t.rp && t.rp != "none" ? "<em>🔁 " + t.rp + "</em>" : ""}<em>+${10 + t.ef * 5} pts</em></div>${t.no ? `<small class=tq-note>📝 ${esc(t.no)}</small>` : ""}<div class="g-bar tq-progress"><i style="width:${pct}%"></i></div>${tx == t.id ? ted(t) : ""}</div><div class="q-acts tq-acts"><button class="q-ico" onclick="A.tx('${t.id}')" aria-label="Edit task">${tx == t.id ? "✔" : "✎"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
         },
         doneCard = (x) =>
-          `<div class=tc style="border-top-color:var(--ok)"><b>${esc(x.task.n)}</b><small>Done ${esc(x.completedDate)}</small><button class=s onclick="A.tundo('${x.cid}')">↶ Undo</button></div>`,
+          `<div class="tc tq-card tq-done" data-suit="♦"><button class="q-chk" aria-label="Completed task">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.task.n)}</span></div><div class="q-meta"><span>Done ${esc(x.completedDate)}</span><span>+${x.points || 0} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo" aria-label="Undo completed task" onclick="A.tundo('${x.cid}')">↶</button></div></div>`,
+        claimedCard = (x) =>
+          `<div class="tc tq-card tq-done tq-claimed" data-suit="♦"><span class="q-chk" aria-hidden="true">✓</span><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.reward.n)}</span></div><div class="q-meta"><span>Claimed ${esc(x.claimedDate)}</span><span>−${x.reward.c} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo claim" aria-label="Undo claimed reward" onclick="A.runclaim('${x.cid}')">↶</button></div></div>`,
         vTask = () => {
           const all = [...S.tasks].sort(
               (a, b) => qd(a) - qd(b) || sc(b) - sc(a),
@@ -1043,29 +1119,33 @@
             n = (k) => all.filter((t) => qd(t) == k).length,
             done = recentDone().sort((a, b) => b.completedAt - a.completedAt),
             L = tf == "all" ? all : all.filter((t) => qd(t) == +tf);
-          const T = [
-            ["all", `All (${all.length})`],
+          const T = [["all", `All (${all.length})`],
             ...QS.map((q, k) => ["" + k, `${q} (${n(k)})`]),
-            ["done", `✓ Done (${done.length})`],
-            ["r", "🎁 Rewards"],
-          ];
+            ["done", `✓ Done (${done.length})`]];
+          const rewards = (S.rewards || []),
+            claimedRewards = (S.claimedRewards || []).slice(-50).reverse();
           return (
-            `<div class=sum><span>Points<br><b>${S.pts}</b></span><span>Rewards claimed<br><b>${S.claimed}</b></span></div><div class="tabs sc">${T.map(([k, l]) => `<button class="${tf == k ? "on" : ""}" onclick="A.tf('${k}')">${l}</button>`).join("")}</div>` +
-            (tf == "r"
-              ? `<div class=row><input id=rn placeholder="New reward"><input id=rc type=number placeholder="Cost" style="max-width:90px"><button onclick="A.radd()">Add</button></div><div class=gal>` +
-                S.rewards
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>board</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            (taskSection == "rewards"
+              ? `<div class="g-seg tq-tabs"><button class="${rewardPage == "board" ? "on" : ""}" onclick="A.rpage('board')">Reward board (${rewards.length})</button><button class="${rewardPage == "claimed" ? "on" : ""}" onclick="A.rpage('claimed')">✓ Claimed (${claimedRewards.length})</button></div>` +
+                (rewardPage == "claimed"
+                  ? `<div class=gal>${claimedRewards.map(claimedCard).join("")}</div>` +
+                    (claimedRewards.length ? "" : `<div class="g-empty"><b>♦</b>No rewards claimed yet.</div>`)
+                  : `<div class="q-form tq-add"><div class="q-form-title">♦ Add a Reward</div><div class="q-form-row"><input id=rn placeholder="Reward name"><input id=rc type=number min=1 placeholder="Cost in points"><button class="g-btn gold" onclick="A.radd()">＋ Add</button></div></div><div class=gal>` +
+                rewards
                   .map((r) => {
                     const ok = S.pts >= r.c;
-                    return `<div class=tc style="border-top-color:#d9a93b"><b>🎁 ${esc(r.n)}</b><small>${r.c} pts</small><div class=bar><i style="width:${Math.min(100, (S.pts / r.c) * 100)}%"></i></div><div class=row><button ${ok ? "" : "disabled"} onclick="A.rclaim('${r.id}')">${ok ? "Claim" : r.c - S.pts + " to go"}</button><button class=s onclick="A.rdel('${r.id}')">✕</button></div></div>`;
+                    return `<div class="tc tq-card tq-reward" data-suit="♦" style="--qc:#d9a93b"><button class="q-chk tq-check" aria-label="Reward">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(r.n)}</span><span class="q-fire">${r.c} pts</span></div><div class="g-bar tq-progress"><i style="width:${Math.min(100, (S.pts / r.c) * 100)}%"></i></div><div class="q-form-acts"><button class="g-btn sm ${ok ? "gold" : ""}" ${ok ? "" : "disabled"} onclick="A.rclaim('${r.id}')">${ok ? "Claim" : r.c - S.pts + " to go"}</button></div></div><div class="q-acts"><button class="q-ico del" onclick="A.rdel('${r.id}')">🗑</button></div></div>`;
                   })
                   .join("") +
                 `</div>` +
-                (S.rewards.length ? "" : "<p>Add a treat you want to earn.</p>")
-              : tf == "done"
-                ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
-                  (done.length ? "" : "<p>No tasks completed in the last 10 days.</p>")
-                : `<div class=row><input id=tn placeholder="Quick add, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button onclick="A.tnew()">＋ New</button></div><div class=gal>${L.map(tcard).join("")}</div>` +
-                  (L.length ? "" : "<p>Nothing here yet. Tap ＋ New.</p>"))
+                (rewards.length ? "" : `<div class="g-empty"><b>♦</b>Add a reward you want to earn.</div>`))
+              : `<div class="g-seg tq-tabs">${T.map(([k, l]) => `<button class="${tf == k ? "on" : ""}" onclick="A.tf('${k}')">${l}</button>`).join("")}</div>` +
+                (tf == "done"
+                  ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
+                    (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
+                  : `<div class="q-form tq-add"><div class="q-form-title">♠ Quick Add</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div></div><div class=gal>${L.map(tcard).join("")}</div>` +
+                    (L.length ? "" : `<div class="g-empty"><b>♠</b>Nothing here yet. Add a task to get started.</div>`)))
           );
         };
       // ---------- timer / tv / radio
@@ -1155,7 +1235,7 @@
       };
       // Daily countdown budgets (e.g. doomscrolling allowance). Only the active
       // budget runs; remaining seconds are stored in S and survive reloads.
-      let budgetIv = 0, budgetLast = 0;
+      let budgetIv = 0, budgetLast = 0, budgetSyncAt = 0;
       const budgetData = () => {
         if (!S.detBudget || S.detBudget.date !== td()) S.detBudget = { date: td(), items: (S.detBudget?.items || []).map(x => ({...x, remaining: x.limit})) };
         S.detBudget.items = S.detBudget.items || [];
@@ -1165,9 +1245,16 @@
       const budgetTick = () => {
         const b = budgetData(), now = Date.now(), elapsed = Math.max(0, Math.floor((now-budgetLast)/1000)); budgetLast = now;
         const x = b.items.find(x => x.running);
-        if (x && elapsed) { x.remaining = Math.max(0, x.remaining-elapsed); if (!x.remaining) x.running = false; save(false); }
+        if (x && elapsed) {
+          x.remaining = Math.max(0, x.remaining-elapsed);
+          if (!x.remaining) x.running = false;
+          if (!x.running || now - budgetSyncAt >= 60000) {
+            budgetSyncAt = now;
+            save();
+          } else persistLocal();
+        }
         const el = $("#budgetlist"); if (el) el.innerHTML = budgetRows();
-        if (!x || !x.running) { clearInterval(budgetIv); budgetIv = 0; save(); }
+        if (!x || !x.running) { clearInterval(budgetIv); budgetIv = 0; if (!x) save(); }
       };
       const budgetRows = () => budgetData().items.map(x => `<div class=card><b>${esc(x.name)}</b><div class=sum><span>Remaining<br><b>${budgetFmt(x.remaining)}</b></span><span>Daily limit<br><b>${budgetFmt(x.limit)}</b></span></div><div class=row><button onclick="A.budgetToggle('${x.id}')">${x.running ? 'Pause' : x.remaining ? 'Start use' : 'Used up'}</button><button class=s onclick="A.budgetReset('${x.id}')">Reset</button><button class=s onclick="A.budgetDel('${x.id}')">✕</button></div></div>`).join("") || "<small>Add a countdown allowance below.</small>";
       const TS = ["To watch", "Watching", "Done"],
@@ -1947,6 +2034,8 @@
           };
           S.tasks.push(t);
           tx = t.id;
+          taskSection = "tasks";
+          tf = "all";
           save();
           R();
         },
@@ -1965,6 +2054,15 @@
           tf = k;
           R();
         },
+        tsection: (k) => {
+          taskSection = k;
+          if (k == "tasks") tf = "all";
+          R();
+        },
+        rpage: (k) => {
+          rewardPage = k;
+          R();
+        },
         tset: (i, f, x) => {
           if (f == "n" && !x.trim()) return;
           S.tasks.find((t) => t.id == i)[f] = x;
@@ -1976,7 +2074,7 @@
             pt = 10 + t.ef * 5,
             completedAt = Date.now(),
             completedDate = td();
-          S.doneTasks = S.doneTasks || []; // keep the full history (the size guard trims the oldest only when needed)
+          S.doneTasks = S.doneTasks || [];
           S.doneTasks.push({
             cid: id(),
             task: { ...t },
@@ -1984,6 +2082,7 @@
             completedDate,
             points: pt,
           });
+          if (S.doneTasks.length > 50) S.doneTasks.splice(0, S.doneTasks.length - 50);
           S.pts += pt;
           xp(pt);
           S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
@@ -2015,6 +2114,7 @@
           else delete S.tdn[x.completedDate];
           tx = null;
           tf = "all";
+          taskSection = "tasks";
           save();
           R();
         },
@@ -2034,10 +2134,34 @@
         },
         rclaim: (i) => {
           const r = S.rewards.find((x) => x.id == i);
+          if (!r) return;
           if (S.pts < r.c) return alert("Not enough points yet. Keep going!");
+          S.claimedRewards = S.claimedRewards || [];
+          S.claimedRewards.push({
+            cid: id(),
+            reward: { ...r },
+            claimedDate: td(),
+          });
+          if (S.claimedRewards.length > 50)
+            S.claimedRewards.splice(0, S.claimedRewards.length - 50);
           S.pts -= r.c;
           S.claimed++;
           S.rewards = S.rewards.filter((x) => x.id != i);
+          rewardPage = "board";
+          taskSection = "rewards";
+          save();
+          R();
+        },
+        runclaim: (i) => {
+          const x = (S.claimedRewards || []).find((claim) => claim.cid == i);
+          if (!x) return;
+          S.claimedRewards = S.claimedRewards.filter((claim) => claim.cid != i);
+          S.pts += x.reward.c;
+          S.claimed = Math.max(0, S.claimed - 1);
+          if (!S.rewards.some((reward) => reward.id == x.reward.id))
+            S.rewards.push({ ...x.reward });
+          taskSection = "rewards";
+          rewardPage = "board";
           save();
           R();
         },
@@ -2224,6 +2348,7 @@
           };
           S.tasks.push(t);
           tx = t.id;
+          taskSection = "tasks";
           tf = "all";
           save();
           R();
@@ -2341,20 +2466,29 @@
           save();
         },
         logout: async () => {
-          try {
-            clearTimeout(tm);
-            if (uid && fb && (dirty || S.t)) await push();
-          } catch {}
+          clearTimeout(tm);
+          if (uid && fb && (dirty || S.t)) {
+            const synced = await push();
+            if (!synced) {
+              return alert(
+                "Sign-out canceled because the latest data could not sync. Your data is still saved on this device. Try again when online.",
+              );
+            }
+          }
           if (unsub) {
             unsub();
             unsub = null;
           }
           try {
             await fb.a.signOut(fb.auth);
-          } catch {}
+          } catch (e) {
+            console.error("Sign-out failed:", e);
+            return alert(`Sign-out failed: ${e.message}`);
+          }
           uid = null;
           acct = "";
           S = { ...D };
+          revision++;
           dirty = 0;
           localStorage[KEY] = JSON.stringify(S);
           try {
@@ -2405,7 +2539,7 @@
         },
         budgetToggle: (i) => {
           const b=budgetData(), x=b.items.find(y=>y.id==i); if(!x || (!x.remaining && !x.running)) return;
-          b.items.forEach(y=>y.running=false); x.running=!x.running; budgetLast=Date.now();
+          b.items.forEach(y=>y.running=false); x.running=!x.running; budgetLast=budgetSyncAt=Date.now();
           if(x.running && !budgetIv) budgetIv=setInterval(budgetTick,1000); else if(!x.running){clearInterval(budgetIv);budgetIv=0;}
           save(); R();
         },
@@ -2574,6 +2708,16 @@
       document
         .querySelectorAll(".f")
         .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
+      document.addEventListener("keydown", (e) => {
+        if (e.key != "Escape" || $("#m").hidden) return;
+        const statPop = $("#g-stat-pop");
+        if (statPop && !statPop.hidden && statPop.style.display != "none") return;
+        A.close();
+      });
+      window.addEventListener("online", () => {
+        flushArchive();
+        if (uid && fb && dirty) push();
+      });
       // ---------- Firebase sync (loads only when configured; app works locally without it)
       const fbReady = (async () => {
         if (!FB.apiKey) return null;
@@ -2586,8 +2730,15 @@
           fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
           // Replace local state with the cloud copy for this account.
           const adopt = (r) => {
-            S = { ...D, ...r, uid };
-            localStorage[KEY] = JSON.stringify(S);
+            const next = { ...D, ...r, uid };
+            const trimmed =
+              (next.doneTasks || []).length > 50 ||
+              (next.claimedRewards || []).length > 50;
+            next.doneTasks = (next.doneTasks || []).slice(-50);
+            next.claimedRewards = (next.claimedRewards || []).slice(-50);
+            if (!persistLocal(next)) return;
+            S = next;
+            revision++;
             dirty = 0;
             try {
               window.guard && window.guard();
@@ -2596,6 +2747,7 @@
             badge();
             syncState("Synced " + new Date().toLocaleTimeString());
             if (!document.activeElement.matches("input,textarea")) R();
+            if (trimmed) push();
           };
           p.onAuthStateChanged(fb.auth, (us) => {
             uid = us?.uid || null;
@@ -2606,6 +2758,7 @@
             }
             if (curF == vSet) R();
             if (!uid) return syncState("Not signed in");
+            flushArchive();
             let first = true;
             unsub = s.onSnapshot(
               s.doc(fb.db, "users", uid),
@@ -2614,17 +2767,28 @@
                   mine = S.uid === uid; // local copy already belongs to this account
                 if (!r) {
                   // Brand-new account: keep guest data, but never inherit another account's data.
-                  if (S.uid && S.uid !== uid) S = { ...D };
+                  if (S.uid && S.uid !== uid) {
+                    S = { ...D };
+                    revision++;
+                  }
                   S.uid = uid;
                   S.t = Date.now();
+                  revision++;
                   first = false;
                   return push();
                 }
                 if (d.metadata.hasPendingWrites) return; // echo of our own local write
                 if (first && !mine) {
                   // First time this account is used on this device: the cloud is the truth.
-                  if (!S.uid && S.t)
-                    localStorage[KEY + "_guest"] = JSON.stringify(S); // safety backup of guest data
+                  if (!S.uid && S.t) {
+                    try {
+                      localStorage[KEY + "_guest"] = JSON.stringify(S);
+                    } catch (e) {
+                      console.error("Guest data backup failed:", e);
+                      syncState("Guest backup failed: " + e.message);
+                      return;
+                    }
+                  }
                   adopt(r);
                 } else if (r.t > S.t) adopt(r);
                 else if (r.t < S.t) push();

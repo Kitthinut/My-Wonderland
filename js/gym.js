@@ -661,29 +661,52 @@
   // Same safety habit as the main room: old gym history is trimmed before the doc fills up.
   const pruneGym = (force = false) => {
     if (!S.gym) return 0;
-    if (!force && (typeof bytes !== "function" || bytes() <= 900 * 1024 * 0.7)) return 0;
+    if (!force && (!uid || typeof bytes !== "function" || bytes() <= 900 * 1024 * 0.7)) return 0;
     let n = 0,
       lim,
       keepFirst = firstDay();
     const cut = (before) => {
       lim = shift(td(), before);
+      const removals = [],
+        archived = [];
       (S.gym.quests || []).forEach((q) => {
+        const fields = {};
         ["doneDates", "skippedDates", "moveLog"].forEach((k) => {
           Object.keys(q[k] || {}).forEach((d) => {
             if (d < lim && d !== keepFirst) {
-              delete q[k][d];
-              n++;
+              (fields[k] = fields[k] || {})[d] = q[k][d];
+              removals.push({ q, k, d });
             }
           });
         });
+        if (Object.keys(fields).length)
+          archived.push({ sec: "gym", k: q.id, v: fields });
       });
-      S.gym.recentLogs = (S.gym.recentLogs || []).filter(
-        (r) => (r.d || "9") >= lim,
-      );
+      const removedLogs = (S.gym.recentLogs || []).filter((r) => (r.d || "9") < lim);
+      removedLogs.forEach((log) => archived.push({ sec: "gym.recentLogs", v: log }));
+      if (
+        archived.length &&
+        uid &&
+        (typeof window.archiveEntries !== "function" ||
+          !window.archiveEntries(archived))
+      )
+        return false;
+      removals.forEach(({ q, k, d }) => {
+        delete q[k][d];
+        n++;
+      });
+      n += removedLogs.length;
+      S.gym.recentLogs = (S.gym.recentLogs || []).filter((r) => (r.d || "9") >= lim);
+      return true;
     };
-    cut(-(force ? 30 : 90));
+    if (!cut(-(force ? 30 : 90))) return 0;
     if (force) return n;
-    if (typeof bytes === "function" && bytes() > 900 * 1024 * 0.7) cut(-30);
+    if (
+      typeof bytes === "function" &&
+      bytes() > 900 * 1024 * 0.7 &&
+      !cut(-30)
+    )
+      return n;
     return n;
   };
 
@@ -910,7 +933,10 @@
   };
   const statClose = () => {
     const p = document.getElementById("g-stat-pop");
-    if (p) p.hidden = true;
+    if (p) {
+      p.hidden = true;
+      p.style.display = "none";
+    }
   };
   const statPopup = (k) => {
     const s = computeStats(),
@@ -938,6 +964,7 @@
       <small class="g-sub">Counted from your logs in both rooms. Tap outside or press Esc to close.</small>
     </div>`;
     pop.hidden = false;
+    pop.style.display = "flex";
   };
   window.GSTAT = { open: statPopup, close: statClose };
   addEventListener("keydown", (e) => e.key === "Escape" && statClose());
@@ -1392,7 +1419,7 @@
           meta: `${d} · ${q.target} ${q.unit}`,
           vol: `+${q.xp || 100} XP`,
         });
-        S.gym.recentLogs = S.gym.recentLogs.slice(0, 40);
+        S.gym.recentLogs = S.gym.recentLogs.slice(0, 50);
       }
       syncAll();
     },
