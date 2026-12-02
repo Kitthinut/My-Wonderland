@@ -1,6 +1,6 @@
 /* js/gym.js — Multi-Room Slider & Wonderland Gym Room (Wall TV + Walk Machine + Fridge + Habits)
-   v2: compact, clearer, friendlier UI. Same data model (S.gym) and same host hooks
-   (S, td, dd, esc, id, xp, save, R, show, A.open, window.guard). */
+   v2.1: Full Quest CRUD (Add / Edit / Delete), accurate day & streak calculation, full state sync.
+   Same data model (S.gym) and same host hooks (S, td, dd, esc, id, xp, save, R, show, A.open, window.guard). */
 (() => {
   /* ================= 1. STYLES ================= */
   document.head.insertAdjacentHTML(
@@ -53,6 +53,8 @@
 }
 .g-btn.pri { background: #46358c; color: #fff; border-color: #46358c; }
 .g-btn.gold { background: #ffc94d; color: #2f2a5a; border-color: #ffc94d; }
+.g-btn.danger { background: #fff0f4; color: #b82952; border-color: #f3b8ca; }
+.g-btn.sm { padding: 4px 8px; font-size: 12px; }
 .g-btn.block { width: 100%; padding: 10px; font-size: 15px; }
 .g-bar { height: 6px; background: rgba(120,100,190,.18); border-radius: 99px; overflow: hidden; }
 .g-bar i { display: block; height: 100%; background: #ffc94d; border-radius: 99px; transition: width .3s; }
@@ -100,16 +102,24 @@
 .g-attr-name { font-size: 12px; font-weight: 700; letter-spacing: .3px; color: #3a2f7a; white-space: nowrap; }
 .g-attr-val { text-align: right; font-size: 15px; font-weight: 700; color: #3a2f7a; }
 
-/* ---------- Walk machine: list ---------- */
+/* ---------- Walk machine: list & quest forms ---------- */
 .q-top { background: #261e54; color: #fff; border-radius: 16px; padding: 10px 12px; margin-bottom: 8px; border: 1.5px solid #9a86e6; }
 .q-top-row { display: flex; justify-content: space-between; align-items: baseline; }
 .q-day { font-size: 22px; font-weight: 700; line-height: 1; }
 .q-day small { font-size: 12px; opacity: .7; font-weight: 500; }
 .q-top .g-bar { margin-top: 7px; }
-.q-add { display: flex; gap: 6px; margin-bottom: 8px; }
-.q-add input, .mv-add input {
-  flex: 1; min-width: 0; border: 1.5px solid #c9b6ff; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 14px;
+.q-form {
+  background: #f6f1ff; border: 1.5px solid #c9b6ff; border-radius: 14px;
+  padding: 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 7px;
 }
+.q-form-title { font-size: 12px; font-weight: 700; color: #3a2f7a; text-transform: uppercase; letter-spacing: .4px; }
+.q-form-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.q-form input, .q-form select, .mv-add input {
+  flex: 1; min-width: 0; border: 1.5px solid #c9b6ff; border-radius: 10px;
+  padding: 7px 9px; font: inherit; font-size: 13px; background: #fff; color: #2f2a5a;
+}
+.q-form label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 72px; font-size: 11px; font-weight: 600; color: #5a4a8f; }
+.q-form-acts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 2px; }
 .q-card {
   display: flex; align-items: center; gap: 10px; padding: 9px 10px; margin-bottom: 7px;
   border-radius: 14px; background: #fff; border: 1.5px solid #e4d9ff; cursor: pointer;
@@ -128,10 +138,19 @@
 .q-card.done .q-title span.t { text-decoration: line-through; opacity: .65; }
 .q-fire { font-size: 11px; font-weight: 700; color: #b8741a; background: #fff1d4; border-radius: 8px; padding: 0 6px; flex-shrink: 0; }
 .q-meta { font-size: 11.5px; color: #7a6a8f; margin: 2px 0 5px; display: flex; gap: 8px; flex-wrap: wrap; }
-.q-go { color: #b3a5e0; font-size: 20px; flex-shrink: 0; }
+.q-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.q-ico {
+  border: 0; background: transparent; color: #8f7be0; font-size: 14px;
+  width: 26px; height: 26px; border-radius: 7px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0;
+}
+.q-ico:hover { background: #efe9ff; color: #3a2f7a; }
+.q-ico.del:hover { background: #ffe6ee; color: #b82952; }
+.q-go { color: #b3a5e0; font-size: 20px; flex-shrink: 0; padding-left: 2px; }
 
 /* ---------- Walk machine: workout detail ---------- */
-.ws-top { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.ws-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ws-top-r { display: flex; gap: 6px; }
 .ws-banner {
   background: linear-gradient(135deg, #281f57, #593d99); color: #fff;
   border-radius: 16px; padding: 12px; border: 2px solid #ffc94d; margin-bottom: 8px;
@@ -158,7 +177,7 @@
 .mv-add { display: flex; gap: 6px; }
 .g-more { background: #f6f1ff; border: 1.5px solid #e4d9ff; border-radius: 12px; padding: 8px 10px; margin-top: 10px; }
 .g-more summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #3a2f7a; }
-.g-chips { display: flex; gap: 6px; margin: 8px 0 2px; }
+.g-chips { display: flex; gap: 6px; margin: 8px 0 2px; flex-wrap: wrap; }
 .g-log { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; margin-top: 6px; border-top: 1px solid #e4d9ff; font-size: 13px; }
 </style>`,
   );
@@ -361,7 +380,7 @@
 
   syncRoomUI();
 
-  /* ================= 4. DATA SEED & HABITS ================= */
+  /* ================= 4. DATE, STREAK & DATA SYNC HELPERS ================= */
   const GYM_HABITS = [
     ["h_gym_q", "🏃 Daily gym quest completed"],
     ["h_gym_str", "🔥 Workout streak active"],
@@ -454,6 +473,8 @@
     });
 
     S.hmade = S.hmade || {};
+    S.habits = S.habits || [];
+    S.hl = S.hl || {};
     GYM_HABITS.forEach(([k, n]) => {
       if (!S.hmade[k]) {
         S.hmade[k] = 1;
@@ -544,6 +565,14 @@
       }
     });
     return ch;
+  };
+
+  const syncAll = (shouldRender = true) => {
+    syncDailyQuests();
+    syncGymHabits();
+    updateGymLabels();
+    save();
+    if (shouldRender) R();
   };
 
   /* ================= 5. STATS ================= */
@@ -803,6 +832,71 @@
   let wmTab = "todo"; // 'todo' | 'done' | 'skip'
   let activeQuestId = null; // null = list, id = workout detail
   let wmAdding = false;
+  let editingQuestId = null; // quest ID currently being edited (list or detail)
+  let editingMoveId = null; // move ID currently being edited
+
+  const renderQuestForm = (q) => {
+    const isEdit = !!q;
+    const pfx = isEdit ? "wm-ed" : "wm-nw";
+    const title = q ? q.title : "";
+    const freq = q ? q.freq : "Daily";
+    const diff = q ? q.diff : "Medium";
+    const target = q ? q.target : 1;
+    const unit = q ? q.unit : "session";
+    const attr = q ? (q.attr || "STR") : "STR";
+    const xpVal = q ? (q.xp || 100) : 100;
+    const dur = q?.session?.duration || "25 min";
+
+    return `
+      <div class="q-form">
+        <div class="q-form-title">${isEdit ? "✎ Edit Quest" : "＋ New Quest"}</div>
+        <div class="q-form-row">
+          <input id="${pfx}-title" value="${esc(title)}" placeholder="Quest title (e.g. Squats 3×12)"
+                 onkeydown="event.key=='Enter'&&WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">
+        </div>
+        <div class="q-form-row">
+          <label>Frequency
+            <select id="${pfx}-freq">
+              ${["Daily", "3x/week", "4x/week", "5x/week", "Weekly"]
+                .map((f) => `<option value="${f}" ${freq === f ? "selected" : ""}>${f}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label>Difficulty
+            <select id="${pfx}-diff">
+              ${["Easy", "Medium", "Hard"]
+                .map((df) => `<option value="${df}" ${diff === df ? "selected" : ""}>${df}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label>Attribute
+            <select id="${pfx}-attr">
+              ${["STR", "WIS", "FOC", "CON", "DIS"]
+                .map((at) => `<option value="${at}" ${attr === at ? "selected" : ""}>${at}</option>`)
+                .join("")}
+            </select>
+          </label>
+        </div>
+        <div class="q-form-row">
+          <label>Target
+            <input id="${pfx}-target" type="number" min="1" max="9999" value="${target}">
+          </label>
+          <label>Unit
+            <input id="${pfx}-unit" value="${esc(unit)}" placeholder="sets / km / min">
+          </label>
+          <label>Duration
+            <input id="${pfx}-dur" value="${esc(dur)}" placeholder="25 min">
+          </label>
+          <label>XP
+            <input id="${pfx}-xp" type="number" min="10" max="5000" step="10" value="${xpVal}">
+          </label>
+        </div>
+        <div class="q-form-acts">
+          <button class="g-btn sm" onclick="WM.${isEdit ? "cancelEdit()" : "toggleAdd()"}">Cancel</button>
+          <button class="g-btn sm pri" onclick="WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">${isEdit ? "Save changes" : "Add quest"}</button>
+        </div>
+      </div>`;
+  };
 
   const vWalkList = () => {
     const d = td();
@@ -835,19 +929,13 @@
         <button onclick="WM.toggleAdd()" aria-label="Add quest" style="flex:0 0 40px">${wmAdding ? "✕" : "＋"}</button>
       </div>
 
-      ${
-        wmAdding
-          ? `<div class="q-add">
-              <input id="wm-new-q" placeholder="New quest (e.g. Squats 3×12)" onkeydown="event.key=='Enter'&&WM.addQuest()">
-              <button class="g-btn pri" onclick="WM.addQuest()">Add</button>
-            </div>`
-          : ""
-      }
+      ${wmAdding ? renderQuestForm(null) : ""}
 
       ${
         list.length
           ? list
               .map((q) => {
+                if (editingQuestId === q.id) return renderQuestForm(q);
                 const isDone = !!q.doneDates?.[d];
                 const curVal = questCur(q, d);
                 const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
@@ -860,6 +948,10 @@
                     <div class="q-title"><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span></div>
                     <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span></div>
                     <div class="g-bar"><i style="width:${pct}%"></i></div>
+                  </div>
+                  <div class="q-acts" onclick="event.stopPropagation()">
+                    <button class="q-ico" title="Edit quest" aria-label="Edit ${esc(q.title)}" onclick="WM.startEdit('${q.id}')">✎</button>
+                    <button class="q-ico del" title="Delete quest" aria-label="Delete ${esc(q.title)}" onclick="WM.delQuest('${q.id}')">🗑</button>
                   </div>
                   <span class="q-go" aria-hidden="true">›</span>
                 </div>`;
@@ -882,8 +974,13 @@
     return `
       <div class="ws-top">
         <button class="g-btn" onclick="WM.open(null)">← Quests</button>
-        <button class="g-btn" onclick="WM.skip('${q.id}')">${q.skippedDates?.[d] ? "Unskip" : "Skip today"}</button>
+        <div class="ws-top-r">
+          <button class="g-btn" onclick="WM.startEdit('${q.id}')">✎ Edit</button>
+          <button class="g-btn" onclick="WM.skip('${q.id}')">${q.skippedDates?.[d] ? "Unskip" : "Skip today"}</button>
+        </div>
       </div>
+
+      ${editingQuestId === q.id ? renderQuestForm(q) : ""}
 
       <div class="ws-banner">
         <h3>${esc(sess.name || q.title)}</h3>
@@ -926,11 +1023,12 @@
       </div>
 
       <details class="g-more">
-        <summary>⚡ Presets &amp; recent sessions</summary>
+        <summary>⚡ Presets, recent sessions &amp; delete</summary>
         <div class="g-chips">
           <button class="g-btn" onclick="WM.quickPreset('Push')">Push</button>
           <button class="g-btn" onclick="WM.quickPreset('Pull')">Pull</button>
           <button class="g-btn" onclick="WM.quickPreset('Legs')">Legs</button>
+          <button class="g-btn danger" style="margin-left:auto" onclick="WM.delQuest('${q.id}')">🗑 Delete quest</button>
         </div>
         ${(S.gym.recentLogs || [])
           .slice(0, 3)
@@ -955,13 +1053,65 @@
   const findQ = (qid) => S.gym.quests.find((x) => x.id === qid);
   const focusEl = (elId) => setTimeout(() => document.getElementById(elId)?.focus(), 30);
 
+  const readQuestForm = (pfx) => {
+    const title = document.getElementById(`${pfx}-title`)?.value.trim();
+    const freq = document.getElementById(`${pfx}-freq`)?.value || "Daily";
+    const diff = document.getElementById(`${pfx}-diff`)?.value || "Medium";
+    const attr = document.getElementById(`${pfx}-attr`)?.value || "STR";
+    const target = Math.max(1, parseInt(document.getElementById(`${pfx}-target`)?.value, 10) || 1);
+    const unit = document.getElementById(`${pfx}-unit`)?.value.trim() || "session";
+    const duration = document.getElementById(`${pfx}-dur`)?.value.trim() || "25 min";
+    const xpVal = Math.max(10, parseInt(document.getElementById(`${pfx}-xp`)?.value, 10) || 100);
+    return { title, freq, diff, attr, target, unit, duration, xp: xpVal };
+  };
+
   window.WM = {
-    tab: (t) => { wmTab = t; R(); },
-    open: (qid) => { activeQuestId = qid; R(); },
+    tab: (t) => { wmTab = t; editingQuestId = null; R(); },
+    open: (qid) => { activeQuestId = qid; editingQuestId = null; editingMoveId = null; R(); },
     toggleAdd: () => {
       wmAdding = !wmAdding;
+      if (wmAdding) editingQuestId = null;
       R();
-      if (wmAdding) focusEl("wm-new-q");
+      if (wmAdding) focusEl("wm-nw-title");
+    },
+    startEdit: (qid) => {
+      editingQuestId = editingQuestId === qid ? null : qid;
+      wmAdding = false;
+      R();
+      if (editingQuestId) focusEl("wm-ed-title");
+    },
+    cancelEdit: () => {
+      editingQuestId = null;
+      R();
+    },
+    saveEdit: (qid) => {
+      const q = findQ(qid);
+      if (!q) return;
+      const vals = readQuestForm("wm-ed");
+      if (!vals.title) return;
+      const oldTitle = q.title;
+      q.title = vals.title;
+      q.freq = vals.freq;
+      q.diff = vals.diff;
+      q.attr = vals.attr;
+      q.target = vals.target;
+      q.unit = vals.unit;
+      q.xp = vals.xp;
+      q.session = q.session || { name: vals.title, duration: vals.duration, moves: [] };
+      if (!q.session.name || q.session.name === oldTitle) q.session.name = vals.title;
+      q.session.duration = vals.duration;
+      editingQuestId = null;
+      recalcQuestCur(q);
+      syncAll();
+    },
+    delQuest: (qid) => {
+      const q = findQ(qid);
+      if (!q) return;
+      if (!confirm(`Delete quest "${q.title}"?`)) return;
+      S.gym.quests = S.gym.quests.filter((x) => x.id !== qid);
+      if (activeQuestId === qid) activeQuestId = null;
+      if (editingQuestId === qid) editingQuestId = null;
+      syncAll();
     },
     toggle: (qid) => {
       const q = findQ(qid);
@@ -986,9 +1136,8 @@
         });
         S.gym.recentLogs = S.gym.recentLogs.slice(0, 20);
       }
-      syncGymHabits();
-      save();
-      R();
+      recalcQuestCur(q);
+      syncAll();
     },
     skip: (qid) => {
       const q = findQ(qid);
@@ -1019,8 +1168,9 @@
       const q = findQ(qid);
       if (!q?.session?.moves) return;
       q.session.moves = q.session.moves.filter((x) => x.id !== mid);
-      save();
-      R();
+      if (editingMoveId === mid) editingMoveId = null;
+      recalcQuestCur(q);
+      syncAll();
     },
     addMove: (qid) => {
       const q = findQ(qid);
@@ -1035,8 +1185,8 @@
       focusEl("wm-new-move");
     },
     addQuest: () => {
-      const title = document.getElementById("wm-new-q")?.value.trim();
-      if (!title) return;
+      const vals = readQuestForm("wm-nw");
+      if (!vals.title) return;
       S.gym.quests.unshift({
         id: id(), title, freq: "Daily", diff: "Medium",
         target: 1, unit: "session", attr: "STR", xp: 100,
@@ -1048,8 +1198,7 @@
       });
       wmAdding = false;
       wmTab = "todo";
-      save();
-      R();
+      syncAll();
     },
     quickPreset: (type) => {
       const presets = {
@@ -1066,8 +1215,8 @@
         const [name, sets] = str.split("·").map((s) => s.trim());
         return { id: id(), name, sets };
       });
-      save();
-      R();
+      recalcQuestCur(q);
+      syncAll();
     },
   };
 
@@ -1081,7 +1230,13 @@
   A.open = (k) => {
     if (window.arr) return 0;
     if (GYM_VIEWS[k]) {
-      if (k === "walk") { activeQuestId = null; wmAdding = false; }
+      syncDailyQuests();
+      if (k === "walk") {
+        activeQuestId = null;
+        wmAdding = false;
+        editingQuestId = null;
+        editingMoveId = null;
+      }
       return show(...GYM_VIEWS[k]);
     }
     return prevOpen(k);
