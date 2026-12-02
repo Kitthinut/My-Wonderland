@@ -567,6 +567,10 @@
     return ch;
   };
 
+  // Quest progress is stored per date, so each new day starts fresh automatically.
+  // Keep this hook for the daily refresh so callers don't break when nothing needs creating.
+  const syncDailyQuests = () => 0;
+
   const syncAll = (shouldRender = true) => {
     syncDailyQuests();
     syncGymHabits();
@@ -703,6 +707,87 @@
     return { ...s, dayNum: dayNumOf(upto), first: firstDay(), upto };
   };
 
+  /* ---- stat popup: self-contained so the Gym Room works even with a cached old app.js ---- */
+  const G_GUIDE = {
+    WISDOM: (c) => [
+      ["Finish tasks in the main room", "+4 each", `${c.tasks} tasks done`],
+      ["Finish a gym quest", "+4 each", `${c.gym} gym quests done`],
+      ["Finish a focus session", "+1 each", `${c.focus} sessions`],
+      ["Finish a book / log a lesson", "+12 / +4", `${c.books} books · ${c.lessons} lessons`],
+    ],
+    CONFIDENCE: (c) => [
+      ["Finish tasks (either room)", "+2 each", `${c.tasks} tasks · ${c.gym} gym quests`],
+      ["Rate mood Happy / Very happy", "+5 per day", `${c.mood} good-mood days`],
+      ["Write a real journal entry", "+4 per day", `${c.journal} good journal days`],
+      ["Mood + journal on the same day", "+3 bonus", "both together"],
+    ],
+    STRENGTH: (c) => [
+      ["Finish gym quests only", "+6 each", `${c.gym} gym quests done`],
+      ["Keep a gym streak", "+2 per streak day", `best ${c.streak}d`],
+    ],
+    DISCIPLINE: (c) => [
+      ["Do something every day", "+4 per streak day", `${c.streak}d current streak`],
+      ["Have an active day", "+1 per day", `${c.active} active days`],
+      ["Tick your habits", "+20 max", `${c.habits}% habit rate`],
+    ],
+    FOCUS: (c) => [
+      ["Finish a focus session", "+4 each", `${c.focus} sessions`],
+      ["Finish tasks", "+1 each", `${c.tasks} tasks`],
+      ["Finish focus-type gym quests", "+2 each", "meditation / reading quests"],
+    ],
+  };
+  const statCounts = () => {
+    const qs = S.gym?.quests || [],
+      done = qs.flatMap((q) =>
+        Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]),
+      );
+    return {
+      tasks: (S.doneTasks || []).length,
+      gym: done.length,
+      focus: Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0),
+      books: (S.lg?.books || []).filter((b) => b.s === 1).length,
+      lessons: (S.lg?.lessons || []).length,
+      mood: Object.entries(S.jr || {}).filter(([, j]) => (j.mood ?? -1) >= 3).length,
+      journal: Object.keys(S.jr || {}).length,
+      streak: Math.max(0, ...qs.map((q) => streakOf(q))),
+      active: new Set(done.map((d) => d)).size,
+      habits: Math.round(habitRate() * 100),
+    };
+  };
+  const statClose = () => {
+    const p = document.getElementById("g-stat-pop");
+    if (p) p.hidden = true;
+  };
+  const statPopup = (k) => {
+    const s = computeStats(),
+      a = s.attrs.find((x) => x.k === k) || s.attrs[0],
+      c = statCounts();
+    let pop = document.getElementById("g-stat-pop");
+    if (!pop) {
+      pop = document.createElement("div");
+      pop.id = "g-stat-pop";
+      pop.style.cssText =
+        "position:fixed;inset:0;z-index:50;background:#2b1a2299;display:flex;align-items:center;justify-content:center;padding:14px";
+      pop.onclick = (e) => e.target === pop && statClose();
+      document.body.appendChild(pop);
+    }
+    pop.innerHTML = `<div style="max-width:520px;width:100%;max-height:85vh;overflow:auto;background:#f6f1ff;border:3px solid #ffc94d;border-radius:22px;padding:14px;color:#2f2a5a;font-family:inherit">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:20px;color:#8f6fe0">${a.icon} ${a.k}</b><button class="g-btn" onclick="GSTAT.close()">✕</button></div>
+      <div class="card" style="text-align:center"><b style="font-size:26px;color:#8f6fe0">${a.v}</b><div class="g-sub">${esc(a.why)}</div></div>
+      <h4 style="margin:8px 0 4px">How to level up ${a.k}</h4>
+      ${(G_GUIDE[a.k] || G_GUIDE.WISDOM)(c)
+        .map(
+          ([t, p, now]) =>
+            `<div class="card"><div class="row"><b>${esc(t)}</b><span style="color:#3f9c72;font-weight:700">${p}</span></div><small>${esc(now)}</small></div>`,
+        )
+        .join("")}
+      <small class="g-sub">Counted from your logs in both rooms. Tap outside or press Esc to close.</small>
+    </div>`;
+    pop.hidden = false;
+  };
+  window.GSTAT = { open: statPopup, close: statClose };
+  addEventListener("keydown", (e) => e.key === "Escape" && statClose());
+
   /* ================= 6. WALL TV ================= */
   let tvTab = "insight"; // 'insight' | 'rating'
   let ratingSpan = "current"; // 'current' | 'day1' | 'day66'
@@ -749,7 +834,7 @@
           </div>
           <div class="g-stats">
             ${st.attrs
-              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
+              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
               .join("")}
           </div>
         </div>
@@ -798,7 +883,7 @@
       </div>
       <div class="card">
         ${view.attrs
-          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')">
+          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')">
             <div class="g-attr-name">${a.icon} ${a.k}</div>
             <div class="g-bar"><i style="width:${Math.round((a.v / maxV) * 100)}%;background:${a.color}"></i></div>
             <div class="g-attr-val">${a.v}</div>
