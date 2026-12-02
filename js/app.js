@@ -233,6 +233,206 @@
           };
           R();
         };
+      // ---------- shared stats: ONE rule set for both rooms, always derived from real logs ----------
+      const ST_BASE = 10,
+        ST_CAP = 999,
+        stCap = (n) => Math.max(ST_BASE, Math.min(ST_CAP, Math.round(n))),
+        stShift = (d, n) => {
+          const x = new Date(d + "T12:00:00");
+          x.setDate(x.getDate() + n);
+          return td(x);
+        },
+        ST_META = {
+          WISDOM: ["WIS", "🔮", "#a882ff"],
+          CONFIDENCE: ["CON", "🛡️", "#3f9c72"],
+          STRENGTH: ["STR", "⚔️", "#ff7fae"],
+          DISCIPLINE: ["DIS", "🔒", "#4b8bb3"],
+          FOCUS: ["FOC", "🎯", "#ffc94d"],
+        },
+        ST_CLASS = {
+          WISDOM: ["SCHOLAR", "Knowledge compounds every page you turn."],
+          CONFIDENCE: ["PALADIN", "Your consistency builds unshakable self-trust."],
+          STRENGTH: ["VALKYRIE", "Your body grows stronger with every rep."],
+          DISCIPLINE: ["ROGUE", "Your peak days are who you are."],
+          FOCUS: ["ARCHER", "Locked-in attention turns effort into mastery."],
+        },
+        stKeys = (o, upto) => Object.keys(o || {}).filter((d) => d <= upto),
+        stMood = (d) => {
+          const j = (S.jr || {})[d] || {},
+            p = (S.books?.j || []).find((x) => x.d === d);
+          return j.mood != null ? +j.mood : p?.f?.mood != null ? +p.f.mood : null;
+        },
+        stJournal = (d) => {
+          const j = (S.jr || {})[d] || {},
+            m = (S.mj || {})[d] || {},
+            vals = [
+              ...Object.values(j.am || {}),
+              ...Object.values(j.pm || {}),
+              j.int, j.free, m.g, m.n,
+              ...Object.values(m).filter((x) => typeof x === "string"),
+            ];
+          return vals.some((x) => String(x || "").trim().length > 1);
+        },
+        stActive = (upto) => {
+          const set = new Set();
+          (S.doneTasks || []).forEach((x) => set.add(x.completedDate));
+          (S.food || []).forEach((x) => set.add(x.d));
+          stKeys(S.focus, upto).forEach((d) => S.focus[d] && set.add(d));
+          stKeys(S.water, upto).forEach((d) => S.water[d] && set.add(d));
+          (S.gym?.quests || []).forEach((q) =>
+            stKeys(q.doneDates, upto).forEach((d) => q.doneDates[d] && set.add(d)),
+          );
+          return [...set].filter((d) => d <= upto);
+        },
+        stStreak = (upto, active) => {
+          let d = active.includes(upto) ? upto : stShift(upto, -1),
+            n = 0;
+          while (active.includes(d)) {
+            n++;
+            d = stShift(d, -1);
+          }
+          return n;
+        },
+        stHabitRate = (upto) => {
+          const habits = Math.max(1, (S.habits || []).length);
+          let done = 0;
+          for (let i = 0; i < 7; i++) {
+            const d = stShift(upto, -i);
+            Object.keys(S.hl || {}).forEach((k) => {
+              if (k.slice(0, 10) === d && S.hl[k]) done++;
+            });
+          }
+          return Math.min(1, done / (7 * habits));
+        };
+
+      const calcStats = (upto = td()) => {
+        const quests = S.gym?.quests || [],
+          tasks = (S.doneTasks || []).filter((x) => (x.completedDate || "") <= upto).length,
+          skips = quests.reduce((a, q) => a + stKeys(q.skippedDates, upto).length, 0),
+          gymDone = quests.reduce(
+            (a, q) => a + stKeys(q.doneDates, upto).filter((d) => q.doneDates[d]).length,
+            0,
+          ),
+          focus = stKeys(S.focus, upto).reduce((a, d) => a + (+S.focus[d] || 0), 0),
+          moodGood = stKeys(S.jr, upto).filter((d) => stMood(d) >= 3).length,
+          journalGood = stKeys(S.jr, upto).filter(stJournal).length,
+          bothGood = stKeys(S.jr, upto).filter((d) => stMood(d) >= 3 && stJournal(d)).length,
+          books = (S.lg?.books || []).filter((b) => b.s === 1 && (b.d || "9") <= upto).length,
+          lessons = (S.lg?.lessons || []).filter((l) => (l.d || "9") <= upto).length,
+          active = stActive(upto),
+          streak = stStreak(upto, active),
+          hr = stHabitRate(upto),
+          gymDays = new Set(
+            quests.flatMap((q) => stKeys(q.doneDates, upto).filter((d) => q.doneDates[d])),
+          ).size,
+          gymStreak = Math.max(
+            0,
+            ...quests.map((q) => {
+              let d = q.doneDates?.[upto] ? upto : stShift(upto, -1),
+                n = 0;
+              while (q.doneDates?.[d]) {
+                n++;
+                d = stShift(d, -1);
+              }
+              return n;
+            }),
+          ),
+          focusGym = quests
+            .filter((q) => q.attr === "FOC")
+            .reduce(
+              (a, q) => a + stKeys(q.doneDates, upto).filter((d) => q.doneDates[d]).length,
+              0,
+            ),
+          totalXP = S.xp || 0,
+          level = Math.max(1, Math.floor(totalXP / 500) + 1),
+          xpInLvl = totalXP % 500;
+        const mk = (k, v, why) => {
+          const [short, icon, color] = ST_META[k];
+          return { k, short, icon, color, v: stCap(v), why };
+        };
+        const attrs = [
+          mk("WISDOM", ST_BASE + tasks * 4 + gymDone * 4 + focus + books * 12 + lessons * 4,
+            `${tasks} tasks · ${gymDone} gym quests · ${focus} focus sessions · ${books} books · ${lessons} lessons`),
+          mk("CONFIDENCE", ST_BASE + tasks * 2 + gymDone * 2 + moodGood * 5 + journalGood * 4 + bothGood * 3,
+            `${tasks} tasks · ${moodGood} good-mood days · ${journalGood} good journal days`),
+          mk("STRENGTH", ST_BASE + gymDone * 6 + gymStreak * 2,
+            `${gymDone} gym quests · best gym streak ${gymStreak}d`),
+          mk("DISCIPLINE", ST_BASE + streak * 4 + active.length + hr * 20,
+            `${streak}d streak · ${active.length} active days · ${Math.round(hr * 100)}% habits`),
+          mk("FOCUS", ST_BASE + focus * 4 + tasks + focusGym * 2,
+            `${focus} focus sessions · ${tasks} tasks · ${focusGym} focus quests`),
+        ];
+        const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0],
+          [clsName, clsTag] = ST_CLASS[topAttr.k];
+        return {
+          attrs, topAttr, clsName, clsTag, totalXP, level, xpInLvl,
+          xpToNext: 500 - xpInLvl, tasks, questsDone: gymDone, focus,
+          moodGood, journalGood, books, lessons, streak, hr, gymDays,
+          bestStreak: gymStreak, activeDays: active.length, skips,
+          rate: gymDone + skips ? gymDone / (gymDone + skips) : 0,
+          totalQuests: quests.length,
+          todayTasks: quests.filter((q) => q.doneDates?.[td()]).length,
+          protToday: (S.food || []).filter((x) => x.d === upto)
+            .reduce((a, x) => a + (+x.p || 0), 0),
+          focusToday: (S.focus || {})[upto] || 0,
+          waterLiters: (((S.water || {})[upto] || 0) * 0.25).toFixed(1),
+          gymXP: gymDone * 100, upto,
+        };
+      };
+
+      const ST_GUIDE = {
+        WISDOM: (s) => [
+          ["Finish tasks in the main room", "+4 each", `${s.tasks} tasks done`, "Tasks desk → complete a task."],
+          ["Finish a gym quest", "+4 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout."],
+          ["Finish a focus session", "+1 each", `${s.focus} sessions`, "Timer → run and finish a focus session."],
+          ["Finish a book or log a lesson", "+12 / +4", `${s.books} books · ${s.lessons} lessons`, "Journal shelf or Logs → mark finished / add a lesson."],
+        ],
+        CONFIDENCE: (s) => [
+          ["Finish tasks (either room)", "+2 each", `${s.tasks} tasks · ${s.questsDone} gym quests`, "Every completed task counts here."],
+          ["Rate your mood Happy or Very happy", "+5 per day", `${s.moodGood} good-mood days`, "Journal → tap a happy cat face on today's page."],
+          ["Write a real journal entry", "+4 per day", `${s.journalGood} good journal days`, "Journal → write at least a line in Morning or Night."],
+          ["Good mood + journal on the same day", "+3 bonus", "both together", "Do both on one day for an extra boost."],
+        ],
+        STRENGTH: (s) => [
+          ["Finish gym quests only", "+6 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout or tick its moves."],
+          ["Keep a gym streak", "+2 per streak day", `best ${s.bestStreak}d`, "Complete a gym quest on consecutive days."],
+        ],
+        DISCIPLINE: (s) => [
+          ["Do something every day", "+4 per streak day", `${s.streak}d current streak`, "Any task, workout, meal, focus session or habit tick keeps the chain alive."],
+          ["Have an active day", "+1 per day", `${s.activeDays} active days`, "Show up daily — consistency matters more than volume."],
+          ["Tick your habits", "+20 max", `${Math.round(s.hr * 100)}% habit rate`, "Tick your habits over the last 7 days."],
+        ],
+        FOCUS: (s) => [
+          ["Finish a focus session", "+4 each", `${s.focus} sessions`, "Timer → finish a focus session (not just start one)."],
+          ["Finish tasks", "+1 each", `${s.tasks} tasks`, "Completing tasks sharpens focus too."],
+          ["Finish focus-type gym quests", "+2 each", "counted from gym", "Meditation / reading quests in the Gym Room add here."],
+        ],
+      };
+      const vStatGuide = (k) => {
+        const s = calcStats(),
+          a = s.attrs.find((x) => x.k === k) || s.attrs[0];
+        return `<div class="card" style="text-align:center"><div style="font-size:34px">${a.icon}</div><b style="font-size:20px;color:var(--r)">${a.k} · ${a.v}</b><div class="g-sub">${esc(a.why)}</div></div>
+          <h4>How to level up ${a.k}</h4>
+          ${ST_GUIDE[a.k](s)
+            .map(
+              ([t, p, c, h]) =>
+                `<div class="card"><div class="row"><b>${t}</b><span style="color:var(--ok);font-weight:700">${p}</span></div><small>${esc(c)}</small><div class="g-sub">${esc(h)}</div></div>`,
+            )
+            .join("")}
+          <small class="g-sub">Numbers update automatically from your logs in both rooms. Tap another stat from the 📊 button to switch.</small>`;
+      };
+      const vStats = () => {
+        const s = calcStats();
+        return `<small class="g-sub">Your shared stats from both rooms. Tap one for a guide.</small>
+          <div class="g-tiles">${s.attrs
+            .map(
+              (a) =>
+                `<div class="g-tile" style="cursor:pointer" role="button" tabindex="0" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><b style="color:${a.color}">${a.v}</b><small>${a.icon} ${a.short}</small></div>`,
+            )
+            .join("")}</div>
+          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Gym quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`;
+      };
+      window.WLSTAT = { calc: calcStats, guide: vStatGuide, all: vStats, meta: ST_META, base: ST_BASE, cap: ST_CAP };
       // ---------- calendar
       let cm = new Date(),
         cd = td();
@@ -1191,7 +1391,7 @@
           matchMedia("(display-mode: standalone)").matches ||
           navigator.standalone;
       const vSet =
-        () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}
+        () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
 <h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
@@ -1410,6 +1610,7 @@
             ? 0
             : {
                 set: () => show("⚙ Settings", vSet),
+                stats: () => show("📊 Your stats", vStats),
                 timer: () => show("⏱ Focus timer", vTimer),
                 mani: () => {
                   md = td();
@@ -2263,6 +2464,15 @@
             S.calRep.push({ id: id(), h: +h, t: text, rep: mode, from: cd });
           save();
           R();
+        },
+        stats: () => show("📊 Your stats", vStats),
+        stat: (k) => {
+          const a = calcStats().attrs.find((x) => x.k === k);
+          if (a) show(`${a.icon} ${k} guide`, () => vStatGuide(k));
+        },
+        sync: () => {
+          if (!uid || !fb) return alert("Sign in first to sync.");
+          push();
         },
         // storage housekeeping
         slim: () => {

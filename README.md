@@ -29,6 +29,12 @@ Sign in with an email and password to sync your data across devices. No Google s
 
 **What's in the room:** Calendar (daily schedule, top priorities, appointments, goal, notes + Google Calendar links), habit board with streaks and custom colors, fridge with meals and water tracking, daily and manifestation journals, money tracker with weekly/monthly/yearly budgets and breakdowns, tasks with priority/urgency/repeat and points/rewards, focus timer with a floating Picture-in-Picture option, YouTube watchlist and music playlists, and a manifest hub (affirmations, guided morning/night prompts, vision goals and a win log).
 
+**Gym progress:** quest progress, streaks and attributes come from your real dated logs (completed quests, move checklists, focus sessions, food goals, water, journal, books and lessons) — nothing is pre-filled. **Day 1** is detected from your first recorded workout; **Day 66** is explicitly a prediction, based on the pace of your last 7 days, with the inputs shown on the Rating tab (hover/tap an attribute for its reason). Old gym history is trimmed automatically with the same size guard as the main room, and **⚙️ Challenge settings & cleanup** on the TV lets you set the start day/length or clean history manually.
+
+**Shared stats:** the 📊 button in the header (and the stat tiles in the Gym TV) opens your five shared attributes. Tap any stat for a mini guide showing exactly what raises it and what you have done so far. One rule set is used in both rooms: finishing tasks feeds Wisdom, Confidence and Focus; a good mood plus a real journal entry boosts Confidence; gym quests feed Strength (and Wisdom/Confidence); daily consistency and habit ticks feed Discipline; focus sessions and tasks feed Focus. Everything is counted from your logs, so it updates as you use either room.
+
+**Sync:** ⚙ Settings → Profile shows the live sync state and a **↻ Sync now** button. Sign-in waits for Firebase to finish loading. Undefined values are stripped before writing to Firestore, and local edits made since the last sync are uploaded rather than silently ignored.
+
 ## 1. GitHub Pages (hosting)
 1. Create a repo (e.g. `My-Wonderland`) and upload everything in this folder, including `index.html`, `addon.js`, `manifest.json`, `sw.js`, `css/`, `js/`, `furnitures/`, `icon/`, and `assets/`.
 2. Settings → Pages → Build and deployment: choose **GitHub Actions** if you use the config-injection workflow below, or "Deploy from branch" → `main` / root. Your URL will be `https://YOURNAME.github.io/My-Wonderland/`.

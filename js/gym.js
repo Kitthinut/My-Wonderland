@@ -367,62 +367,91 @@
     ["h_gym_str", "🔥 Workout streak active"],
   ];
 
+  const BASE = 10,
+    CAP = 999,
+    cap = (n) => Math.max(BASE, Math.min(CAP, Math.round(n))),
+    shift = (date, n) => {
+      const x = new Date(date + "T12:00:00");
+      x.setDate(x.getDate() + n);
+      return td(x);
+    },
+    daysBetween = (a, b) =>
+      Math.round(
+        (new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5,
+      );
+
   const seedGym = () => {
-    S.gym = S.gym || {
-      startDay: td(),
-      challengeDays: 66,
-      quests: [
-        {
-          id: "q_run", title: "Run 5km", freq: "3x/week", diff: "Hard",
-          cur: 0, target: 5, unit: "km", streak: 9, attr: "STR", xp: 120,
-          doneDates: {}, skippedDates: {},
-          session: {
-            name: "Cardio Endurance", duration: "32 min",
-            moves: [
-              { id: "m1", name: "Warm-up brisk walk", sets: "1×5 min", done: false },
-              { id: "m2", name: "Steady 5km run", sets: "1×5 km", done: false },
-              { id: "m3", name: "Cool-down calf stretch", sets: "2×1 min", done: false },
-            ],
+    if (!S.gym) {
+      S.gym = {
+        startDay: td(),
+        challengeDays: 66,
+        quests: [
+          {
+            id: "q_run", title: "Run 5km", freq: "3x/week", diff: "Hard",
+            target: 5, unit: "km", attr: "STR", xp: 120,
+            session: {
+              name: "Cardio Endurance", duration: "32 min",
+              moves: [
+                { id: "m1", name: "Warm-up brisk walk", sets: "1×5 min" },
+                { id: "m2", name: "Steady 5km run", sets: "1×5 km" },
+                { id: "m3", name: "Cool-down calf stretch", sets: "2×1 min" },
+              ],
+            },
           },
-        },
-        {
-          id: "q_push", title: "Push Day · Upper Strength", freq: "Daily", diff: "Medium",
-          cur: 0, target: 14, unit: "sets", streak: 12, attr: "STR", xp: 150,
-          doneDates: {}, skippedDates: {},
-          session: {
-            name: "Push Day", duration: "42 min",
-            moves: [
-              { id: "p1", name: "Bench press", sets: "4×8", done: false },
-              { id: "p2", name: "Overhead press", sets: "4×6", done: false },
-              { id: "p3", name: "Push-up", sets: "3×12", done: false },
-              { id: "p4", name: "Dip", sets: "3×8", done: false },
-            ],
+          {
+            id: "q_push", title: "Push Day · Upper Strength", freq: "Daily", diff: "Medium",
+            target: 14, unit: "sets", attr: "STR", xp: 150,
+            session: {
+              name: "Push Day", duration: "42 min",
+              moves: [
+                { id: "p1", name: "Bench press", sets: "4×8" },
+                { id: "p2", name: "Overhead press", sets: "4×6" },
+                { id: "p3", name: "Push-up", sets: "3×12" },
+                { id: "p4", name: "Dip", sets: "3×8" },
+              ],
+            },
           },
-        },
-        {
-          id: "q_read", title: "Read 20 pages", freq: "Daily", diff: "Easy",
-          cur: 8, target: 20, unit: "pages", streak: 7, attr: "WIS", xp: 80,
-          doneDates: {}, skippedDates: {},
-          session: {
-            name: "Deep Reading", duration: "25 min",
-            moves: [
-              { id: "r1", name: "Focused reading (no phone)", sets: "20 pages", done: false },
-              { id: "r2", name: "Write 1 key takeaway", sets: "1 note", done: false },
-            ],
+          {
+            id: "q_read", title: "Read 20 pages", freq: "Daily", diff: "Easy",
+            target: 20, unit: "pages", attr: "WIS", xp: 80,
+            session: {
+              name: "Deep Reading", duration: "25 min",
+              moves: [
+                { id: "r1", name: "Focused reading (no phone)", sets: "20 pages" },
+                { id: "r2", name: "Write 1 key takeaway", sets: "1 note" },
+              ],
+            },
           },
-        },
-        {
-          id: "q_med", title: "Meditate 5 min", freq: "Daily", diff: "Easy",
-          cur: 0, target: 5, unit: "min", streak: 5, attr: "FOC", xp: 60,
-          doneDates: {}, skippedDates: {},
-          session: {
-            name: "Mindful Breath", duration: "5 min",
-            moves: [{ id: "md1", name: "Box breathing (4-4-4-4)", sets: "5 min", done: false }],
+          {
+            id: "q_med", title: "Meditate 5 min", freq: "Daily", diff: "Easy",
+            target: 5, unit: "min", attr: "FOC", xp: 60,
+            session: {
+              name: "Mindful Breath", duration: "5 min",
+              moves: [{ id: "md1", name: "Box breathing (4-4-4-4)", sets: "5 min" }],
+            },
           },
-        },
-      ],
-      recentLogs: [{ id: "rl1", title: "Pull Day · A", meta: "Mon · 18 sets · 48 min", vol: "5,840 kg" }],
-    };
+        ],
+        recentLogs: [],
+      };
+    }
+    S.gym.challengeDays = Math.max(1, +S.gym.challengeDays || 66);
+    S.gym.startDay = S.gym.startDay || td();
+    S.gym.recentLogs = S.gym.recentLogs || [];
+    // Migrate old static progress into real, dated history.
+    (S.gym.quests || []).forEach((q) => {
+      q.doneDates = q.doneDates || {};
+      q.skippedDates = q.skippedDates || {};
+      q.moveLog = q.moveLog || {};
+      delete q.cur;
+      delete q.streak;
+      (q.session?.moves || []).forEach((m) => {
+        if (m.done) {
+          const k = td();
+          (q.moveLog[k] = q.moveLog[k] || []).push(m.id);
+        }
+        delete m.done;
+      });
+    });
 
     S.hmade = S.hmade || {};
     GYM_HABITS.forEach(([k, n]) => {
@@ -433,12 +462,75 @@
     });
   };
 
+  // Day 1 is the first day with real gym activity, not the install date.
+  const activityDates = () => {
+    const out = new Set();
+    (S.gym?.quests || []).forEach((q) => {
+      Object.keys(q.doneDates || {}).forEach((d) => out.add(d));
+      Object.keys(q.skippedDates || {}).forEach((d) => out.add(d));
+      Object.keys(q.moveLog || {}).forEach((d) => out.add(d));
+    });
+    Object.keys(S.hl || {}).forEach((k) => {
+      if (S.hl[k] && /^h_gym_(q|str)$/.test(k.slice(10))) out.add(k.slice(0, 10));
+    });
+    (S.gym?.recentLogs || []).forEach((r) => r.d && out.add(r.d));
+    return [...out].sort();
+  };
+  const firstDay = () => activityDates()[0] || S.gym.startDay || td();
+  const dayNumOf = (date = td()) =>
+    Math.max(1, daysBetween(firstDay(), date) + 1);
+  const streakOf = (q, upto = td()) => {
+    let d = q.doneDates?.[upto] ? upto : shift(upto, -1),
+      n = 0;
+    while (q.doneDates?.[d]) {
+      n++;
+      d = shift(d, -1);
+    }
+    return n;
+  };
+  const moveDone = (q, mid, d = td()) => (q.moveLog?.[d] || []).includes(mid);
+  const questCur = (q, d = td()) => {
+    if (q.doneDates?.[d]) return q.target || 0;
+    const mv = q.session?.moves || [];
+    const done = mv.filter((m) => moveDone(q, m.id, d)).length;
+    return mv.length ? Math.round((done / mv.length) * (q.target || 0)) : 0;
+  };
+
+  // Same safety habit as the main room: old gym history is trimmed before the doc fills up.
+  const pruneGym = (force = false) => {
+    if (!S.gym) return 0;
+    if (!force && (typeof bytes !== "function" || bytes() <= 900 * 1024 * 0.7)) return 0;
+    let n = 0,
+      lim = shift(td(), -(force ? 30 : 90)),
+      keepFirst = firstDay();
+    const cut = (before) => {
+      lim = shift(td(), before);
+      (S.gym.quests || []).forEach((q) => {
+        ["doneDates", "skippedDates", "moveLog"].forEach((k) => {
+          Object.keys(q[k] || {}).forEach((d) => {
+            if (d < lim && d !== keepFirst) {
+              delete q[k][d];
+              n++;
+            }
+          });
+        });
+      });
+      S.gym.recentLogs = (S.gym.recentLogs || []).filter(
+        (r) => (r.d || "9") >= lim,
+      );
+    };
+    cut(-(force ? 30 : 90));
+    if (force) return n;
+    if (typeof bytes === "function" && bytes() > 900 * 1024 * 0.7) cut(-30);
+    return n;
+  };
+
   const syncGymHabits = () => {
     if (!S.gym) return 0;
     let ch = 0;
     const d = td();
     const anyDone = S.gym.quests.some((q) => q.doneDates?.[d]);
-    const anyStreak = S.gym.quests.some((q) => (q.streak || 0) >= 3);
+    const anyStreak = S.gym.quests.some((q) => streakOf(q, d) >= 3);
     const map = { h_gym_q: anyDone, h_gym_str: anyStreak };
     Object.entries(map).forEach(([k, ok]) => {
       if (!S.habits.some((h) => h.id === k)) return;
@@ -455,58 +547,131 @@
   };
 
   /* ================= 5. STATS ================= */
-  const computeStats = () => {
-    const d = td();
-    const fdToday = (S.food || []).filter((x) => x.d === d);
-    const protToday = fdToday.reduce((a, x) => a + (+x.p || 0), 0);
-    const waterToday = (S.water || {})[d] || 0;
-    const focusTotal = Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0);
-    const habitsDone = Object.values(S.hl || {}).filter(Boolean).length;
-    const gymQuestsDone = S.gym.quests.reduce((a, q) => a + Object.keys(q.doneDates || {}).length, 0);
-    const tasksDone = (S.doneTasks || []).length + gymQuestsDone;
-    const booksDone = (S.lg?.books || []).filter((b) => b.s === 1).length;
-    const lessonsDone = (S.lg?.lessons || []).length;
-    const journalDays = Object.keys(S.jr || {}).length;
-    const streakSum = S.gym.quests.reduce((a, q) => a + (q.streak || 0), 0);
+  const habitRate = (upto = td()) => {
+    const habits = Math.max(1, (S.habits || []).length);
+    let n = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = shift(upto, -i);
+      Object.keys(S.hl || {}).forEach((k) => {
+        if (k.slice(0, 10) === d && S.hl[k]) n++;
+      });
+    }
+    return Math.min(1, n / (7 * habits));
+  };
 
-    const wisdom = Math.min(999, 25 + focusTotal * 4 + booksDone * 15 + lessonsDone * 5);
-    const confidence = Math.min(999, 30 + journalDays * 4 + habitsDone * 2);
-    const strength = Math.min(999, 25 + gymQuestsDone * 12 + Math.round(protToday / 10));
-    const discipline = Math.min(999, 20 + habitsDone * 3 + streakSum);
-    const focus = Math.min(999, 25 + focusTotal * 5 + waterToday * 2);
+  const CLASS_MAP = {
+    WISDOM: ["SCHOLAR", "Knowledge compounds every page you turn."],
+    CONFIDENCE: ["PALADIN", "Your consistency builds unshakable self-trust."],
+    STRENGTH: ["VALKYRIE", "Your body grows stronger with every rep."],
+    DISCIPLINE: ["ROGUE", "Your peak days are who you are."],
+    FOCUS: ["ARCHER", "Locked-in attention turns effort into mastery."],
+  };
+  const ATTR_META = {
+    WISDOM: ["WIS", "🔮", "#a882ff"],
+    CONFIDENCE: ["CON", "🛡️", "#3f9c72"],
+    STRENGTH: ["STR", "⚔️", "#ff7fae"],
+    DISCIPLINE: ["DIS", "🔒", "#4b8bb3"],
+    FOCUS: ["FOC", "🎯", "#ffc94d"],
+  };
 
-    const attrs = [
-      { k: "WISDOM", short: "WIS", v: wisdom, icon: "🔮", color: "#a882ff" },
-      { k: "CONFIDENCE", short: "CON", v: confidence, icon: "🛡️", color: "#3f9c72" },
-      { k: "STRENGTH", short: "STR", v: strength, icon: "⚔️", color: "#ff7fae" },
-      { k: "DISCIPLINE", short: "DIS", v: discipline, icon: "🔒", color: "#4b8bb3" },
-      { k: "FOCUS", short: "FOC", v: focus, icon: "🎯", color: "#ffc94d" },
-    ];
+  // Legacy local calculation kept only as a reference; the shared engine below is authoritative.
+  const legacyStats = (date = td(), mode = "now") => {
+    const upto = mode === "day1" ? firstDay() : date;
+    const qs = S.gym.quests || [];
+    const dated = (o) => Object.keys(o || {}).filter((d) => d <= upto);
+    const completions = qs.flatMap((q) =>
+      dated(q.doneDates).filter((d) => q.doneDates[d]).map((d) => ({ d, q })),
+    );
+    const skips = qs.reduce((a, q) => a + dated(q.skippedDates).length, 0);
+    const strDone = completions.filter((x) => x.q.attr === "STR").length;
+    const focDone = completions.filter((x) => x.q.attr === "FOC").length;
+    const gymDays = new Set(completions.map((x) => x.d)).size;
+    const bestStreak = Math.max(0, ...qs.map((q) => streakOf(q, upto)));
+    const focusSessions = Object.entries(S.focus || {})
+      .filter(([d]) => d <= upto)
+      .reduce((a, [, n]) => a + (+n || 0), 0);
+    const journalDays = Object.keys(S.jr || {}).filter((d) => d <= upto).length;
+    const booksDone = (S.lg?.books || []).filter(
+      (b) => b.s === 1 && (b.d || "9") <= upto,
+    ).length;
+    const lessonsDone = (S.lg?.lessons || []).filter(
+      (l) => (l.d || "9") <= upto,
+    ).length;
+    const hr = habitRate(upto);
+    const gymXP = completions.reduce((a, x) => a + (+x.q.xp || 0), 0);
+    const rate = completions.length + skips
+      ? completions.length / (completions.length + skips)
+      : 0;
+    const food = (S.food || []).filter((x) => x.d === upto);
+    const protToday = food.reduce((a, x) => a + (+x.p || 0), 0);
+    const waterToday = (S.water || {})[upto] || 0;
+    const dayNum = dayNumOf(upto);
+    const totalXP = S.xp || 0;
+    const level = Math.max(1, Math.floor(totalXP / 500) + 1);
+    const xpInLvl = totalXP % 500;
 
-    const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0];
-    const classMap = {
-      WISDOM: ["SCHOLAR", "Knowledge compounds every page you turn."],
-      CONFIDENCE: ["PALADIN", "Your consistency builds unshakable self-trust."],
-      STRENGTH: ["VALKYRIE", "Your body grows stronger with every rep."],
-      DISCIPLINE: ["ROGUE", "Your peak days are who you are."],
-      FOCUS: ["ARCHER", "Locked-in attention turns effort into mastery."],
+    const mk = (k, v, why) => {
+      const [short, icon, color] = ATTR_META[k];
+      return { k, short, icon, color, v: cap(v), why };
     };
-    const [clsName, clsTag] = classMap[topAttr.k];
-
-    const totalXp = (S.xp || 0) + tasksDone * 25 + habitsDone * 15;
-    const level = Math.max(1, Math.floor(totalXp / 500) + 1);
-    const xpInLvl = totalXp % 500;
+    const attrs = [
+      mk("WISDOM", BASE + focusSessions * 2 + booksDone * 12 + lessonsDone * 4,
+        `${focusSessions} focus sessions · ${booksDone} books finished · ${lessonsDone} lessons`),
+      mk("CONFIDENCE", BASE + journalDays * 3 + rate * 40 + hr * 30,
+        `${journalDays} journal days · ${Math.round(rate * 100)}% quest completion · ${Math.round(hr * 100)}% habit rate`),
+      mk("STRENGTH", BASE + strDone * 3 + protToday / 10,
+        `${strDone} strength quests done · ${protToday}g protein today`),
+      mk("DISCIPLINE", BASE + gymDays * 2 + bestStreak * 3 + hr * 40,
+        `${gymDays} active days · best streak ${bestStreak}d · ${Math.round(hr * 100)}% habit rate`),
+      mk("FOCUS", BASE + focusSessions * 3 + focDone * 3 + waterToday * 2,
+        `${focusSessions} focus sessions · ${focDone} focus quests · ${waterToday} glasses of water`),
+    ];
+    const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0];
+    const [clsName, clsTag] = CLASS_MAP[topAttr.k];
 
     return {
-      attrs, topAttr, clsName, clsTag, totalXp, level, xpInLvl,
-      xpToNext: 500 - xpInLvl,
-      dayNum: Math.max(1, dd(S.gym.startDay || td()) + 1),
-      tasksDone,
-      todayTasks: S.gym.quests.filter((q) => q.doneDates?.[d]).length,
-      protToday, streakSum,
-      focusToday: (S.focus || {})[d] || 0,
+      attrs, topAttr, clsName, clsTag, totalXP, level, xpInLvl,
+      xpToNext: 500 - xpInLvl, dayNum, gymXP, gymDays,
+      questsDone: completions.length, skips, bestStreak, rate,
+      todayTasks: qs.filter((q) => q.doneDates?.[date]).length,
+      totalQuests: qs.length, protToday, focusToday: (S.focus || {})[date] || 0,
       waterLiters: (waterToday * 0.25).toFixed(1),
+      upto, first: firstDay(),
     };
+  };
+
+  // Day 66 is always a prediction: project the pace of the last 7 real days.
+  const predict66 = (cur) => {
+    const span = Math.max(1, Math.min(cur.dayNum, 7)),
+      since = shift(td(), -span);
+    let xp = 0,
+      cnt = 0;
+    (S.gym.quests || []).forEach((q) =>
+      Object.entries(q.doneDates || {}).forEach(([d, on]) => {
+        if (on && d > since && d <= td()) {
+          xp += +q.xp || 0;
+          cnt++;
+        }
+      }),
+    );
+    const xpPerDay = Math.round(xp / span),
+      questsPerDay = +(cnt / span).toFixed(1),
+      remain = Math.max(0, (S.gym.challengeDays || 66) - cur.dayNum),
+      totalXP = cur.totalXP + xpPerDay * remain,
+      level = Math.max(1, Math.floor(totalXP / 500) + 1);
+    const attrs = cur.attrs.map((a) => ({
+      ...a,
+      v: cap(a.v + ((a.v - BASE) / Math.max(1, cur.dayNum)) * remain),
+    }));
+    return { attrs, level, totalXP, xpPerDay, questsPerDay, span, remain };
+  };
+
+  // Shared stats engine: one set of rules for the main room and the gym.
+  const computeStats = (date = td(), mode = "now") => {
+    const upto = mode === "day1" ? firstDay() : date;
+    const s = (window.WLSTAT || { calc: () => null }).calc(upto);
+    if (!s) return legacyStats(date, mode);
+    return { ...s, dayNum: dayNumOf(upto), first: firstDay(), upto };
   };
 
   /* ================= 6. WALL TV ================= */
@@ -514,22 +679,37 @@
   let ratingSpan = "current"; // 'current' | 'day1' | 'day66'
 
   const vGymTv = () => {
-    const st = computeStats();
-    const total = S.gym.quests.length;
-    const mult = ratingSpan === "day1" ? 0.35 : ratingSpan === "day66" ? 1.65 : 1;
     const seg = (items, cur, fn) =>
       `<div class="g-seg" role="tablist">${items
         .map(([k, l]) => `<button class="${cur === k ? "on" : ""}" role="tab" aria-selected="${cur === k}" onclick="GTV.${fn}('${k}')">${l}</button>`)
         .join("")}</div>`;
-
     const head = seg([["insight", "📊 Insight"], ["rating", "⭐ Rating"]], tvTab, "tab");
+    const first = firstDay();
+    const horizon = S.gym.challengeDays || 66;
+    const settings = `<details class="g-more"><summary>⚙️ Challenge settings &amp; cleanup</summary>
+      <div class="row" style="gap:6px">
+        <label style="flex:1">First day (Day 1)<input id="gy-start" type="date" value="${first}"></label>
+        <label style="flex:1">Challenge length<input id="gy-days" type="number" min="1" max="365" value="${horizon}"></label>
+      </div>
+      <small>Day 1 is normally detected from your first recorded workout. Change it here if you started earlier.</small>
+      <div class="row" style="margin-top:6px"><button class="g-btn pri" onclick="GTV.settings()">Save settings</button><button class="g-btn" onclick="GTV.clean()">🧹 Clean old gym history</button></div>
+    </details>`;
+    const how = `<details class="g-more"><summary>ℹ️ What these numbers mean</summary>
+      <div class="g-sub" style="line-height:1.6">
+        <b>Day 1</b> = ${first} (your first recorded workout; falls back to your chosen start day).<br>
+        <b>Day ${horizon}</b> is a <b>prediction only</b> — it is not earned XP. It assumes you keep the pace of your last 7 days.<br>
+        <b>Strength</b> counts completed strength quests and protein.<b>Wisdom</b> uses focus sessions, finished books and lessons.<b>Confidence</b> uses journal days and quest completion rate.<b>Discipline</b> uses active days, best streak and habit rate.<b>Focus</b> uses focus sessions, focus quests and water.<br>
+        Every attribute starts at ${BASE} and is capped at ${CAP}. Tap an attribute on the Rating tab to see its exact inputs.
+      </div>
+    </details>`;
 
     if (tvTab === "insight") {
+      const st = computeStats();
       return `${head}
         <div class="g-hero">
           <div class="g-hero-top">
-            <span>DAY ${st.dayNum} / ${S.gym.challengeDays || 66}</span>
-            <span>TODAY ${st.todayTasks}/${total} quests</span>
+            <span>DAY ${st.dayNum} / ${horizon}</span>
+            <span>${st.todayTasks}/${st.totalQuests} quests today</span>
           </div>
           <div class="g-class">${st.clsName}</div>
           <div class="g-tag">${st.clsTag}</div>
@@ -540,51 +720,83 @@
           </div>
           <div class="g-stats">
             ${st.attrs
-              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
+              .map((a) => `<div class="g-stat ${a.k === st.topAttr.k ? "top" : ""}" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><em>${a.icon}</em><b>${a.v}</b><span>${a.short}</span></div>`)
               .join("")}
           </div>
         </div>
         <div class="g-tiles">
-          <div class="g-tile"><b>${st.tasksDone}</b><small>✅ Tasks done</small></div>
-          <div class="g-tile"><b>${st.streakSum}d</b><small>🔥 Streaks</small></div>
+          <div class="g-tile"><b>${st.questsDone}</b><small>✅ Quests done</small></div>
+          <div class="g-tile"><b>${st.bestStreak}d</b><small>🔥 Best streak</small></div>
+          <div class="g-tile"><b>${st.gymDays}</b><small>📅 Active days</small></div>
           <div class="g-tile"><b>${st.focusToday}</b><small>🎯 Focus today</small></div>
           <div class="g-tile"><b>${st.protToday}g</b><small>🥩 / ${S.goals?.p || 120}g protein</small></div>
           <div class="g-tile"><b>${st.waterLiters}L</b><small>💧 Water</small></div>
-          <div class="g-tile"><b>+${st.todayTasks}</b><small>⚡ Quests today</small></div>
-        </div>`;
+        </div>
+        <div class="card"><small>Started ${first} · today ${td()} · ${horizon}-day challenge. Numbers above come from your real logs. <b>Tap a stat</b> to see how to raise it.</small></div>
+        ${settings}${how}`;
     }
 
-    const maxV = Math.max(100, ...st.attrs.map((a) => Math.round(a.v * mult)));
+    const cur = computeStats();
+    let view = cur,
+      note = `<b>Now</b> — counted from your logs up to today (${td()}).`;
+    if (ratingSpan === "day1") {
+      view = computeStats(td(), "day1");
+      note = `<b>Day 1 (${first})</b> — what was actually recorded on your first active day${activityDates().length ? "" : " (nothing yet, so starting values)"}.`;
+    } else if (ratingSpan === "day66") {
+      const p = predict66(cur);
+      view = {
+        ...cur, attrs: p.attrs, level: p.level, totalXP: p.totalXP,
+        xpInLvl: p.totalXP % 500, xpToNext: 500 - (p.totalXP % 500),
+      };
+      note = p.remain
+        ? `<b>Day ${horizon} — PREDICTION, not earned.</b> Based on your last ${p.span} days: ${p.xpPerDay} gym XP/day and ${p.questsPerDay} quests/day, continued for ${p.remain} more days. Attribute growth is extrapolated from your average daily gain since Day 1.`
+        : `<b>Day ${horizon} has passed.</b> These are your actual results, not a prediction.`;
+    }
+    const maxV = Math.max(100, ...view.attrs.map((a) => a.v));
     return `${head}
-      ${seg([["current", "Now"], ["day1", "Day 1"], ["day66", "Day 66 (est.)"]], ratingSpan, "span")}
+      ${seg([["current", "Now"], ["day1", "Day 1 (real)"], ["day66", `Day ${horizon} (prediction)`]], ratingSpan, "span")}
+      <div class="card" style="border-color:#ffc94d;background:#fff8e1"><div class="g-sub">${note}</div></div>
       <div class="g-lvl-box">
-        <div class="g-lvl-badge"><b>${Math.max(1, Math.round(st.level * mult))}</b><small>LEVEL</small></div>
+        <div class="g-lvl-badge"><b>${view.level}</b><small>LEVEL</small></div>
         <div style="flex:1">
           <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <b style="font-size:20px;color:#ffe38f">${Math.round(st.totalXp * mult).toLocaleString()}</b>
-            <small style="opacity:.8">XP earned</small>
+            <b style="font-size:20px;color:#ffe38f">${view.totalXP.toLocaleString()}</b>
+            <small style="opacity:.8">${ratingSpan === "day66" ? "projected XP" : "XP earned"}</small>
           </div>
-          <div class="g-bar lt" style="margin-top:6px"><i style="width:${(st.xpInLvl / 500) * 100}%"></i></div>
-          <small style="display:block;margin-top:3px;opacity:.85">${st.xpToNext} XP to next level</small>
+          <div class="g-bar lt" style="margin-top:6px"><i style="width:${(view.xpInLvl / 500) * 100}%"></i></div>
+          <small style="display:block;margin-top:3px;opacity:.85">${view.xpToNext} XP to next level</small>
         </div>
       </div>
       <div class="card">
-        ${st.attrs
-          .map((a) => {
-            const v = Math.round(a.v * mult);
-            return `<div class="g-attr">
-              <div class="g-attr-name">${a.icon} ${a.k}</div>
-              <div class="g-bar"><i style="width:${Math.round((v / maxV) * 100)}%;background:${a.color}"></i></div>
-              <div class="g-attr-val">${v}</div>
-            </div>`;
-          })
+        ${view.attrs
+          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" style="cursor:pointer" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')">
+            <div class="g-attr-name">${a.icon} ${a.k}</div>
+            <div class="g-bar"><i style="width:${Math.round((a.v / maxV) * 100)}%;background:${a.color}"></i></div>
+            <div class="g-attr-val">${a.v}</div>
+          </div>`)
           .join("")}
-      </div>`;
+      </div>
+      <small class="g-sub">Tap or hover an attribute to see the data behind it.</small>
+      ${settings}${how}`;
   };
 
   window.GTV = {
     tab: (t) => { tvTab = t; R(); },
     span: (s) => { ratingSpan = s; R(); },
+    settings: () => {
+      const sd = document.getElementById("gy-start")?.value;
+      const dn = +document.getElementById("gy-days")?.value;
+      if (sd) S.gym.startDay = sd;
+      if (dn >= 1 && dn <= 365) S.gym.challengeDays = dn;
+      save();
+      R();
+    },
+    clean: () => {
+      const n = pruneGym(true);
+      save();
+      R();
+      alert(n ? `Removed ${n} old gym entries.` : "No old gym entries to remove.");
+    },
   };
 
   /* ================= 7. WALK MACHINE ================= */
@@ -595,7 +807,7 @@
   const vWalkList = () => {
     const d = td();
     const total = S.gym.challengeDays || 66;
-    const dayNum = Math.max(1, dd(S.gym.startDay || d) + 1);
+    const dayNum = dayNumOf(d);
     const qs = S.gym.quests;
     const todos = qs.filter((q) => !q.doneDates?.[d] && !q.skippedDates?.[d]);
     const dones = qs.filter((q) => q.doneDates?.[d]);
@@ -637,7 +849,7 @@
           ? list
               .map((q) => {
                 const isDone = !!q.doneDates?.[d];
-                const curVal = isDone ? q.target : q.cur || 0;
+                const curVal = questCur(q, d);
                 const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
                 return `
                 <div class="q-card ${isDone ? "done" : ""}" tabindex="0" role="button"
@@ -645,7 +857,7 @@
                   <button class="q-chk" onclick="event.stopPropagation();WM.toggle('${q.id}')"
                           aria-label="${isDone ? "Undo" : "Complete"} ${esc(q.title)}">✓</button>
                   <div class="q-main">
-                    <div class="q-title"><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${q.streak || 0}</span></div>
+                    <div class="q-title"><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span></div>
                     <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span></div>
                     <div class="g-bar"><i style="width:${pct}%"></i></div>
                   </div>
@@ -663,7 +875,7 @@
     const isDone = !!q.doneDates?.[d];
     const sess = q.session || { name: q.title, duration: "30 min", moves: [] };
     const moves = sess.moves || [];
-    const mDone = moves.filter((m) => m.done).length;
+    const mDone = moves.filter((m) => moveDone(q, m.id, d)).length;
     const mPct = moves.length ? Math.round((mDone / moves.length) * 100) : 0;
     const allTicked = moves.length > 0 && mDone === moves.length;
 
@@ -678,7 +890,7 @@
         <div class="ws-pills">
           <span>⏱ ${esc(sess.duration)}</span>
           <span>🎯 ${q.target} ${esc(q.unit)}</span>
-          <span>🔥 ${q.streak || 0}d</span>
+          <span>🔥 ${streakOf(q, d)}d</span>
           <span>+${q.xp || 100} XP</span>
         </div>
         <div class="g-bar lt"><i style="width:${isDone ? 100 : mPct}%"></i></div>
@@ -695,7 +907,7 @@
             ? moves
                 .map(
                   (m) => `
-          <div class="mv ${m.done ? "done" : ""}" tabindex="0" role="checkbox" aria-checked="${!!m.done}"
+          <div class="mv ${moveDone(q, m.id, d) ? "done" : ""}" tabindex="0" role="checkbox" aria-checked="${moveDone(q, m.id, d)}"
                onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))">
             <span class="bx">✓</span>
             <span class="nm">${esc(m.name)}</span>
@@ -756,18 +968,18 @@
       if (!q) return;
       const d = td();
       q.doneDates = q.doneDates || {};
+      S.gym.recentLogs = S.gym.recentLogs || [];
       if (q.doneDates[d]) {
         delete q.doneDates[d];
-        q.cur = 0;
-        q.streak = Math.max(0, (q.streak || 1) - 1);
+        S.gym.recentLogs = S.gym.recentLogs.filter(
+          (r) => !(r.qid === q.id && r.d === d),
+        );
       } else {
         q.doneDates[d] = true;
         if (q.skippedDates) delete q.skippedDates[d];
-        q.cur = q.target;
-        q.streak = (q.streak || 0) + 1;
         xp(Math.round((q.xp || 100) / 10));
         S.gym.recentLogs.unshift({
-          id: id(),
+          id: id(), qid: q.id, d,
           title: q.session?.name || q.title,
           meta: `${d} · ${q.target} ${q.unit}`,
           vol: `+${q.xp || 100} XP`,
@@ -786,16 +998,20 @@
       if (q.skippedDates[d]) delete q.skippedDates[d];
       else q.skippedDates[d] = true;
       activeQuestId = null;
+      syncGymHabits();
       save();
       R();
     },
     moveTick: (qid, mid) => {
       const q = findQ(qid);
-      const m = q?.session?.moves?.find((x) => x.id === mid);
-      if (!m) return;
-      m.done = !m.done;
-      const mv = q.session.moves;
-      q.cur = Math.round((mv.filter((x) => x.done).length / Math.max(1, mv.length)) * q.target);
+      if (!q?.session?.moves?.some((x) => x.id === mid)) return;
+      const d = td();
+      q.moveLog = q.moveLog || {};
+      const list = q.moveLog[d] || (q.moveLog[d] = []);
+      const i = list.indexOf(mid);
+      if (i >= 0) list.splice(i, 1);
+      else list.push(mid);
+      if (!list.length) delete q.moveLog[d];
       save();
       R();
     },
@@ -813,7 +1029,7 @@
       if (!q || !val) return;
       const [name, sets] = val.split("·").map((s) => s.trim());
       q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
-      q.session.moves.push({ id: id(), name: name || val, sets: sets || "3×10", done: false });
+      q.session.moves.push({ id: id(), name: name || val, sets: sets || "3×10" });
       save();
       R();
       focusEl("wm-new-move");
@@ -823,11 +1039,11 @@
       if (!title) return;
       S.gym.quests.unshift({
         id: id(), title, freq: "Daily", diff: "Medium",
-        cur: 0, target: 1, unit: "session", streak: 0, attr: "STR", xp: 100,
-        doneDates: {}, skippedDates: {},
+        target: 1, unit: "session", attr: "STR", xp: 100,
+        doneDates: {}, skippedDates: {}, moveLog: {},
         session: {
           name: title, duration: "25 min",
-          moves: [{ id: id(), name: title, sets: "3×10", done: false }],
+          moves: [{ id: id(), name: title, sets: "3×10" }],
         },
       });
       wmAdding = false;
@@ -848,7 +1064,7 @@
       q.session.name = `${type} Day`;
       q.session.moves = presets[type].map((str) => {
         const [name, sets] = str.split("·").map((s) => s.trim());
-        return { id: id(), name, sets, done: false };
+        return { id: id(), name, sets };
       });
       save();
       R();
@@ -885,7 +1101,8 @@
     if (prevGuard) prevGuard();
     try {
       seedGym();
-      syncGymHabits();
+      if (syncGymHabits()) save();
+      if (pruneGym()) save(false);
       updateGymLabels();
     } catch (e) {
       console.log(e);
@@ -893,7 +1110,8 @@
   };
 
   seedGym();
-  syncGymHabits();
+  if (syncGymHabits()) save();
+  if (pruneGym()) save(false);
   updateGymLabels();
   gymPane.querySelectorAll(".f").forEach((g) => (g.onkeydown = (e) => e.key === "Enter" && g.onclick()));
 })();
