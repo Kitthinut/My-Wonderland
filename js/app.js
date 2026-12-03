@@ -54,6 +54,8 @@
         labelFont: {},
         labelHide: {},
         calRep: [],
+        statFix: null,
+        period: { cycles: [], len: 28, plen: 5 },
         presets: [],
         timer: { f: 25, b: 5 },
         storeLimit: 500,
@@ -379,6 +381,13 @@
           return Math.min(1, done / (7 * habits));
         };
 
+      // A signature of the raw inputs, used to keep any auto-corrected values in sync with the logs.
+      const statSig = (i) =>
+        JSON.stringify([
+          i.tasks, i.gym, i.byAttr.STR, i.byAttr.WIS, i.byAttr.FOC,
+          i.byAttr.CON, i.byAttr.DIS, i.focus, i.books, i.lessons,
+          i.mood, i.journal, i.both, i.streak, i.hr, i.gymStreak,
+        ]);
       const calcStats = (upto = td()) => {
         const quests = S.gym?.quests || [],
           tasks = (S.doneTasks || []).filter((x) => (x.completedDate || "") <= upto).length,
@@ -436,10 +445,19 @@
           mk("FOCUS", ST_BASE + focus * 4 + tasks + gymByAttr.FOC * 3,
             `${focus} focus sessions · ${tasks} tasks · ${gymByAttr.FOC} focus quests`),
         ];
+        const sig = statSig({
+          tasks, gym: gymDone, byAttr: gymByAttr, focus, books, lessons,
+          mood: moodGood, journal: journalGood, both: bothGood,
+          streak, hr: Math.round(hr * 100), gymStreak,
+        });
+        if (S.statFix && S.statFix.sig === sig && S.statFix.vals)
+          attrs.forEach((a) => {
+            if (S.statFix.vals[a.k] != null) a.v = S.statFix.vals[a.k];
+          });
         const topAttr = [...attrs].sort((a, b) => b.v - a.v)[0],
           [clsName, clsTag] = ST_CLASS[topAttr.k];
         return {
-          attrs, topAttr, clsName, clsTag, totalXP, level, xpInLvl,
+          attrs, topAttr, clsName, clsTag, sig, totalXP, level, xpInLvl,
           xpToNext: 500 - xpInLvl, tasks, questsDone: gymDone, focus,
           moodGood, journalGood, books, lessons, streak, hr, gymDays, gymByAttr,
           bestStreak: gymStreak, activeDays: active.length, skips,
@@ -499,21 +517,95 @@
             .join("")}
           <small class="g-sub">Numbers update automatically from your logs in both rooms. Tap another stat from the 📊 button to switch.</small>`;
       };
+      let statTab = "all",
+        statChecked = 0;
+      const ST_FORMULA = {
+        WISDOM: "10 + tasks×4 + gym×4 + ♦quest×2 + focus×1 + books×12 + lessons×4",
+        CONFIDENCE: "10 + tasks×2 + gym×2 + ♥quest×3 + goodMood×5 + goodJournal×4 + both×3",
+        STRENGTH: "10 + gym×4 + ♠quest×6 + gymStreak×2",
+        DISCIPLINE: "10 + dailyStreak×4 + activeDays×1 + habitRate×20 + ♣quest×3",
+        FOCUS: "10 + focus×4 + tasks×1 + ✦quest×3",
+      };
+      const auditStats = () => {
+        const s = calcStats(),
+          qs = S.gym?.quests || [],
+          done = qs.flatMap((q) =>
+            Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]).map((d) => ({ d, q })),
+          ),
+          byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
+        done.forEach(({ q }) => byAttr[q.attr] != null && byAttr[q.attr]++);
+        const tasks = (S.doneTasks || []).length,
+          focus = Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0),
+          books = (S.lg?.books || []).filter((b) => b.s === 1).length,
+          lessons = (S.lg?.lessons || []).length,
+          mood = stKeys(S.jr, td()).filter((d) => stMood(d) >= 3).length,
+          journal = stKeys(S.jr, td()).filter(stJournal).length,
+          both = stKeys(S.jr, td()).filter((d) => stMood(d) >= 3 && stJournal(d)).length,
+          days = new Set(done.map((x) => x.d)).size,
+          gymStreak = s.bestStreak,
+          expected = {
+            WISDOM: Math.min(999, Math.max(10, Math.round(10 + tasks * 4 + done.length * 4 + byAttr.WIS * 2 + focus + books * 12 + lessons * 4))),
+            CONFIDENCE: Math.min(999, Math.max(10, Math.round(10 + tasks * 2 + done.length * 2 + byAttr.CON * 3 + mood * 5 + journal * 4 + both * 3))),
+            STRENGTH: Math.min(999, Math.max(10, Math.round(10 + done.length * 4 + byAttr.STR * 6 + gymStreak * 2))),
+            DISCIPLINE: Math.min(999, Math.max(10, Math.round(10 + s.streak * 4 + days + Math.round(s.hr * 20) + byAttr.DIS * 3))),
+            FOCUS: Math.min(999, Math.max(10, Math.round(10 + focus * 4 + tasks + byAttr.FOC * 3))),
+          };
+        const sig = statSig({
+          tasks, gym: done.length, byAttr, focus, books, lessons,
+          mood, journal, both, streak: s.streak,
+          hr: Math.round(s.hr * 100), gymStreak,
+        });
+        const bad = s.attrs.filter((a) => a.v !== expected[a.k]);
+        if (bad.length) {
+          // Self-heal: persist the recalculated values against these exact inputs.
+          S.statFix = { sig, vals: { ...expected } };
+          save(false);
+        }
+        const fixed = calcStats();
+        return {
+          fixed: bad.length,
+          inputs: { tasks, gym: done.length, byAttr, focus, books, lessons, mood, journal, both, days, streak: s.streak, hr: Math.round(s.hr * 100) },
+          rows: fixed.attrs.map((a) => ({ k: a.k, shown: a.v, expected: expected[a.k], ok: a.v === expected[a.k] })),
+        };
+      };
+      const vStatInsights = () => {
+        const a = auditStats();
+        return `<small class="g-sub">Every number is checked against your raw logs in both rooms${a.fixed ? ` · auto-corrected ${a.fixed} just now` : ""}. Checked ${statChecked ? new Date(statChecked).toLocaleTimeString() : "just now"}.</small>
+          <div class="card" style="border-color:#c9b6ff"><div class="row"><b style="font-family:inherit">Inputs</b><button class="g-btn sm" onclick="A.recalc()">↻ Recalculate</button></div>
+            <div class="g-sub">Tasks ${a.inputs.tasks} · Gym quests ${a.inputs.gym} (STR ${a.inputs.byAttr.STR}, WIS ${a.inputs.byAttr.WIS}, FOC ${a.inputs.byAttr.FOC}, CON ${a.inputs.byAttr.CON}, DIS ${a.inputs.byAttr.DIS}) · Focus ${a.inputs.focus} · Books ${a.inputs.books} · Lessons ${a.inputs.lessons} · Good mood ${a.inputs.mood} · Good journal ${a.inputs.journal} · Streak ${a.inputs.streak}d · Habits ${a.inputs.hr}%</div>
+          </div>
+          ${a.rows
+            .map((r) => {
+              const meta = ST_META[r.k];
+              return `<div class="q-card" style="--qc:${meta[2]};cursor:pointer;display:block" role="button" onclick="A.stat('${r.k}')">
+                <div class="q-title">${meta[1]} ${r.k} <span style="margin-left:auto;color:${r.ok ? "var(--ok)" : "#c8102e"}">${r.ok ? "✓ OK" : "⚠ Mismatch"}</span></div>
+                <div class="g-sub" style="font-family:monospace;font-size:11px">${esc(ST_FORMULA[r.k])}</div>
+                <div class="q-meta"><span>Shown <b>${r.shown}</b></span><span>Recalculated <b>${r.expected}</b></span></div>
+              </div>`;
+            })
+            .join("")}
+          <small class="g-sub">Tap any row for the full guide. All values are capped at ${ST_CAP}.</small>`;
+      };
       const vStats = () => {
         const s = calcStats();
-        return `<small class="g-sub">Your shared stats from both rooms. Tap one for a guide.</small>
+        return `<div class="g-seg"><button class="${statTab === "all" ? "on" : ""}" onclick="A.statTab('all')">📊 Overview</button><button class="${statTab === "check" ? "on" : ""}" onclick="A.statTab('check')">🔍 Insights check</button></div>` +
+          (statTab === "check"
+            ? vStatInsights()
+            : `<small class="g-sub">Your shared stats from both rooms. Tap one for a guide.</small>
           <div class="g-tiles">${s.attrs
             .map(
               (a) =>
                 `<div class="g-tile" style="cursor:pointer" role="button" tabindex="0" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><b style="color:${a.color}">${a.v}</b><small>${a.icon} ${a.short}</small></div>`,
             )
             .join("")}</div>
-          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Gym quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`;
+          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Gym quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`);
       };
       window.WLSTAT = { calc: calcStats, guide: vStatGuide, all: vStats, meta: ST_META, base: ST_BASE, cap: ST_CAP };
       // ---------- calendar
       let cm = new Date(),
-        cd = td();
+        cd = td(),
+        calTab = "schedule",
+        pediting = null;
       const hrl = (h) => {
         const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
         return `${f(h)} – ${f(h + 1)}`;
@@ -549,6 +641,97 @@
       };
       const gcs = () =>
         `<p>Plans live in Google Calendar. No app sign-in needed there.</p><div class=row><button style="flex:1" onclick="A.gcal()">📅 Open Google Calendar</button></div><input id=et placeholder="New event"><div class=row><input id=es type=time value=09:00><input id=ee type=time value=10:00></div><button style="width:100%" onclick="A.cadd()">Add to Google Calendar</button>`;
+      // ---------- period / fertility calculation ----------
+      const pShift = (d, n) => {
+          const x = new Date(d + "T12:00:00");
+          x.setDate(x.getDate() + n);
+          return td(x);
+        },
+        pDiff = (a, b) =>
+          Math.round(
+            (new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5,
+          ),
+        pStats = () => {
+          const cs = (S.period?.cycles || [])
+            .filter((c) => c && c.start)
+            .sort((a, b) => (a.start < b.start ? -1 : 1)),
+            defLen = Math.max(1, +S.period?.len || 28),
+            defPlen = Math.max(1, +S.period?.plen || 5),
+            gaps = cs.slice(1).map((c, i) => pDiff(cs[i].start, c.start)).slice(-6),
+            avg = gaps.length
+              ? Math.max(1, Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length))
+              : defLen,
+            lens = cs
+              .map((c) => pDiff(c.start, c.end || pShift(c.start, defPlen - 1)) + 1)
+              .slice(-6),
+            plen = lens.length
+              ? Math.max(1, Math.round(lens.reduce((a, b) => a + b, 0) / lens.length))
+              : defPlen,
+            last = cs[cs.length - 1],
+            next = last ? pShift(last.start, avg) : td(),
+            ov = pShift(next, -14),
+            fertile = [pShift(ov, -5), pShift(ov, 1)];
+          return {
+            cs, gaps, avg, plen, last, next, ov, fertile,
+            day: last ? pDiff(last.start, td()) + 1 : 0,
+            until: pDiff(td(), next),
+          };
+        },
+        PHASES = {
+          menstrual: { emoji: "🌸", label: "Period" },
+          follicular: { emoji: "🌱", label: "Follicular" },
+          ovulation: { emoji: "🌼", label: "Ovulation" },
+          luteal: { emoji: "🍃", label: "Luteal" },
+          predicted: { emoji: "🌷", label: "Predicted" },
+        },
+        pPhase = (k, st = pStats()) => {
+          const on = st.cs.find(
+            (c) => k >= c.start && k <= (c.end || pShift(c.start, st.plen - 1)),
+          );
+          if (on) return { key: "menstrual", ...PHASES.menstrual, logged: true };
+          if (!st.last) return null;
+          if (k >= st.next && k <= pShift(st.next, st.plen - 1))
+            return { key: "predicted", ...PHASES.predicted, predicted: true };
+          if (k === st.ov) return { key: "ovulation", ...PHASES.ovulation };
+          if (k > st.last.start && k < st.ov)
+            return { key: "follicular", ...PHASES.follicular };
+          if (k > st.ov && k < st.next)
+            return { key: "luteal", ...PHASES.luteal };
+          return null;
+        };
+      const vPeriod = () => {
+        const st = pStats(),
+          nowPhase = pPhase(td(), st),
+          legend = ["menstrual", "follicular", "ovulation", "luteal", "predicted"]
+            .map((k) => `<span>${PHASES[k].emoji} ${PHASES[k].label}</span>`)
+            .join(" · ");
+        return `<div class="q-top" style="background:linear-gradient(135deg,#7a1f4e,#b3265e);border-color:#ff9ec7;padding:10px 12px">
+          <div class="q-top-row"><b style="font-family:inherit">🌸 Period</b><small>${nowPhase ? `${nowPhase.emoji} ${nowPhase.label}` : "not started"}</small></div>
+          <div class="g-bar lt" style="margin-top:6px"><i style="width:${Math.min(100, (st.day / st.avg) * 100)}%;background:#ff9ec7"></i></div>
+          <div class="q-meta" style="color:#ffe3ef;margin-top:6px"><span>day <b>${st.day || "—"}</b>/~${st.avg}</span><span>next <b>${st.next}</b> (${st.until >= 0 ? st.until + "d" : -st.until + "d late"})</span><span>ovulation <b>${st.ov}</b></span></div>
+          <div class="q-meta" style="color:#ffe3ef;font-size:10px;line-height:1.5">${legend}</div>
+          <small style="opacity:.85">Fertile window ${st.fertile[0]} → ${st.fertile[1]} · 🌷 flower = predicted period · 🌸 sakura = your logged days</small>
+        </div>
+        <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
+          <div class="row" style="gap:5px"><input id=pstart-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pstart()">Start</button><input id=pend-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pend()">End</button><button class="g-btn sm" onclick="A.pundo()">↶</button></div>
+          <details class="g-more" style="margin-top:6px"><summary>Lengths &amp; details</summary>
+            <div class="row" style="gap:5px"><label style="flex:1">Cycle<input id=plen type=number min=15 max=60 value="${st.avg}"></label><label style="flex:1">Period<input id=pplen type=number min=1 max=15 value="${st.plen}"></label><button class="g-btn sm" onclick="A.psetp()">Save</button></div>
+            <small class="g-sub">${st.gaps.length ? `Average of ${st.gaps.length} cycle${st.gaps.length == 1 ? "" : "s"}: ${st.gaps.join(", ")} days` : "Log two starts to learn your average."}</small>
+          </details>
+        </div>
+        <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
+          <div class="q-title" style="font-size:13px">🧾 Cycles <small class="g-sub">${st.cs.length}</small></div>
+          ${[...st.cs]
+            .reverse()
+            .map((c) => {
+              const key = c.id || c.start,
+                days = pDiff(c.start, c.end || td()) + 1;
+              return `<div style="border-top:1px solid #f3e0ea;padding:4px 0"><div class="row" style="gap:4px"><span class="g-sub" style="flex:1">${c.start} → ${c.end || "now"} · ${days}d</span><button class="q-ico" onclick="A.peditToggle('${key}')" aria-label="Edit cycle">✎</button><button class="q-ico del" onclick="A.pdel('${key}')" aria-label="Delete cycle">✕</button></div>
+                ${pediting === key ? `<div class="row" style="gap:4px"><input type=date value="${c.start}" onchange="A.pedit('${key}','start',this.value)" style="flex:1;min-width:0"><input type=date value="${c.end || ""}" onchange="A.pedit('${key}','end',this.value)" style="flex:1;min-width:0"></div>` : ""}</div>`;
+            })
+            .join("") || '<small class="g-sub">No cycles yet — pick a start date and tap Start.</small>'}
+        </div>`;
+      };
       const vCal = () => {
         const y = cm.getFullYear(),
           m = cm.getMonth(),
@@ -571,14 +754,18 @@
         (S.calRep || []).forEach((r) => {
           if (repMatch(r, cd) && sch[r.h] === undefined) sch[r.h] = r.t;
         });
+        const pst = pStats();
         let g = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
-          const k = `${y}-${pad(m + 1)}-${pad(d)}`;
-          g += `<b class="${k == cd ? "on" : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}</u></b>`;
+          const k = `${y}-${pad(m + 1)}-${pad(d)}`,
+            ph = pPhase(k, pst);
+          g += `<b class="${k == cd ? "on" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
         }
         const tk = S.tasks.filter((t) => t.pl == cd);
+        const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button></div>`;
+        if (calTab === "period") return tabs + vPeriod();
         return (
-          `<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
+          `${tabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
             .split("")
             .map((x) => `<small>${x}</small>`)
             .join("")}</div><div class=grid>${g}</div>
@@ -682,7 +869,7 @@
                 (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
               ),
               o = hx == h.id;
-            return `<div class="card hc ${o ? "wide" : ""}"><div class=hh>${ring(p, c)}<b>${esc(h.n)}</b></div><div class=dots>${last(
+            return `<div class="q-card ${o ? "wide" : ""}" style="--qc:${c};display:block;cursor:default"><div class=hh>${ring(p, c)}<b>${esc(h.n)}</b></div><div class=dots>${last(
               7,
             )
               .map(
@@ -691,21 +878,21 @@
               )
               .join(
                 "",
-              )}</div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
+              )}</div><div class=g-bar style="margin:4px 0"><i style="width:${p}%;background:${c}"></i></div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
             })
             .join("") || `<p style="grid-column:1/-1">${empty}</p>`,
         vHab = () => {
           const au = S.habits.filter(isAuto),
             mn = S.habits.filter((h) => !isAuto(h));
           return (
-            `<h4>✍️ My habits (manual)</h4><small>Tap a day to tick it yourself.</small>` +
+            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ My habits</b><small>${mn.length} manual · ${au.length} automatic</small></div><div class=g-sub style="color:#ffe3ef">Tap a day to tick it yourself.</div></div>` +
             radial(mn) +
             `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
             `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div>` +
-            `<h4>🤖 Automatic habits</h4><small>These tick themselves from your meals, water, focus timer, money, journal and routines (today and yesterday are read-only). Set the rules in Settings → Habit links.</small>` +
+            `<div class=q-top style="border-color:#9a86e6"><div class=q-top-row><b style="font-family:inherit">🤖 Automatic habits</b><small>${au.length} linked</small></div><div class=g-sub style="color:#e4d9ff">Ticked from meals, water, focus, money, journal and routines. Today and yesterday are read-only — rules are in ⚙ → Habit links.</div></div>` +
             radial(au, 1) +
             `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
-            `<h4>Note for today</h4><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea>`
+            `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default"><div class=q-title>📝 Note for today</div><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
           );
         };
       // ---------- food
@@ -993,20 +1180,20 @@
               .join("")
           : "";
         return (
-          `<div class=tabs>${[
+          `<div class="g-seg">${[
             ["w", "Week"],
             ["m", "Month"],
             ["y", "Year"],
           ]
             .map(
               ([k, n]) =>
-                `<button class="${mr == k ? "on" : ""}" onclick="mr='${k}';R()">${n} tracker</button>`,
+                `<button class="${mr == k ? "on" : ""}" onclick="mr='${k}';R()">${n}</button>`,
             )
             .join(
               "",
-            )}</div><div class=row><button class=s onclick="A.mnav(-1)">◀</button><b>${P.t}</b><button class=s onclick="A.mnav(1)">▶</button></div><div class=sum><span>Income<br><b class=in>${tot.i}</b></span><span>Expense<br><b class=out>${tot.o}</b></span><span>Saved<br><b>${tot.i - tot.o}</b></span></div>
-<div class=row><select id=mt style="max-width:110px"><option value=out>Expense</option><option value=in>Income</option></select><input id=ma type=number placeholder=Amount></div><div class=row><select id=mcat>${CT.map((c) => `<option>${c}</option>`).join("")}</select><input id=md type=date value=${td()}></div><input id=mc placeholder="Note"><button style="width:100%" onclick="A.madd()">Add</button>
-<h4>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} tracker</h4><div class=sc><table class=mt><tr><th>${per}</th>${CT.map((c, k) => `<th style="background:${CC[k]}44">${c}</th>`).join("")}<th>Spent</th><th>Income</th><th>Saved</th></tr>` +
+            )}</div><div class="q-top" style="border-color:#ffc94d"><div class=q-top-row><b style="font-family:inherit">${P.t}</b><small>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} view</small></div><div class=q-meta><span>Income <b class=in>+${tot.i}</b></span><span>Expense <b class=out>−${tot.o}</b></span><span>Saved <b>${tot.i - tot.o}</b></span></div><div class=g-bar lt style="margin-top:7px"><i style="width:${Math.min(100, (tot.i / Math.max(1, tot.i + T)) * 100)}%;background:#3f9c72"></i></div></div>
+<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default"><div class=q-title>＋ Add entry</div><div class=row><select id=mt style="max-width:110px"><option value=out>Expense</option><option value=in>Income</option></select><input id=ma type=number placeholder=Amount></div><div class=row><select id=mcat>${CT.map((c) => `<option>${c}</option>`).join("")}</select><input id=md type=date value=${td()}></div><input id=mc placeholder="Note"><button class="g-btn pri" style="width:100%;margin-top:6px" onclick="A.madd()">Add</button></div>
+<div class="q-top" style="border-color:#c8102e"><div class=q-top-row><b style="font-family:inherit">${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} tracker</b><small>${P.t}</small></div><div class=row style="margin-top:5px"><button class=g-btn.sm onclick="A.mnav(-1)">◀</button><button class=g-btn.sm onclick="A.mnav(1)">▶</button></div></div><div class="q-card" style="--qc:#c8102e;display:block;cursor:default"><div class=sc><table class=mt><tr><th>${per}</th>${CT.map((c, k) => `<th style="background:${CC[k]}44">${c}</th>`).join("")}<th>Spent</th><th>Income</th><th>Saved</th></tr>` +
           rw
             .map(
               (m) =>
@@ -1025,15 +1212,15 @@
             return `<td class="${b && v > b ? "ov" : ""}"><b>${v || "-"}</b></td>`;
           }).join(
             "",
-          )}<td><b>${tot.o || "-"}</b></td><td><b>${tot.i || "-"}</b></td><td><b>${tot.i - tot.o}</b></td></tr><tr><td>Monthly budget</td>${CT.map((c) => `<td><input type=number class=bi value="${S.bud[c] || ""}" onchange="A.mbud('${c}',this.value)" aria-label="${c} budget"></td>`).join("")}<td></td><td></td><td></td></tr></table></div><small>Red = over budget (budget is scaled to the period).</small>
-<h4>Breakdown</h4>` +
+          )}<td><b>${tot.o || "-"}</b></td><td><b>${tot.i || "-"}</b></td><td><b>${tot.i - tot.o}</b></td></tr><tr><td>Monthly budget</td>${CT.map((c) => `<td><input type=number class=bi value="${S.bud[c] || ""}" onchange="A.mbud('${c}',this.value)" aria-label="${c} budget"></td>`).join("")}<td></td><td></td><td></td></tr></table></div></div><small class="g-sub">Red = over budget (budget is scaled to the period).</small>
+<div class="q-top" style="border-color:#6aa57a"><div class=q-top-row><b style="font-family:inherit">📊 Breakdown</b><small>Spending by ${per.toLowerCase()}</small></div></div>` +
           rw
             .map(
               (m) =>
                 `<div class=row style="margin:2px 0"><small style="width:34px">${m.l}</small><div style="flex:1"><div class=sb style="width:${f1((m.o / mx) * 100)}%">${CT.map((c, j) => (m.c[c] ? `<i style="flex:${m.c[c]};background:${CC[j]}"></i>` : "")).join("")}</div></div><small>${m.o || ""}</small></div>`,
             )
             .join("") +
-          `<h4>Categories</h4>` +
+          `<div class="q-top" style="border-color:#7b5ea7"><div class=q-top-row><b style="font-family:inherit">🏷 Categories</b><small>${mr == "y" ? "Year" : mr == "m" ? "Month" : "Week"}</small></div></div>` +
           (T
             ? `<div class=row><svg viewBox="0 0 120 120" width="130" height="130">${dn}</svg><div style="flex:1;font-size:12px">${CT.filter(
                 (c) => tot.c[c],
@@ -1044,17 +1231,18 @@
                 )
                 .join("")}</div></div>`
             : "<p>No expenses in this period.</p>") +
-          `<details><summary>Entries</summary>` +
-          S.money
+          `<div class="q-top" style="border-color:#4b8bb3"><div class=q-top-row><b style="font-family:inherit">🧾 Entries</b><small>Latest 40</small></div></div>
+          <div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default">` +
+          (S.money
             .filter((x) => rw.some((r) => x.d.startsWith(r.p)))
             .sort((a, b) => (a.d < b.d ? 1 : -1))
             .slice(0, 40)
             .map(
               (x) =>
-                `<div class=row><span>${x.d.slice(5)} · ${esc(ct(x))}${x.c ? " · " + esc(x.c) : ""}</span><span class=${x.t}>${x.t == "in" ? "+" : "−"}${x.a}<button class=s onclick="A.mdel('${x.id}')" aria-label="Delete">✕</button></span></div>`,
+                `<div class=row><span class=g-sub>${x.d.slice(5)} · ${esc(ct(x))}${x.c ? " · " + esc(x.c) : ""}</span><span class=${x.t}><b>${x.t == "in" ? "+" : "−"}${x.a}</b><button class="q-ico del" onclick="A.mdel('${x.id}')" aria-label="Delete">✕</button></span></div>`,
             )
-            .join("") +
-          `</details>`
+            .join("") || '<small class="g-sub">No entries in this period.</small>') +
+          `</div>`
         );
       };
       // ---------- tasks
@@ -1483,6 +1671,7 @@
           navigator.standalone;
       const vSet =
         () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+<h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
 <h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
@@ -2210,6 +2399,86 @@
             );
           }
         },
+        calTab: (t) => {
+          calTab = t;
+          pediting = null;
+          R();
+        },
+        peditToggle: (key) => {
+          pediting = pediting === key ? null : key;
+          R();
+        },
+        pstart: () => {
+          const d = v("pstart-date") || td();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return alert("Choose a real start date.");
+          S.period = S.period || { cycles: [], len: 28, plen: 5 };
+          S.period.cycles = S.period.cycles || [];
+          if (S.period.cycles.some((c) => c.start === d))
+            return alert("A period already starts on that date.");
+          S.period.cycles.push({ id: id(), start: d, end: "" });
+          S.period.cycles.sort((a, b) => (a.start < b.start ? -1 : 1));
+          save();
+          R();
+        },
+        pend: () => {
+          const d = v("pend-date") || td();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return alert("Choose a real end date.");
+          const cs = (S.period?.cycles || [])
+            .filter((c) => c.start)
+            .sort((a, b) => (a.start < b.start ? -1 : 1));
+          const open = cs.filter((c) => !c.end).pop();
+          if (!open) return alert("Log a start date first.");
+          if (d < open.start) return alert("End date cannot be before the start date.");
+          open.end = d;
+          save();
+          R();
+        },
+        pedit: (key, field, val) => {
+          const c = (S.period?.cycles || []).find(
+            (x) => (x.id || x.start) == key,
+          );
+          if (!c) return;
+          if (field === "end" && !val) delete c.end;
+          else {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(val || ""))
+              return alert("Enter a valid date.");
+            if (field === "start" && (S.period.cycles || []).some((x) => x !== c && x.start === val))
+              return alert("Another cycle already starts on that date.");
+            c[field] = val;
+            if (c.end && c.end < c.start) delete c.end;
+          }
+          S.period.cycles.sort((a, b) => (a.start < b.start ? -1 : 1));
+          save();
+          R();
+        },
+        pdel: (key) => {
+          S.period = S.period || { cycles: [], len: 28, plen: 5 };
+          S.period.cycles = (S.period.cycles || []).filter(
+            (c) => (c.id || c.start) != key,
+          );
+          save();
+          R();
+        },
+        pundo: () => {
+          const cs = (S.period?.cycles || [])
+            .filter((c) => c.start)
+            .sort((a, b) => (a.start < b.start ? -1 : 1));
+          const last = cs[cs.length - 1];
+          if (!last) return;
+          if (last.end) delete last.end;
+          else S.period.cycles = S.period.cycles.filter((c) => c !== last);
+          save();
+          R();
+        },
+        psetp: () => {
+          const a = Math.max(15, Math.min(60, +v("plen") || 28)),
+            b = Math.max(1, Math.min(15, +v("pplen") || 5));
+          S.period = S.period || { cycles: [], len: 28, plen: 5 };
+          S.period.len = a;
+          S.period.plen = b;
+          save();
+          R();
+        },
         pset: (k, x) => {
           (S.plan[cd] = S.plan[cd] || {})[k] = x;
           save();
@@ -2604,6 +2873,16 @@
           R();
         },
         stats: () => show("📊 Your stats", vStats),
+        statTab: (t) => {
+          statTab = t;
+          R();
+        },
+        recalc: () => {
+          statChecked = Date.now();
+          const a = auditStats();
+          R();
+          alert(a.fixed ? `Auto-corrected ${a.fixed} attribute${a.fixed == 1 ? "" : "s"} from your logs. ✓` : "All five attributes match the raw logs. ✓");
+        },
         stat: (k) => {
           const a = calcStats().attrs.find((x) => x.k === k);
           if (a) show(`${a.icon} ${k} guide`, () => vStatGuide(k));

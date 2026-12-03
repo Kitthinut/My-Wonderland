@@ -714,8 +714,10 @@
     if (!S.gym) return 0;
     let ch = 0;
     const d = td();
-    const anyDone = S.gym.quests.some((q) => q.doneDates?.[d]);
-    const anyStreak = S.gym.quests.some((q) => streakOf(q, d) >= 3);
+    // A skipped quest is not a completed quest: exclude it from both habit mirrors.
+    const active = S.gym.quests.filter((q) => !q.skippedDates?.[d]);
+    const anyDone = active.some((q) => q.doneDates?.[d]);
+    const anyStreak = active.some((q) => streakOf(q, d) >= 3);
     const map = { h_gym_q: anyDone, h_gym_str: anyStreak };
     Object.entries(map).forEach(([k, ok]) => {
       if (!S.habits.some((h) => h.id === k)) return;
@@ -970,39 +972,15 @@
   addEventListener("keydown", (e) => e.key === "Escape" && statClose());
 
   /* ================= 6. WALL TV ================= */
-  let tvTab = "insight"; // 'insight' | 'rating'
-  let ratingSpan = "current"; // 'current' | 'day1' | 'day66'
-
   const vGymTv = () => {
-    const seg = (items, cur, fn) =>
-      `<div class="g-seg" role="tablist">${items
-        .map(([k, l]) => `<button class="${cur === k ? "on" : ""}" role="tab" aria-selected="${cur === k}" onclick="GTV.${fn}('${k}')">${l}</button>`)
-        .join("")}</div>`;
-    const head = seg([["insight", "📊 Insight"], ["rating", "⭐ Rating"]], tvTab, "tab");
-    const first = firstDay();
-    const horizon = S.gym.challengeDays || 66;
-    const settings = `<details class="g-more"><summary>⚙️ Challenge settings &amp; cleanup</summary>
-      <div class="row" style="gap:6px">
-        <label style="flex:1">First day (Day 1)<input id="gy-start" type="date" value="${first}"></label>
-        <label style="flex:1">Challenge length<input id="gy-days" type="number" min="1" max="365" value="${horizon}"></label>
-      </div>
-      <small>Day 1 is normally detected from your first recorded workout. Change it here if you started earlier.</small>
-      <div class="row" style="margin-top:6px"><button class="g-btn pri" onclick="GTV.settings()">Save settings</button><button class="g-btn" onclick="GTV.clean()">🧹 Clean old gym history</button><button class="g-btn" onclick="typeof A.sync==='function'?A.sync():alert('Sign in first to sync')">↻ Sync now</button></div>
-      <small>Every quest edit, completion and move tick is saved and synced to your account automatically.</small>
-    </details>`;
-    const how = `<details class="g-more"><summary>ℹ️ What these numbers mean</summary>
-      <div class="g-sub" style="line-height:1.6">
-        <b>Day 1</b> = ${first} (your first recorded workout; falls back to your chosen start day).<br>
-        <b>Day ${horizon}</b> is a <b>prediction only</b> — it is not earned XP. It assumes you keep the pace of your last 7 days.<br>
-        <b>Strength</b> counts completed strength quests and protein. <b>Wisdom</b> uses focus sessions, finished books and lessons. <b>Confidence</b> uses journal days and quest completion rate. <b>Discipline</b> uses active days, best streak and habit rate. <b>Focus</b> uses focus sessions, focus quests and water.<br>
-        Every attribute starts at ${BASE} and is capped at ${CAP}. Tap an attribute on the Rating tab to see its exact inputs.
-      </div>
-    </details>`;
-
-    if (tvTab === "insight") {
-      const st = computeStats();
-      const chPct = Math.min(100, Math.round((st.dayNum / horizon) * 100));
-      return `${head}
+    const first = firstDay(),
+      horizon = S.gym.challengeDays || 66,
+      st = computeStats(),
+      chPct = Math.min(100, Math.round((st.dayNum / horizon) * 100)),
+      doneToday = S.gym.quests.filter((q) => q.doneDates?.[td()]).map((q) => q.title),
+      skippedToday = S.gym.quests.filter((q) => q.skippedDates?.[td()]).map((q) => q.title),
+      recent = (S.gym.recentLogs || []).slice(0, 5);
+    return `
         <div class="g-hero">
           <div class="g-hero-top">
             <span>DAY ${st.dayNum} / ${horizon}</span>
@@ -1035,56 +1013,14 @@
           <div class="g-bar" style="margin:6px 0"><i style="width:${chPct}%"></i></div>
           <small>Started ${first} · today ${td()}. Numbers come from your real logs. <b>Tap a stat</b> to see how to raise it.</small>
         </div>
-        ${settings}${how}`;
-    }
-
-    const cur = computeStats();
-    let view = cur,
-      note = `<b>Now</b> — counted from your logs up to today (${td()}).`;
-    if (ratingSpan === "day1") {
-      view = computeStats(td(), "day1");
-      note = `<b>Day 1 (${first})</b> — what was actually recorded on your first active day${activityDates().length ? "" : " (nothing yet, so starting values)"}.`;
-    } else if (ratingSpan === "day66") {
-      const p = predict66(cur);
-      view = {
-        ...cur, attrs: p.attrs, level: p.level, totalXP: p.totalXP,
-        xpInLvl: p.totalXP % 500, xpToNext: 500 - (p.totalXP % 500),
-      };
-      note = p.remain
-        ? `<b>Day ${horizon} — PREDICTION, not earned.</b> Based on your last ${p.span} days: ${p.xpPerDay} gym XP/day and ${p.questsPerDay} quests/day, continued for ${p.remain} more days. Attribute growth is extrapolated from your average daily gain since Day 1.`
-        : `<b>Day ${horizon} has passed.</b> These are your actual results, not a prediction.`;
-    }
-    const maxV = Math.max(100, ...view.attrs.map((a) => a.v));
-    return `${head}
-      ${seg([["current", "Now"], ["day1", "Day 1 (real)"], ["day66", `Day ${horizon} (prediction)`]], ratingSpan, "span")}
-      <div class="card" style="border-color:#ffc94d;background:#fff8e1"><div class="g-sub">${note}</div></div>
-      <div class="g-lvl-box">
-        <div class="g-lvl-badge"><b>${view.level}</b><small>LEVEL</small></div>
-        <div style="flex:1">
-          <div style="display:flex;justify-content:space-between;align-items:baseline">
-            <b style="font-family:Georgia,serif;font-size:20px;color:#ffe38f">${view.totalXP.toLocaleString()}</b>
-            <small style="opacity:.8">${ratingSpan === "day66" ? "projected XP" : "XP earned"}</small>
-          </div>
-          <div class="g-bar lt" style="margin-top:6px"><i style="width:${(view.xpInLvl / 500) * 100}%"></i></div>
-          <small style="display:block;margin-top:3px;opacity:.85">${view.xpToNext} XP to next level</small>
-        </div>
-      </div>
-      <div class="card">
-        ${view.attrs
-          .map((a) => `<div class="g-attr" role="button" tabindex="0" title="${esc(a.why)}" onclick="GSTAT.open('${a.k}')" onkeydown="event.key=='Enter'&&GSTAT.open('${a.k}')">
-            <div class="g-attr-name">${a.icon} ${a.k}</div>
-            <div class="g-bar"><i style="width:${Math.round((a.v / maxV) * 100)}%;background:${a.color}"></i></div>
-            <div class="g-attr-val">${a.v}</div>
-          </div>`)
-          .join("")}
-      </div>
-      <small class="g-sub">Tap or hover an attribute to see the data behind it.</small>
-      ${settings}${how}`;
+        <div class="q-top" style="border-color:#8f6fe0"><div class=q-top-row><b style="font-family:inherit">✅ What you've done</b><small>today &amp; recently</small></div>
+          <div class="g-sub" style="color:#e4d9ff;margin-top:5px"><b>Today</b> · done: ${doneToday.length ? doneToday.map(esc).join(", ") : "none yet"}${skippedToday.length ? ` · skipped: ${skippedToday.map(esc).join(", ")}` : ""}</div>
+          <div class="g-sub" style="color:#e4d9ff"><b>Recent finishes</b> · ${recent.length ? recent.map((r) => `${esc(r.title)} (${r.d})`).join(" · ") : "none yet"}</div>
+          <div class="g-sub" style="color:#e4d9ff"><b>All logs</b> · ${st.questsDone} gym quests · ${st.tasks} room tasks · ${st.focus} focus sessions · ${st.gymDays} active days</div>
+        </div>`;
   };
 
   window.GTV = {
-    tab: (t) => { tvTab = t; R(); },
-    span: (s) => { ratingSpan = s; R(); },
     settings: () => {
       const sd = document.getElementById("gy-start")?.value;
       const dn = +document.getElementById("gy-days")?.value;

@@ -640,22 +640,22 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   let jd = td(),
     jt = "am";
   const jf = (j, s, k, l, r) =>
-    `<label class=fl>${l}</label><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k])}</textarea>`;
+    `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k])}</textarea></div>`;
   const vJrn = () => {
     const j = S.jr[jd] || {},
       af = pick([...S.affs, ...AF], jd, j.ao);
     return (
-      `<div class=row><button class=s onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="max-width:170px"><button class=s onclick="JN.day(1)">▶</button></div>` +
-      `<h4>🌤 Weather</h4><div class=chips>${WX.map((w, i) => `<button class="s ${j.wx === i ? "on" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><label class=fl>🌡 Temperature (°C)</label><input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)"><h4>🐈 Mood</h4><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div>` +
-      `<div class=tabs style="margin-top:10px"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
+      `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button></div></div>` +
+      `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
+      `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
       (jt == "am"
-        ? `<div class=card style="text-align:center"><small>Affirmation of the day</small><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class=s onclick="JN.shuf()">🔀 Another</button></div><details><summary>My affirmations (saved to your account)</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class=s onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button onclick="JN.aadd()">Add</button></div></details>` +
+        ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
           jf(j, "am", "int", "Today's intention") +
           jf(j, "am", "gra", "Grateful for", 3) +
           jf(j, "am", "goal", "Top goal today")
         : jf(j, "pm", "well", "What went well") +
           jf(j, "pm", "les", "A lesson I learned") +
-          `<button class=s onclick="JN.tolog()">📚 Add lesson to my Logs</button>` +
+          `<button class="g-btn sm" onclick="JN.tolog()">📚 Add lesson to my Logs</button>` +
           jf(j, "pm", "win", "A win I'm celebrating") +
           jf(j, "pm", "ref", "Reflection", 3))
     );
