@@ -53,6 +53,8 @@
         labelPos: {},
         labelFont: {},
         labelHide: {},
+        guide: { dismissedDate: "" },
+        reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
         statFix: null,
         period: { cycles: [], len: 28, plen: 5 },
@@ -74,6 +76,11 @@
         revision = 0,
         unsub = null,
         syncMsg = "";
+      const ensureHomePreferences = () => {
+        S.guide = { ...D.guide, ...(S.guide || {}) };
+        S.reminder = { ...D.reminder, ...(S.reminder || {}) };
+      };
+      ensureHomePreferences();
       const trimHistory =
         (S.doneTasks || []).length > 50 ||
         (S.claimedRewards || []).length > 50;
@@ -275,6 +282,132 @@
           S.lastClean = Date.now();
           return n;
         };
+      const guideSuggestion = () => {
+        const today = td(),
+          hour = new Date().getHours(),
+          tasks = (S.tasks || [])
+            .filter(
+              (task) =>
+                !(task.pl && task.pl > today) &&
+                !(task.dl && task.dl > today && !task.pl),
+            )
+            .sort((a, b) => {
+              const date = (task) => task.pl || task.dl || "9999-99-99";
+              return date(a).localeCompare(date(b));
+            });
+        if (tasks.length) {
+          return {
+            title: tasks[0].n || "One of your open tasks",
+            detail: "A task you already added is ready whenever you are.",
+            action: "task",
+            actionLabel: "Open tasks",
+          };
+        }
+
+        const plan = S.plan?.[today] || {},
+          plannedTime = Object.entries(plan.s || {})
+            .filter(([, text]) => String(text || "").trim())
+            .sort(([a], [b]) => Number(a) - Number(b))
+            .find(([time]) => Number(time) >= hour);
+        if (plannedTime) {
+          return {
+            title: plannedTime[1],
+            detail: `Already on your schedule for ${String(plannedTime[0]).padStart(2, "0")}:00.`,
+            action: "cal",
+            actionLabel: "Open calendar",
+          };
+        }
+        const planItem = [
+          ...(plan.apt || []),
+          ...(plan.pri || []),
+        ].find((item) => String(item?.t || "").trim());
+        if (planItem) {
+          return {
+            title: planItem.t,
+            detail: "One of the things you already planned for today.",
+            action: "cal",
+            actionLabel: "Open calendar",
+          };
+        }
+
+        const routineOrder = hour < 12 ? ["m", "o", "n"] : ["n", "o", "m"];
+        for (const key of routineOrder) {
+          const item = (S.rt?.[key] || []).find(
+            (entry) => !S.rtl?.[today + entry.id],
+          );
+          if (item) {
+            return {
+              title: item.t,
+              detail: "A small step from one of your saved routines.",
+              action: "tree",
+              actionLabel: "Open routine",
+            };
+          }
+        }
+        return {
+          title: "No task needs your attention right now.",
+          detail: "Take a breath. You can rest, or choose one small thing when you feel ready.",
+          action: "task",
+          actionLabel: "Browse tasks",
+        };
+      };
+      function renderGuide() {
+        const panel = $("#guide");
+        if (!panel) return;
+        const today = td();
+        if (S.guide.dismissedDate === today) {
+          panel.hidden = true;
+          panel.replaceChildren();
+          return;
+        }
+        const suggestion = guideSuggestion(),
+          reminderDue =
+            S.reminder.enabled && S.reminder.lastDate === today;
+        panel.innerHTML = `${reminderDue ? '<div class="guide-reminder" role="status">⏰ Your scheduled check-in is due. Take one small step, or leave it for later.</div>' : ""}<div class="guide-top"><div class="guide-copy"><p class="guide-kicker">A gentle nudge</p><h2 id="guide-title">${esc(suggestion.title)}</h2><p class="guide-detail">${esc(suggestion.detail)}</p></div><button class="s guide-dismiss" type="button" data-guide-dismiss aria-label="Dismiss today's suggestion">✕</button></div><div class="guide-actions"><button type="button" data-guide-action="${suggestion.action}">${esc(suggestion.actionLabel)}</button></div>`;
+        panel.hidden = false;
+        if (panel.dataset.bound) return;
+        panel.dataset.bound = "true";
+        panel.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          const button = event.target.closest("button");
+          if (!button) return;
+          if (button.hasAttribute("data-guide-dismiss")) {
+            S.guide.dismissedDate = td();
+            save();
+          } else if (button.dataset.guideAction) {
+            A.open(button.dataset.guideAction);
+          }
+        });
+      }
+      const checkReminder = () => {
+        const reminder = S.reminder,
+          today = td();
+        if (
+          !reminder.enabled ||
+          !reminder.time ||
+          reminder.lastDate === today
+        )
+          return;
+        const now = new Date(),
+          currentTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        if (currentTime < reminder.time) return;
+        reminder.lastDate = today;
+        save();
+        if (
+          typeof Notification === "undefined" ||
+          Notification.permission !== "granted"
+        )
+          return;
+        try {
+          new Notification("♥ My Wonderland · Check-in", {
+            body: "Your scheduled time to check in is here.",
+            icon: "icon/icon-192.png",
+            tag: "wl-check-in",
+          });
+        } catch (error) {
+          console.error("Could not show the Wonderland reminder:", error);
+        }
+      };
       const persistLocal = (data = S) => {
         try {
           localStorage[KEY] = JSON.stringify(data);
@@ -295,6 +428,7 @@
         prune();
         if (!persistLocal()) return;
         badge();
+        renderGuide();
         clearTimeout(tm);
         if (touch) tm = setTimeout(push, 600);
       };
@@ -1671,6 +1805,7 @@
           navigator.standalone;
       const vSet =
         () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+<h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
 <h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
@@ -2822,6 +2957,44 @@
           save();
           R();
         },
+        remSave: async () => {
+          const enabled = $("#rem-enabled").checked,
+            time = $("#rem-time").value;
+          if (enabled && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
+            return alert("Choose a reminder time first.");
+          let permission = "unsupported";
+          let permissionError = false;
+          if (typeof Notification !== "undefined") {
+            permission = Notification.permission;
+            if (enabled && permission === "default") {
+              try {
+                permission = await Notification.requestPermission();
+              } catch (error) {
+                console.error("Could not request notification permission:", error);
+                permissionError = true;
+              }
+            }
+          }
+          const changed =
+            enabled !== S.reminder.enabled || time !== S.reminder.time;
+          S.reminder = {
+            ...S.reminder,
+            enabled,
+            time,
+            lastDate: changed ? "" : S.reminder.lastDate,
+          };
+          save();
+          R();
+          if (
+            enabled &&
+            (permission === "unsupported" ||
+              permission === "denied" ||
+              permissionError)
+          )
+            alert(
+              "Browser notifications are unavailable. The reminder will appear inside Wonderland when you open it.",
+            );
+        },
         notif: async () => {
           if (typeof Notification === "undefined")
             return alert("This browser does not support notifications.");
@@ -2984,6 +3157,12 @@
           R();
         },
       };
+      renderGuide();
+      checkReminder();
+      setInterval(checkReminder, 15000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) checkReminder();
+      });
       document
         .querySelectorAll(".f")
         .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
@@ -3017,6 +3196,7 @@
             next.claimedRewards = (next.claimedRewards || []).slice(-50);
             if (!persistLocal(next)) return;
             S = next;
+            ensureHomePreferences();
             revision++;
             dirty = 0;
             try {
@@ -3024,6 +3204,7 @@
             } catch {}
             applyPos();
             badge();
+            renderGuide();
             syncState("Synced " + new Date().toLocaleTimeString());
             if (!document.activeElement.matches("input,textarea")) R();
             if (trimmed) push();

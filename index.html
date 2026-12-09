@@ -37,6 +37,13 @@
         </button>
       </div>
     </header>
+    <section
+      id="guide"
+      class="guide"
+      aria-label="A gentle daily suggestion"
+      aria-live="polite"
+      hidden
+    ></section>
     <svg id="sv" viewBox="0 0 400 600" aria-label="Cozy room: tap furniture">
       <style>
         .f text.lb {
@@ -147,7 +154,7 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        const JS_V = "11";
+        const JS_V = "12";
         for (const src of [
           `js/app.js?v=${JS_V}`,
           `addon.js?v=${JS_V}`,

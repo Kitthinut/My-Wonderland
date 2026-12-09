@@ -17,6 +17,8 @@ Sign in with an email and password to sync your data across devices. No Google s
 
 **Focus timer:** edit the focus/break minutes, save named presets, and get a `notify.mp3` sound, vibration and device notification when a session ends (tap 🔔 once to allow notifications). Put `notify.mp3` in the repository root; the built-in chime plays if the file is unavailable.
 
+**Daily guidance and reminders:** the home screen shows one dismissible suggestion based on an existing open task, today's plan, or an unfinished routine; it never creates or edits entries. Enable a daily check-in time in ⚙ Settings to receive a browser notification (if allowed) or an in-app reminder. The schedule is checked only while Wonderland is open; if the app is closed at the selected time, the reminder may appear when you reopen it later that day. This static, zero-cost app cannot deliver notifications while fully closed.
+
 **Calendar:** the daily schedule lists all 24 hours (12AM–11PM), and each hour has a repeat selector — None / Daily / Weekly / Monthly. Repeating entries show up automatically on matching days and are marked with ♥ on the calendar grid.
 
 **Storage housekeeping:** ⚙ → Storage shows the current data size. Old dated entries (notes, habit ticks, meals, money, plans, journals, wins, etc.) are removed oldest-first before the single Firestore document approaches its ~1 MB limit. You can change the MB threshold and run **Clean now** manually.

@@ -29,11 +29,11 @@ h1,h3,h4,.fl,details summary{font-family:'AthitiThai',"Dancing Script",Mali,"Bru
 body{background:#241d4f;font-size:15px}
 h1{color:#ffe38f;font-size:34px!important}
 h3{font-size:26px!important}h4{font-size:19px!important}.fl,details summary{font-size:16px!important}
-.sheet{border-radius:30px;border-color:#c9b6ff;box-shadow:inset 0 0 0 3px #ffd9ec}
+.sheet{border-radius:22px;border-color:#d8cdf1;box-shadow:0 16px 40px rgba(24,18,55,.24)}
 button{border-radius:999px}button.s{border-radius:12px}
 input,select,textarea{border-color:#c9b6ff}
 header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{background:#ffc94d}
-.card,.tc,.mc{border-color:#e4d9ff}.tc{border-radius:18px}
+.card,.tc,.mc,.hc{border-color:#e4d9ff;border-radius:14px;box-shadow:none}.card,.tc:not(.tq-card),.mc,.hc{padding:10px}.card,.mc{border-width:1px}.tq-card{border-radius:14px;box-shadow:none}
 .ab{background:#f6f1ff;border-color:#c9b6ff}
 .f text.lb{fill:#3a2f7a!important}
 .bar i,.chips button{background:#ffc94d}.chips button.on,button.on{background:var(--r);color:#fff;border-color:var(--r)}
@@ -53,6 +53,9 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .rt-add{margin-top:8px}
 .rt-add input{flex:1}
 .rt-add button{flex:none}
+.guide{border-color:#d8cdf1;box-shadow:0 4px 14px rgba(24,18,55,.18)}
+.guide-reminder{background:#fff8e6;color:#6b55b5}
+.rem-toggle{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:700}
 @media(max-width:700px){.rt{grid-template-columns:1fr}}
 .pt{width:100%;border-collapse:collapse}.pt td,.pt th{border:1px solid var(--p);padding:4px 6px;text-align:left}
 .star{color:#ffb400;letter-spacing:1px}
