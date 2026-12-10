@@ -60,7 +60,7 @@
         visionPics: [],
         ifThen: [],
         statFix: null,
-        period: { cycles: [], len: 28, plen: 5 },
+        period: { cycles: [], len: 28, plen: 5, daily: {} },
         presets: [],
         timer: { f: 25, b: 5 },
         storeLimit: 500,
@@ -741,6 +741,7 @@
       // ---------- calendar
       let cm = new Date(),
         cd = td(),
+        pday = td(),
         calTab = "schedule",
         pediting = null,
         visionBusy = false;
@@ -842,7 +843,15 @@
           nowPhase = pPhase(td(), st),
           legend = ["menstrual", "follicular", "ovulation", "luteal", "predicted"]
             .map((k) => `<span>${PHASES[k].emoji} ${PHASES[k].label}</span>`)
-            .join(" · ");
+            .join(" · "),
+          pd = (S.period.daily && S.period.daily[pday]) || { pain: "", mood: "", emotions: "", stress: "" };
+        // period cycle month grid
+        const y = cm.getFullYear(), m = cm.getMonth(), f = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate();
+        let pgCells = "<i></i>".repeat(f);
+        for (let d = 1; d <= n; d++) {
+          const k = `${y}-${pad(m + 1)}-${pad(d)}`, ph = pPhase(k, st), isToday = k === td();
+          pgCells += `<b class="${isToday ? 'today' : ''}" style="${ph?.key==='menstrual'?'background:#ff9ec7;color:#fff':ph?.key==='ovulation'?'background:#ffe3a3;color:#2b1a22':ph?.key==='predicted'?'background:#ffd6e8;color:#7a1f4e':''}" title="${ph ? ph.label : ''}" onclick="A.day('${k}');A.pdaySet('${k}')">${d}<u>${ph ? ph.emoji : ''}</u></b>`;
+        }
         return `<div class="q-top" style="background:linear-gradient(135deg,#7a1f4e,#b3265e);border-color:#ff9ec7;padding:10px 12px">
           <div class="q-top-row"><b style="font-family:inherit">🌸 Period</b><small>${nowPhase ? `${nowPhase.emoji} ${nowPhase.label}` : "not started"}</small></div>
           <div class="g-bar lt" style="margin-top:6px"><i style="width:${Math.min(100, (st.day / st.avg) * 100)}%;background:#ff9ec7"></i></div>
@@ -850,12 +859,26 @@
           <div class="q-meta" style="color:#ffe3ef;font-size:10px;line-height:1.5">${legend}</div>
           <small style="opacity:.85">Fertile window ${st.fertile[0]} → ${st.fertile[1]} · 🌷 flower = predicted period · 🌸 sakura = your logged days</small>
         </div>
+        <div class="card" style="padding:8px">
+          <div class="row" style="margin:0 0 6px"><button class="s" onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class="s" onclick="A.nav(1)">▶</button></div>
+          <div class="grid">${"SMTWTFS".split("").map((x) => `<small>${x}</small>`).join("")}</div>
+          <div class="grid">${pgCells}</div>
+          <small class="g-sub" style="display:block;margin-top:6px">Tap a day to set it for daily check-in below.</small>
+        </div>
         <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
           <div class="row" style="gap:5px"><input id=pstart-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pstart()">Start</button><input id=pend-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pend()">End</button><button class="g-btn sm" onclick="A.pundo()">↶</button></div>
           <details class="g-more" style="margin-top:6px"><summary>Lengths &amp; details</summary>
             <div class="row" style="gap:5px"><label style="flex:1">Cycle<input id=plen type=number min=15 max=60 value="${st.avg}"></label><label style="flex:1">Period<input id=pplen type=number min=1 max=15 value="${st.plen}"></label><button class="g-btn sm" onclick="A.psetp()">Save</button></div>
             <small class="g-sub">${st.gaps.length ? `Average of ${st.gaps.length} cycle${st.gaps.length == 1 ? "" : "s"}: ${st.gaps.join(", ")} days` : "Log two starts to learn your average."}</small>
           </details>
+        </div>
+        <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
+          <div class="q-title" style="font-size:13px">🧠 Daily check-in (mental section)</div>
+          <div class="row" style="gap:5px"><label style="flex:1">Date<input type=date id=pday-date value="${pday}" onchange="A.pdaySet(this.value)"></label></div>
+          <div class="row" style="gap:5px"><label style="flex:1">Pain (0-10)<select id=pd-pain onchange="A.pdaily(document.getElementById('pday-date').value,'pain',this.value)"><option value="">-</option>${[...Array(11)].map((_,i)=>`<option value="${i}" ${String(pd.pain)===String(i)?'selected':''}>${i}</option>`).join('')}</select></label><label style="flex:1">Stress (0-10)<select id=pd-stress onchange="A.pdaily(document.getElementById('pday-date').value,'stress',this.value)"><option value="">-</option>${[...Array(11)].map((_,i)=>`<option value="${i}" ${String(pd.stress)===String(i)?'selected':''}>${i}</option>`).join('')}</select></label></div>
+          <div class="row" style="gap:5px"><label style="flex:1">Mood<select id=pd-mood onchange="A.pdaily(document.getElementById('pday-date').value,'mood',this.value)"><option value="">-</option><option value="1" ${String(pd.mood)==='1'?'selected':''}>😢 Very low</option><option value="2" ${String(pd.mood)==='2'?'selected':''}>😕 Low</option><option value="3" ${String(pd.mood)==='3'?'selected':''}>😐 Okay</option><option value="4" ${String(pd.mood)==='4'?'selected':''}>🙂 Good</option><option value="5" ${String(pd.mood)==='5'?'selected':''}>😄 Great</option></select></label></div>
+          <label>Emotions<input id=pd-emotions value="${esc(pd.emotions||'')}" placeholder="e.g. anxious, calm, irritable" onchange="A.pdaily(document.getElementById('pday-date').value,'emotions',this.value)"></label>
+          <button class="g-btn sm" style="width:100%;margin-top:6px" onclick="A.pdailyClear(document.getElementById('pday-date').value)">Clear this day</button>
         </div>
         <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
           <div class="q-title" style="font-size:13px">🧾 Cycles <small class="g-sub">${st.cs.length}</small></div>
@@ -897,7 +920,8 @@
         for (let d = 1; d <= n; d++) {
           const k = `${y}-${pad(m + 1)}-${pad(d)}`,
             ph = pPhase(k, pst);
-          g += `<b class="${k == cd ? "on" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
+          const isToday = k === td();
+          g += `<b class="${k == cd ? "on" : ""}${isToday ? " today" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
         }
         const tk = S.tasks.filter((t) => t.pl == cd);
         const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button><button class="${calTab === "vision" ? "on" : ""}" onclick="A.calTab('vision')">✨ Vision board</button></div>`;
@@ -916,8 +940,8 @@
             )
             .join("")}</span></div>` +
           (tk.length
-            ? `<small>Planned tasks: ${tk.map((t) => esc(t.n)).join(", ")}</small>`
-            : "") +
+            ? `<small>Planned tasks: ${tk.map((t) => esc(t.n)).join(", ")} (set times in Tasks → Timeline)</small>`
+            : "<small class=\"g-sub\">Tip: set Plan date + Start/End in Tasks → Timeline (Daily/Weekly/Monthly).</small>") +
           `<div class=pln><div><h5>Today's schedule</h5><table class=sch>${HRS.map((h) => {
             const rp = repFor(h)?.rep || "none";
             return `<tr><td>${hrl(h)}</td><td><input value="${esc(sch[h])}" oninput="A.ps(${h},this.value)" aria-label="${hrl(h)}"><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></td></tr>`;
@@ -1523,11 +1547,13 @@
             : "",
         tcard = (t) => {
           const q = qd(t);
-          return `<div class="tc tq-card tq-task-card" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])} · auto urgency ${eu(t)}/5">⚡${eu(t)}/5</span></div><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div><div class="q-acts tq-acts"><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
-        },
+          const timeLine = t.tstart || t.tend ? `${t.tstart || "?"}–${t.tend || "?"}` : "No time set";
+          return `<div class="tc tq-card tq-task-card" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])} · ${timeLine}">⏱ ${timeLine}</span></div><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div><div class="q-acts tq-acts"><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+        };
         vTimeline = () => {
           const categories = ensureTaskCategories(),
-            all = S.tasks,
+            all = S.tasks.slice().sort((a,b) => (a.tstart||"99:99").localeCompare(b.tstart||"99:99")),
+            doneList = S.doneTasks || [],
             CAT = [
               { g: "♥", c: "#c9647f" },
               { g: "♦", c: "#c99a3f" },
@@ -1535,56 +1561,96 @@
               { g: "♣", c: "#5a9b76" },
             ],
             DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
-            chip = (t) =>
-              `<button class="tq-tl-chip" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b>${t.dl ? '<span class="due">⚑</span>' : ""}</button>`;
-          let buckets = [],
-            title = "";
+            todayStr = td();
+          const isTaskDoneForDay = (task, day) => {
+            // A task is "done" if any done entry matches task id and was completed on that day (or generally completed)
+            return doneList.some(d => (d.task?.id === task.id) && (d.completedDate === day || d.completedDate <= todayStr && (task.pl === day || task.dl === day)));
+          };
+          const taskStatusStyle = (task, day) => {
+            const deadline = task.dl || task.pl || "";
+            // if completed on that day
+            if (doneList.some(d => d.task?.id === task.id && d.completedDate === day)) return 'border-left:3px solid #2e9d5a;background:#eaf7ee';
+            // if deadline passed and not done
+            if (deadline && deadline < todayStr && day <= todayStr) return 'border-left:3px solid #d33;background:#fff1f1';
+            return '';
+          };
+          const chip = (t, day) => {
+            const timeStr = t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "";
+            const done = doneList.some(d => d.task?.id === t.id && d.completedDate === (day||todayStr));
+            const overdue = t.dl && t.dl < todayStr && !doneList.some(d => d.task?.id === t.id);
+            let style = "";
+            if (done) style = "border:2px solid #2e9d5a;background:#eaf7ee";
+            else if (overdue) style = "border:2px solid #d33;background:#fff1f1";
+            return `<button class="tq-tl-chip" style="--qc:${QC[qd(t)]};${style}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}${timeStr ? ' @ ' + esc(timeStr) : ''}"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b>${timeStr ? `<small class="tq-tl-time">${esc(timeStr)}</small>` : ""}${t.dl ? '<span class="due">⚑</span>' : ""}</button>`;
+          };
           if (timelineScale === "day") {
-            title = "Next 7 days";
-            buckets = [...Array(7)].map((_, i) => {
-              const key = ago(-i),
-                d = new Date(key + "T12:00:00");
+            const today = todayStr;
+            const todays = all.filter(t => (t.pl || t.dl) === today);
+            const list = todays.length
+              ? todays.map(t => {
+                  const done = doneList.some(d => d.task?.id === t.id && d.completedDate === today);
+                  const overdue = t.dl && t.dl < today && !done;
+                  const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
+                  return `<div class="card" style="margin:6px 0;padding:8px 10px;${style}"><div class="row" style="margin:0"><b>${esc(t.n)}</b><span class="g-sub">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : `from ${t.tstart}`) : "No time set"}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</span></div><div class="g-sub">${esc(categoryName(t))}${t.no ? " · " + esc(t.no.slice(0,80)) : ""}</div><div class="row" style="margin-top:6px;gap:6px">${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓ Done</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open task</button></div></div>`;
+                }).join("")
+              : `<div class="g-empty"><b>♠</b>No tasks planned for today. Set Plan date to ${today} in a task, or add tasks.</div>`;
+            return `<div class="g-seg tq-tabs"><button class="on">Daily (today)</button><button onclick="A.tscale('week')">Weekly</button><button onclick="A.tscale('month')">Monthly</button></div>
+              <div class="card" style="border-color:#c9b6ff"><b>Today · ${today}</b><div class="g-sub">What time today you’re going to do what. Green = done today, red = overdue (past deadline, not done).</div><button class="g-btn sm" style="margin-top:6px" onclick="A.open('cal');A.day('${today}');A.calTab('schedule')">Open Calendar planner</button></div>
+              ${list}
+              ${todays.length ? `<small class="g-sub">Tip: you can mark done here, or edit details in the task card.</small>` : ""}`;
+          }
+          if (timelineScale === "week") {
+            // start from Sunday of current week
+            const now = new Date();
+            const dow = now.getDay(); // 0 Sun .. 6 Sat
+            const start = new Date(now);
+            start.setDate(now.getDate() - dow); // Sunday
+            const buckets = [...Array(7)].map((_, i) => {
+              const d = new Date(start);
+              d.setDate(start.getDate() + i);
+              const key = td(d);
               return { key, label: DOW[d.getDay()], sub: key.slice(5) };
             });
-          } else if (timelineScale === "week") {
-            title = "Next 8 weeks";
-            buckets = [...Array(8)].map((_, i) => {
-              const start = ago(-i * 7),
-                end = ago(-(i * 7 + 6));
-              return {
-                start,
-                end,
-                label: start.slice(5),
-                sub: "→ " + end.slice(5),
-              };
-            });
-          } else {
-            title = "Next 12 months";
-            const now = new Date();
-            buckets = [...Array(12)].map((_, i) => {
-              const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
-              return {
-                key: td(d).slice(0, 7),
-                label: d.toLocaleString("en", { month: "short" }),
-                sub: String(d.getFullYear()),
-              };
-            });
+            const rows = buckets.map(b => {
+              const dayTasks = all.filter(t => (t.pl || t.dl) === b.key).sort((a,b)=> (a.tstart||"99:99").localeCompare(b.tstart||"99:99"));
+              const items = dayTasks.length ? dayTasks.map(t => {
+                const done = doneList.some(d => d.task?.id === t.id && d.completedDate === b.key);
+                const overdue = t.dl && t.dl < todayStr && b.key <= todayStr && !done;
+                const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
+                return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
+              }).join("") : `<small class="g-sub">No tasks</small>`;
+              const isToday = b.key === todayStr;
+              return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><b>${b.label}${isToday?' (Today)':''}</b><span class="g-sub">${b.sub}</span></div>${items}</div>`;
+            }).join("");
+            return `<div class="g-seg tq-tabs"><button onclick="A.tscale('day')">Daily</button><button class="on">Weekly</button><button onclick="A.tscale('month')">Monthly</button></div>
+              <div class="g-sub" style="margin:6px 0">Week (Sun–Sat). Green = done that day, red = overdue (past deadline, not done). Shows this week (and past days) so you can see if finished.</div>
+              ${rows}`;
           }
-          const inBucket = (t, b) => {
-            const date = t.pl || t.dl;
-            if (!date) return false;
-            if (timelineScale === "day") return date === b.key;
-            if (timelineScale === "week") return date >= b.start && date <= b.end;
-            return date.slice(0, 7) === b.key;
-          };
-          const cols = `120px repeat(${buckets.length}, 108px)`,
-            unscheduled = all.filter((t) => !t.pl && !t.dl);
-          return `<div class="g-seg tq-tabs"><button class="${timelineScale === "day" ? "on" : ""}" onclick="A.tscale('day')">Day · 7 days</button><button class="${timelineScale === "week" ? "on" : ""}" onclick="A.tscale('week')">Week · 8 weeks</button><button class="${timelineScale === "month" ? "on" : ""}" onclick="A.tscale('month')">Month · 12 months</button></div><div class="tq-timeline"><div class="tq-tl-scroll"><div class="tq-tl-head" style="grid-template-columns:${cols}"><div class="tq-tl-corner">${title}</div>${buckets.map((b) => `<div class="tq-tl-date"><b>${b.label}</b><small>${b.sub}</small></div>`).join("")}</div>${categories
-            .map((cat, ci) => {
-              const s = CAT[ci % CAT.length];
-              return `<div class="tq-tl-lane" style="grid-template-columns:${cols}"><div class="tq-tl-cat" style="--qc:${s.c}"><span class="q-suit">${s.g}</span>${esc(cat.name)}</div>${buckets.map((b) => `<div class="tq-tl-cell">${all.filter((t) => t.cat === cat.id && inBucket(t, b)).map(chip).join("")}</div>`).join("")}</div>`;
-            })
-            .join("")}</div></div>${unscheduled.length ? `<div class="tq-tl-unscheduled"><h5>♠ Unscheduled</h5><div class="tq-tl-unsched-chips">${unscheduled.map(chip).join("")}</div></div>` : ""}${all.length ? "" : '<div class="g-empty"><b>♠</b>No tasks yet. Add one in a category notebook.</div>'}`;
+          // monthly
+          const now = new Date();
+          const y = now.getFullYear(), mo = now.getMonth();
+          const daysInMonth = new Date(y, mo + 1, 0).getDate();
+          const buckets = [...Array(daysInMonth)].map((_, i) => {
+            const d = i + 1;
+            const key = `${y}-${pad(mo+1)}-${pad(d)}`;
+            const dow = DOW[new Date(key+"T12:00:00").getDay()];
+            return { key, label: `${dow} ${pad(d)}`, sub: key };
+          });
+          const rows = buckets.map(b => {
+            const dayTasks = all.filter(t => (t.pl || t.dl) === b.key).sort((a,b)=> (a.tstart||"99:99").localeCompare(b.tstart||"99:99"));
+            if (!dayTasks.length) return "";
+            const items = dayTasks.map(t => {
+              const done = doneList.some(d => d.task?.id === t.id && d.completedDate === b.key);
+              const overdue = t.dl && t.dl < todayStr && b.key <= todayStr && !done;
+              const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
+              return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
+            }).join("");
+            const isToday = b.key === todayStr;
+            return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><b>${b.label}${isToday?' (Today)':''}</b><span class="g-sub">${b.sub}</span></div>${items}</div>`;
+          }).join("");
+          return `<div class="g-seg tq-tabs"><button onclick="A.tscale('day')">Daily</button><button onclick="A.tscale('week')">Weekly</button><button class="on">Monthly (${now.toLocaleString('en',{month:'long',year:'numeric'})})</button></div>
+            <div class="g-sub" style="margin:6px 0">This month: days with planned tasks. Green = done that day, red = overdue (past deadline, not done).</div>
+            ${rows || '<div class="g-empty"><b>♠</b>No planned tasks this month.</div>'}`;
         },
         doneCard = (x) =>
           `<div class="tc tq-card tq-done" data-suit="♦"><button class="q-chk" aria-label="Completed task">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.task.n)}</span></div><div class="q-meta"><span>Done ${esc(x.completedDate)}</span><span>+${x.points || 0} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo" aria-label="Undo completed task" onclick="A.tundo('${x.cid}')">↶</button></div></div>`,
@@ -1611,6 +1677,13 @@
             return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${esc(task.n)}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
           }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
           const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${categoryTasks(activeCategory).length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div></div><div class="gal tq-task-list">${categoryTasks(activeCategory).map(tcard).join("")}</div>${categoryTasks(activeCategory).length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
+          // done summary graph
+          const dayCounts = {};
+          done.forEach((x) => { const k = x.completedDate || "Unknown"; dayCounts[k] = (dayCounts[k] || 0) + 1; });
+          const dayKeys = Object.keys(dayCounts).sort().slice(-14);
+          const maxCount = Math.max(1, ...dayKeys.map(k => dayCounts[k]));
+          const graphBars = dayKeys.map(k => `<div class="tq-done-bar" title="${esc(k)}: ${dayCounts[k]}"><div class="tq-done-bar-fill" style="height:${Math.round((dayCounts[k]/maxCount)*60)+8}px"></div><small>${esc(k.slice(5))}</small></div>`).join("");
+          const doneSummary = `<div class="card" style="margin-bottom:10px"><div class="row" style="margin:0 0 6px"><b>Completed (last ${dayKeys.length || 0} days)</b><button class="g-btn sm" onclick="A.toggleDoneExpand()">${window.__doneExpand ? "Hide list" : "Expand list"}</button></div><div class="tq-done-chart">${graphBars || '<small class="g-sub">No completed tasks yet.</small>'}</div><div class="g-sub">Total shown: ${done.length} (most recent first)</div></div>`;
           return (
             `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
             (taskSection == "rewards"
@@ -1631,8 +1704,7 @@
                 (taskPage === "timeline"
                   ? vTimeline()
                   : taskPage === "done"
-                    ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
-                      (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
+                    ? doneSummary + (window.__doneExpand ? `<div class=gal>${done.map(doneCard).join("")}</div>` : `<div class="g-sub">Click "Expand list" to view all completed entries.</div>`) + (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
                     : taskPage === "category"
                       ? notebook
                       : overview))
@@ -2666,12 +2738,18 @@
           );
         },
         tpage: (k) => {
-          taskPage = k;
+          if (k == "timeline") timelineScale = "day";
+          if (k == "tasks") taskPage = "overview";
+          else taskPage = k;
           tx = null;
           R();
         },
         tscale: (k) => {
           timelineScale = k;
+          R();
+        },
+        toggleDoneExpand: () => {
+          window.__doneExpand = !window.__doneExpand;
           R();
         },
         tchip: (i) => {
@@ -2761,35 +2839,42 @@
         tdone: (i) => {
           const t = S.tasks.find((x) => x.id == i);
           if (!t) return;
-          const pt = 10 + t.ef * 5,
-            completedAt = Date.now(),
-            completedDate = td();
-          S.doneTasks = S.doneTasks || [];
-          S.doneTasks.push({
-            cid: id(),
-            task: { ...t },
-            completedAt,
-            completedDate,
-            points: pt,
-          });
-          if (S.doneTasks.length > 50) S.doneTasks.splice(0, S.doneTasks.length - 50);
-          S.pts += pt;
-          xp(pt);
-          S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
-          if (t.rp && t.rp != "none") {
-            const adv = (x) => {
-              const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
-              if (t.rp == "daily") d.setDate(d.getDate() + 1);
-              else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
-              else if (t.rp == "monthly") d.setMonth(d.getMonth() + 1);
-              else d.setDate(d.getDate() + Math.max(1, Math.min(3650, +t.rpi || 1)));
-              return td(d);
-            };
-            if (t.dl) t.dl = adv(t.dl);
-            t.pl = adv(t.pl);
-          } else S.tasks = S.tasks.filter((x) => x.id != i);
-          save();
-          R();
+          const card = document.querySelector(`[data-task="${i}"]`);
+          const finish = () => {
+            const pt = 10 + t.ef * 5,
+              completedAt = Date.now(),
+              completedDate = td();
+            S.doneTasks = S.doneTasks || [];
+            S.doneTasks.push({
+              cid: id(),
+              task: { ...t },
+              completedAt,
+              completedDate,
+              points: pt,
+            });
+            if (S.doneTasks.length > 50) S.doneTasks.splice(0, S.doneTasks.length - 50);
+            S.pts += pt;
+            xp(pt);
+            S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
+            if (t.rp && t.rp != "none") {
+              const adv = (x) => {
+                const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
+                if (t.rp == "daily") d.setDate(d.getDate() + 1);
+                else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
+                else if (t.rp == "monthly") d.setMonth(d.getMonth() + 1);
+                else d.setDate(d.getDate() + Math.max(1, Math.min(3650, +t.rpi || 1)));
+                return td(d);
+              };
+              if (t.dl) t.dl = adv(t.dl);
+              t.pl = adv(t.pl);
+            } else S.tasks = S.tasks.filter((x) => x.id != i);
+            save();
+            R();
+          };
+          if (card) {
+            card.classList.add("tq-collapsing");
+            setTimeout(finish, 220);
+          } else finish();
         },
         tundo: (i) => {
           const x = (S.doneTasks || []).find((d) => d.cid == i);
@@ -2913,8 +2998,9 @@
         pstart: () => {
           const d = v("pstart-date") || td();
           if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return alert("Choose a real start date.");
-          S.period = S.period || { cycles: [], len: 28, plen: 5 };
+          S.period = S.period || { cycles: [], len: 28, plen: 5, daily: {} };
           S.period.cycles = S.period.cycles || [];
+          S.period.daily = S.period.daily || {};
           if (S.period.cycles.some((c) => c.start === d))
             return alert("A period already starts on that date.");
           S.period.cycles.push({ id: id(), start: d, end: "" });
@@ -2975,9 +3061,33 @@
         psetp: () => {
           const a = Math.max(15, Math.min(60, +v("plen") || 28)),
             b = Math.max(1, Math.min(15, +v("pplen") || 5));
-          S.period = S.period || { cycles: [], len: 28, plen: 5 };
+          S.period = S.period || { cycles: [], len: 28, plen: 5, daily: {} };
           S.period.len = a;
           S.period.plen = b;
+          save();
+          R();
+        },
+        pdaySet: (val) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(val || "")) return;
+          pday = val;
+          R();
+        },
+        pdayPick: (val) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(val || "")) return;
+          pday = val;
+          R();
+        },
+        pdaily: (date, field, val) => {
+          S.period = S.period || { cycles: [], len: 28, plen: 5, daily: {} };
+          S.period.daily = S.period.daily || {};
+          const d = (S.period.daily[date] = S.period.daily[date] || {});
+          if (field === "pain" || field === "stress") d[field] = val === "" ? "" : +val;
+          else d[field] = val;
+          save();
+        },
+        pdailyClear: (date) => {
+          if (!S.period || !S.period.daily) return;
+          delete S.period.daily[date];
           save();
           R();
         },
