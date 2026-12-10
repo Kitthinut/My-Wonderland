@@ -810,7 +810,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 
   /* ================= SETTINGS EXTRAS, EXPORT, CLEAN ================= */
   const vLinks = () =>
-    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal and routines. Today's “under budget” habit ticks after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button><button class=s style="margin-top:6px" onclick="LK.arch()">🗄 Download archived history (.json)</button><small>When your data gets too big, the oldest days are saved to a private archive in your account (sign-in needed) before they are removed from the app.</small>`;
+    `<h4>🔗 Habit links</h4><div class=card><label class=fl>Daily spending budget (skips Bills, Groceries, Health, Transport). 0 = off<input id=lkb type=number min=0 value="${S.link.bud}"></label><label class=fl>Focus sessions needed for “Read & study”<input id=lkf type=number min=1 value="${S.link.focus}"></label><button style="width:100%;margin-top:6px" onclick="LK.save()">Save links</button><small>Linked habits tick themselves from your meals, food goals, water, focus timer, money, journal and routines. Today's “under budget” habit ticks after 8 PM.</small></div><button style="width:100%" onclick="LK.export()">⬇ Export all data to Excel</button><button class=s style="margin-top:6px" onclick="LK.export(1)">Export, then clean old data</button><button class=s style="margin-top:6px" onclick="LK.arch()">🗄 Download archived history (.json)</button><small>When your data gets too big, the oldest days are saved to a private archive in your account (sign-in needed) before they are removed from the app.</small><h4>🧹 Data cleanup</h4><div class=card><b>Remove old completed history</b><div class=g-sub>Delete completed tasks and habit check-ins older than six months. Active tasks and habit setup stay.</div><button style="width:100%;margin-top:6px" onclick="LK.cleanSixMonths()">Delete old history</button></div><div class=card><b>Reset trackers</b><div class=g-sub>Download an Excel workbook with a separate tab for each tracker, then clear tracker entries and custom tracker setup. Profile, settings, and vision boards stay.</div><button style="width:100%;margin-top:6px" onclick="LK.resetTrackers()">⬇ Export, then reset trackers</button></div><div class=card><b>Delete everything</b><div class=g-sub>Clear all app data, including vision-board pictures, from this device and Firebase. This cannot be undone.</div><button class=s style="width:100%;margin-top:6px" onclick="LK.deleteAll()">Delete all app data</button></div>`;
   const flat = (o, p) =>
     Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [p + k, x]));
   const lib = () =>
@@ -879,12 +879,17 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       await lib();
       const W = XLSX.utils.book_new(),
         add = (n, r) =>
-          r.length &&
-          XLSX.utils.book_append_sheet(W, XLSX.utils.json_to_sheet(r), n),
-        hn = Object.fromEntries(S.habits.map((h) => [h.id, h.n]));
+          XLSX.utils.book_append_sheet(
+            W,
+            r.length
+              ? XLSX.utils.json_to_sheet(r)
+              : XLSX.utils.aoa_to_sheet([["No entries"]]),
+            n,
+          ),
+        hn = Object.fromEntries((S.habits || []).map((h) => [h.id, h.n]));
       add(
         "Habits",
-        Object.keys(S.hl)
+        Object.keys(S.hl || {})
           .filter((k) => S.hl[k])
           .sort()
           .map((k) => ({
@@ -925,26 +930,58 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       );
       add(
         "Food",
-        S.food.map(({ img, ...x }) => x),
+        (S.food || []).map(({ img, ...x }) => x),
       );
-      add("Money", S.money);
+      add("Money", S.money || []);
+      add(
+        "Tasks",
+        (S.tasks || []).map((task) => ({
+          id: task.id,
+          name: task.n,
+          category: task.cat,
+          notes: task.no,
+          planned: task.pl,
+          deadline: task.dl,
+          start: task.tstart,
+          end: task.tend,
+          repeat: task.rp,
+          effort: task.ef,
+          importance: task.im,
+        })),
+      );
       add(
         "Done tasks",
         (S.doneTasks || []).map((x) => ({
           date: x.completedDate,
-          task: x.task.n,
+          task: x.task?.n || "",
           points: x.points,
+          details: JSON.stringify(x.task || {}),
         })),
       );
       add(
+        "Habit setup",
+        (S.habits || []).map((habit) => ({ id: habit.id, name: habit.n })),
+      );
+      add(
+        "Gym quests",
+        (S.gym?.quests || []).map((quest) => ({
+          id: quest.id,
+          title: quest.title,
+          detail: quest.detail,
+          doneDates: JSON.stringify(quest.doneDates || {}),
+          skippedDates: JSON.stringify(quest.skippedDates || {}),
+        })),
+      );
+      add("Gym logs", S.gym?.recentLogs || []);
+      add(
         "Water",
-        Object.entries(S.water)
+        Object.entries(S.water || {})
           .sort()
           .map(([date, glasses]) => ({ date, glasses })),
       );
       add(
         "Focus",
-        Object.entries(S.focus)
+        Object.entries(S.focus || {})
           .sort()
           .map(([date, sessions]) => ({ date, sessions })),
       );
@@ -952,16 +989,59 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       add("Lessons", S.lg.lessons);
       add(
         "Detox",
-        S.det.map(({ img, tg, ...x }) => ({ ...x, tags: tg.join(", ") })),
+        (S.det || []).map(({ img, tg = [], ...x }) => ({ ...x, tags: tg.join(", ") })),
       );
+      add(
+        "Routines",
+        ["m", "n", "o"].flatMap((key) =>
+          (S.rt?.[key] || []).map((item) => ({
+            section: key,
+            id: item.id,
+            text: item.t,
+          })),
+        ),
+      );
+      add(
+        "Routine ticks",
+        Object.entries(S.rtl || {}).map(([key, checked]) => ({
+          date: key.slice(0, 10),
+          routine: key.slice(10),
+          checked: !!checked,
+        })),
+      );
+      add("Rewards", S.rewards || []);
+      add("Reward claims", S.claimedRewards || []);
+      add(
+        "TV",
+        (S.tv || []).map(({ img, ...item }) => item),
+      );
+      add("Music", S.radio || []);
+      add("Calendar repeats", S.calRep || []);
+      add("Period cycles", S.period?.cycles || []);
+      add(
+        "Period daily",
+        Object.entries(S.period?.daily || {}).map(([date, info]) => ({
+          date,
+          details: JSON.stringify(info),
+        })),
+      );
+      const visionRows = (mode) =>
+        Object.entries(S.visionBoards?.[mode] || {}).flatMap(
+          ([period, pictures]) =>
+            (pictures || []).map((picture, index) => ({
+              period,
+              slot: index + 1,
+              label: picture.label,
+              hasPicture: !!picture.src,
+            })),
+        );
+      add("Vision monthly", visionRows("monthly"));
+      add("Vision yearly", visionRows("yearly"));
       XLSX.writeFile(W, `wonderland-${td()}.xlsx`);
-    } catch {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(
-        new Blob([JSON.stringify(S)], { type: "application/json" }),
-      );
-      a.download = `wonderland-${td()}.json`;
-      a.click();
+    } catch (error) {
+      console.error("Excel export failed:", error);
+      alert(`Could not create the Excel export: ${error.message}`);
+      return false;
     }
     if (clean) {
       const before = bytes(),
@@ -972,7 +1052,113 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         `Exported, then removed ${n} old entries.\nData size: ${(before / 1024).toFixed(0)} KB → ${(bytes() / 1024).toFixed(0)} KB.`,
       );
     }
+    return true;
   }
+  const monthsBefore = (months) => {
+    const date = new Date(),
+      day = date.getDate();
+    date.setDate(1);
+    date.setMonth(date.getMonth() - months);
+    date.setDate(
+      Math.min(day, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()),
+    );
+    return td(date);
+  };
+  const filterArchivedHistory = (data, cutoff) => {
+    let removed = 0;
+    if (data.hl && !Array.isArray(data.hl)) {
+      Object.keys(data.hl).forEach((key) => {
+        if (key.slice(0, 10) < cutoff) {
+          delete data.hl[key];
+          removed++;
+        }
+      });
+      if (!Object.keys(data.hl).length) delete data.hl;
+    }
+    if (Array.isArray(data.doneTasks)) {
+      const before = data.doneTasks.length;
+      data.doneTasks = data.doneTasks.filter(
+        (task) => !task.completedDate || task.completedDate >= cutoff,
+      );
+      removed += before - data.doneTasks.length;
+      if (!data.doneTasks.length) delete data.doneTasks;
+    }
+    if (data.tdn && !Array.isArray(data.tdn)) {
+      Object.keys(data.tdn).forEach((date) => {
+        if (date < cutoff) delete data.tdn[date];
+      });
+      if (!Object.keys(data.tdn).length) delete data.tdn;
+    }
+    return removed;
+  };
+  const clearPendingArchive = (targetUid, cutoff = null) => {
+    if (!targetUid) return;
+    const queueKey = KEY + "_arch",
+      queue = JSON.parse(localStorage[queueKey] || "[]");
+    if (!Array.isArray(queue))
+      throw new Error("The pending archive queue is not valid.");
+    const kept = [];
+    queue.forEach((item) => {
+      if (item.uid !== targetUid) {
+        kept.push(item);
+        return;
+      }
+      if (cutoff) {
+        filterArchivedHistory(item.a || {}, cutoff);
+        if (Object.keys(item.a || {}).length) kept.push(item);
+      }
+    });
+    localStorage[queueKey] = JSON.stringify(kept);
+  };
+  const clearCloudArchive = async (targetUid) => {
+    if (!targetUid || !fb) return;
+    const snapshot = await fb.s.getDocs(
+      fb.s.collection(fb.db, "users", targetUid, "archive"),
+    );
+    for (let i = 0; i < snapshot.docs.length; i += 400) {
+      const batch = fb.s.writeBatch(fb.db);
+      snapshot.docs
+        .slice(i, i + 400)
+        .forEach((document) => batch.delete(document.ref));
+      await batch.commit();
+    }
+  };
+  const cleanCloudArchiveHistory = async (targetUid, cutoff) => {
+    if (!targetUid || !fb) return 0;
+    const snapshot = await fb.s.getDocs(
+      fb.s.collection(fb.db, "users", targetUid, "archive"),
+    );
+    let removed = 0;
+    for (const document of snapshot.docs) {
+      const record = document.data();
+      let data;
+      try {
+        data = JSON.parse(record.json || "{}");
+      } catch (error) {
+        throw new Error(`Could not read archived data ${document.id}: ${error.message}`);
+      }
+      const count = filterArchivedHistory(data, cutoff);
+      if (!count) continue;
+      removed += count;
+      if (Object.keys(data).length)
+        await fb.s.setDoc(document.ref, {
+          ...record,
+          json: JSON.stringify(data),
+        });
+      else await fb.s.deleteDoc(document.ref);
+    }
+    return removed;
+  };
+  const saveReset = async () => {
+    save();
+    R();
+    if (!persistLocal()) return false;
+    if (!uid || !fb) return true;
+    clearTimeout(tm);
+    return push();
+  };
+  const blankState = () => JSON.parse(JSON.stringify(D));
+  const accountArchiveUid = () => uid || S.uid || null;
   let dis = 0;
   window.LK = {
     arch: async () => {
@@ -1004,6 +1190,139 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       R();
     },
     export: exportX,
+    cleanSixMonths: async () => {
+      const cutoff = monthsBefore(6);
+      if (
+        !confirm(
+          `Delete completed-task records and habit check-ins before ${cutoff}? Active tasks and habit setup will stay.`,
+        )
+      )
+        return;
+      const targetUid = uid,
+        ownerUid = accountArchiveUid();
+      try {
+        clearPendingArchive(ownerUid, cutoff);
+        const archivedRemoved = await cleanCloudArchiveHistory(
+          targetUid,
+          cutoff,
+        );
+        const oldTasks = (S.doneTasks || []).filter(
+            (task) =>
+              task.completedDate && task.completedDate < cutoff,
+          ).length,
+          oldHabits = Object.keys(S.hl || {}).filter(
+            (key) => key.slice(0, 10) < cutoff,
+          );
+        S.doneTasks = (S.doneTasks || []).filter(
+          (task) =>
+            !task.completedDate || task.completedDate >= cutoff,
+        );
+        oldHabits.forEach((key) => delete S.hl[key]);
+        Object.keys(S.tdn || {}).forEach((date) => {
+          if (date < cutoff) delete S.tdn[date];
+        });
+        save();
+        R();
+        if (targetUid && fb) {
+          clearTimeout(tm);
+          if (!(await push()))
+            throw new Error("The changes could not be synced to Firebase.");
+        }
+        alert(
+          `Removed ${oldTasks} completed task records and ${oldHabits.length} habit check-ins older than six months.${archivedRemoved ? ` Also removed ${archivedRemoved} archived copies.` : ""}`,
+        );
+      } catch (error) {
+        console.error("Old history cleanup failed:", error);
+        alert(`Could not finish deleting old history: ${error.message}`);
+      }
+    },
+    resetTrackers: async () => {
+      if (
+        !confirm(
+          "Export all tracker data to Excel, then reset trackers and their history? Profile, settings, and all vision boards will be kept.",
+        )
+      )
+        return;
+      if (!(await exportX(false))) return;
+      const targetUid = uid,
+        ownerUid = accountArchiveUid();
+      try {
+        clearPendingArchive(ownerUid);
+        await clearCloudArchive(targetUid);
+        ensureVisionBoards();
+        const settings = JSON.parse(
+          JSON.stringify({
+            prof: S.prof,
+            pos: S.pos,
+            size: S.size,
+            labelPos: S.labelPos,
+            labelFont: S.labelFont,
+            labelHide: S.labelHide,
+            guide: S.guide,
+            reminder: S.reminder,
+            goals: S.goals,
+            timer: S.timer,
+            storeLimit: S.storeLimit,
+            link: S.link,
+            period: {
+              len: S.period?.len || 28,
+              plen: S.period?.plen || 5,
+              cycles: [],
+              daily: {},
+            },
+            visionBoards: S.visionBoards,
+          }),
+        );
+        S = { ...blankState(), ...settings };
+        if (ownerUid) S.uid = ownerUid;
+        S.t = Date.now();
+        window.guard();
+        if (!(await saveReset()) && targetUid && fb)
+          throw new Error("The reset could not be synced to Firebase.");
+        alert(
+          ownerUid && !targetUid
+            ? "Tracker data was exported and reset locally. Sign in to remove any archived cloud copies. Vision boards were kept."
+            : "Tracker data was exported and reset. Vision boards were kept.",
+        );
+      } catch (error) {
+        console.error("Tracker reset failed:", error);
+        alert(
+          `Tracker reset could not be completed: ${error.message}. Your Excel export was already created.`,
+        );
+      }
+    },
+    deleteAll: async () => {
+      if (
+        !confirm(
+          "Permanently delete all app data, including vision-board pictures, from this device and Firebase? This cannot be undone.",
+        )
+      )
+        return;
+      const targetUid = uid;
+      try {
+        clearPendingArchive(targetUid || S.uid || null);
+        S = blankState();
+        if (targetUid) S.uid = targetUid;
+        S.t = Date.now();
+        visionBoardsDirty = true;
+        S.visionBoardsPending = true;
+        window.guard();
+        if (!(await saveReset()) && targetUid && fb)
+          throw new Error("The cleared data could not be synced to Firebase.");
+        await clearCloudArchive(targetUid);
+        localStorage.removeItem(KEY + "_guest");
+        alert(
+          targetUid && fb
+            ? "All app data and archived records were deleted from this device and Firebase."
+            : "All app data was deleted from this device. Sign in and repeat this action to delete any Firebase data.",
+        );
+      } catch (error) {
+        console.error("Full data deletion failed:", error);
+        alert(
+          `Local app data was cleared, but cloud deletion may be incomplete: ${error.message}`,
+        );
+      }
+    },
     dis: () => {
       dis = 1;
       banner();

@@ -17,15 +17,17 @@ Sign in with an email and password to sync your data across devices. No Google s
 
 **Focus timer:** edit the focus/break minutes, save named presets, and get a `notify.mp3` sound, vibration and device notification when a session ends (tap 🔔 once to allow notifications). Put `notify.mp3` in the repository root; the built-in chime plays if the file is unavailable.
 
-**Daily guidance and reminders:** the home screen shows one dismissible suggestion based on an existing open task, today's plan, or an unfinished routine; it never creates or edits entries. Enable a daily check-in time in ⚙ Settings to receive a browser notification (if allowed) or an in-app reminder. The schedule is checked only while Wonderland is open; if the app is closed at the selected time, the reminder may appear when you reopen it later that day. This static, zero-cost app cannot deliver notifications while fully closed.
+**Daily guidance and reminders:** the home screen shows one dismissible suggestion based on an existing open task, today's plan, or an unfinished routine; the 🧭 button beside stats opens the recommended furniture and why it was chosen. It never creates or edits entries. Enable a daily check-in time in ⚙ Settings to receive a browser notification (if allowed) or an in-app reminder. The schedule is checked only while Wonderland is open; if the app is closed at the selected time, the reminder may appear when you reopen it later that day. This static, zero-cost app cannot deliver notifications while fully closed.
 
-**Calendar:** the daily schedule lists all 24 hours (12AM–11PM), and each hour has a repeat selector — None / Daily / Weekly / Monthly. Repeating entries show up automatically on matching days and are marked with ♥ on the calendar grid. The **✨ Vision board** tab stores up to 10 compressed pictures with your other synced app data.
+**Calendar:** the daily schedule lists all 24 hours (12AM–11PM), and each hour has a repeat selector — None / Daily / Weekly / Monthly. Repeating entries show up automatically on matching days and are marked with ♥ on the calendar grid. The **✨ Vision board** has separate monthly and yearly tabs, each with 10 picture slots. Boards sync to a signed-in Firebase account in a separate `visionBoards` subcollection.
 
-**Storage housekeeping:** ⚙ → Storage shows the current data size. Old dated entries (notes, habit ticks, meals, money, plans, journals, wins, etc.) are removed oldest-first before the single Firestore document approaches its ~1 MB limit. You can change the MB threshold and run **Clean now** manually.
+**Storage housekeeping:** ⚙ → Storage shows the current data size. Old dated entries (notes, habit ticks, meals, money, plans, journals, wins, etc.) are removed oldest-first before the single Firestore document approaches its ~1 MB limit. You can change the MB threshold and run **Clean now** manually. Vision-board pictures are stored separately per month/year and are retained during ordinary cleanup and tracker resets.
 
 **Project structure:** `index.html` loads its styles from `css/style.css`, core behavior from `js/app.js`, and the room’s separate SVG furniture fragments from `furnitures/*.html`. Keep the furniture filenames in sync with the loader in `index.html`. The furniture panels remain data-driven in `js/app.js`.
 
-**Add-on (`addon.js`):** the page loads this after `js/app.js`; it replaces the theme with pastel purple (non-cursive text uses Athiti for English and Thai; cursive headings keep Dancing Script with Thai glyphs from Athiti), adds the Routine tree with optional notes and no per-item fixed times, plus Phone-detox broom furniture — drop `assets/tree.png` and `assets/broom.png` in to replace their drawn versions, as with the other furniture, merges the two journals into **Journal**, renames the manifest corner to **Logs**, adds self-ticking habits and habit links, and adds **⬇ Export all data to Excel** plus a storage warning banner. The priority table can be reordered manually or sorted by priority. `js/gym.js` then adds the Gym Room: swipe left or use **◀ Gym Room** to enter it, and swipe right or use **Main Room ▶** to return. The gym has its own fridge and shares the habits board; its art is in `assets/gym.png`, `assets/gym_tv.png`, and `assets/treadmil.png`. Keep `sw.js` and all files in `css/`, `js/`, and `furnitures/` together for offline use.
+**Add-on (`addon.js`):** the page loads this after `js/app.js`; it replaces the theme with pastel purple (non-cursive text uses Athiti for English and Thai; cursive headings keep Dancing Script with Thai glyphs from Athiti), adds the Routine tree with optional notes and no per-item fixed times, plus Phone-detox broom furniture — drop `assets/tree.png` and `assets/broom.png` in to replace their drawn versions, as with the other furniture, merges the two journals into **Journal**, renames the manifest corner to **Logs**, adds self-ticking habits and habit links, and adds **⬇ Export all data to Excel**, three settings data-cleanup actions, and a storage warning banner. The tracker reset exports separate workbook tabs before clearing tracker data; full deletion also clears vision boards and archived Firebase data. The priority table can be reordered manually or sorted by priority. `js/gym.js` then adds the Gym Room: swipe left or use **◀ Gym Room** to enter it, and swipe right or use **Main Room ▶** to return. The gym has its own fridge and shares the habits board; its art is in `assets/gym.png`, `assets/gym_tv.png`, and `assets/treadmil.png`. Keep `sw.js` and all files in `css/`, `js/`, and `furnitures/` together for offline use.
+
+**Data management:** Settings can delete completed-task records and habit check-ins older than six months; export each tracker to a separate Excel tab before resetting tracker entries and setup; or delete all app data, including vision boards. Ordinary cleanup and tracker resets preserve monthly/yearly boards. Full deletion requires Firebase sign-in to remove the matching cloud data.
 
 **Arrange mode:** tap ⚙ → Start arranging in either room. The arrange panel is a movable popup — drag its "🛋 Arrange" header anywhere so it doesn't cover where you want to place things. Tap a furniture to select it. Drag to move; use the editor panel to change its width/height (W/H), toggle the 🔗 lock to keep the aspect ratio, or reset to 1:1. Labels can be nudged with the arrows, resized with A−/A+, given a font, hidden, or reset. Layer order is managed independently per room. All changes save and sync.
 
@@ -63,6 +65,12 @@ service cloud.firestore {
   match /databases/{db}/documents {
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+      match /archive/{archiveId} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+      match /visionBoards/{boardId} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
     }
   }
 }
@@ -92,7 +100,7 @@ Stay signed in to Google in your browser so the calendar opens on the right acco
 ## 5. How data flows
 | Furniture | Stored in | Notes |
 |---|---|---|
-| Everything except Google Calendar | Firestore `users/{uid}` + local cache | Planner, water, journals, manifest entries — all work offline and sync when online |
+| Everything except Google Calendar | Firestore `users/{uid}` + local cache; vision boards in `users/{uid}/visionBoards/{mode_period}` | Planner, water, journals and tracker data work offline and sync when online; monthly/yearly board pictures sync separately |
 | Google Calendar | Your Google Calendar | Plain links — no token or API in the app |
 | TV / Radio | YouTube / YouTube Music links | Only your saved titles/playlists are stored |
 | Room layout, level/XP | Firestore `users/{uid}` | Arrange mode saves positions |

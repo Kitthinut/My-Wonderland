@@ -57,7 +57,8 @@
         guide: { dismissedDate: "" },
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
-        visionPics: [],
+        visionBoards: { monthly: {}, yearly: {} },
+        visionBoardsPending: false,
         ifThen: [],
         statFix: null,
         period: { cycles: [], len: 28, plen: 5, daily: {} },
@@ -78,6 +79,8 @@
         dirty = 0,
         revision = 0,
         unsub = null,
+        visionBoardsDirty =
+          !!S.visionBoardsPending || Array.isArray(S.visionPics),
         syncMsg = "";
       const ensureHomePreferences = () => {
         S.guide = { ...D.guide, ...(S.guide || {}) };
@@ -102,6 +105,83 @@
             );
           return o;
         },
+        visionBoardEntries = (boards) => {
+          const entries = [];
+          ["monthly", "yearly"].forEach((mode) => {
+            Object.entries(boards?.[mode] || {}).forEach(([period, pictures]) => {
+              const validPeriod =
+                mode === "monthly"
+                  ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period)
+                  : /^\d{4}$/.test(period);
+              if (!validPeriod || !Array.isArray(pictures)) return;
+              if (
+                !pictures.some(
+                  (picture, index) =>
+                    picture?.src ||
+                    (picture?.label && picture.label !== VISION_LABELS[index]),
+                )
+              )
+                return;
+              entries.push({
+                id: `${mode}_${period}`,
+                data: {
+                  mode,
+                  period,
+                  pictures: clean(pictures),
+                },
+              });
+            });
+          });
+          return entries;
+        },
+        readVisionBoards = async (targetUid) => {
+          const snapshot = await fb.s.getDocs(
+              fb.s.collection(fb.db, "users", targetUid, "visionBoards"),
+            ),
+            boards = { monthly: {}, yearly: {} };
+          snapshot.docs.forEach((doc) => {
+            const data = doc.data();
+            if (
+              (data.mode === "monthly" &&
+                /^\d{4}-(0[1-9]|1[0-2])$/.test(data.period)) ||
+              (data.mode === "yearly" && /^\d{4}$/.test(data.period))
+            )
+              boards[data.mode][data.period] = Array.isArray(data.pictures)
+                ? data.pictures
+                : [];
+          });
+          return boards;
+        },
+        syncVisionBoards = async (targetUid, boards) => {
+          const collection = fb.s.collection(
+              fb.db,
+              "users",
+              targetUid,
+              "visionBoards",
+            ),
+            snapshot = await fb.s.getDocs(collection),
+            entries = new Map(
+              visionBoardEntries(boards).map((entry) => [entry.id, entry.data]),
+            ),
+            writes = [];
+          snapshot.docs.forEach((doc) => {
+            const data = entries.get(doc.id);
+            if (data) {
+              writes.push(fb.s.setDoc(doc.ref, data));
+              entries.delete(doc.id);
+            } else writes.push(fb.s.deleteDoc(doc.ref));
+          });
+          entries.forEach((data, id) => {
+            writes.push(
+              fb.s.setDoc(
+                fb.s.doc(fb.db, "users", targetUid, "visionBoards", id),
+                data,
+              ),
+            );
+          });
+          for (let i = 0; i < writes.length; i += 20)
+            await Promise.all(writes.slice(i, i + 20));
+        },
         syncState = (m) => {
           syncMsg = m;
           const e = $("#syncst");
@@ -109,24 +189,39 @@
         },
         push = () => {
           if (!uid || !fb) return Promise.resolve(false);
+          if (Array.isArray(S.visionPics)) ensureVisionBoards();
           const removed = prune();
           if (removed) {
             revision++;
             if (!persistLocal()) return Promise.resolve(false);
           }
-          if (bytes() > limitBytes()) {
+          const cloudState = { ...S, uid };
+          delete cloudState.visionBoards;
+          delete cloudState.visionBoardsPending;
+          delete cloudState.visionPics;
+          const snapshot = clean(cloudState),
+            boardSnapshot = visionBoardsDirty
+              ? clean(S.visionBoards || { monthly: {}, yearly: {} })
+              : null;
+          if (new Blob([JSON.stringify(snapshot)]).size > limitBytes()) {
             syncState("Sync blocked: data is too large; local data is kept.");
             return Promise.resolve(false);
           }
           const pushedUid = uid,
             pushedRevision = revision,
-            snapshot = clean({ ...S, uid });
+            syncBoards = visionBoardsDirty;
           syncState("Syncing…");
           return fb.s
             .setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot)
             .then(async () => {
+              if (syncBoards) await syncVisionBoards(pushedUid, boardSnapshot);
               if (uid !== pushedUid) return true;
               if (revision !== pushedRevision) return push();
+              if (syncBoards) {
+                visionBoardsDirty = false;
+                S.visionBoardsPending = false;
+                persistLocal();
+              }
               dirty = 0;
               const archiveSynced = await flushArchive();
               if (uid !== pushedUid) return true;
@@ -214,9 +309,16 @@
         };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
+        remoteBytes = () => {
+          const state = { ...S };
+          delete state.visionBoards;
+          delete state.visionBoardsPending;
+          delete state.visionPics;
+          return new Blob([JSON.stringify(state)]).size;
+        },
         limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
         prune = (target = limitBytes()) => {
-          if (!uid || bytes() <= target) return 0;
+          if (!uid || remoteBytes() <= target) return 0;
           const items = [],
             collectDict = (o, sec, keep = 7) => {
               if (!o) return;
@@ -270,7 +372,7 @@
           let n = 0;
           const gone = [];
           for (const it of items) {
-            if (bytes() <= target) break;
+            if (remoteBytes() <= target) break;
             gone.push(it);
             it.del();
             n++;
@@ -353,6 +455,16 @@
           action: "task",
           actionLabel: "Browse tasks",
         };
+      };
+      const vGuide = () => {
+        const suggestion = guideSuggestion(),
+          places = {
+            task: { icon: "💻", label: "Tasks desk" },
+            cal: { icon: "🗓", label: "Calendar" },
+            tree: { icon: "🌳", label: "Routine tree" },
+          },
+          place = places[suggestion.action] || places.task;
+        return `<div class="card"><small class="g-sub">A gentle recommendation based on what you have saved</small><h4 style="margin:6px 0">${place.icon} Open the ${place.label}</h4><b>${esc(suggestion.title)}</b><p class="g-sub">${esc(suggestion.detail)}</p><button style="width:100%" onclick="A.open('${suggestion.action}')">${esc(suggestion.actionLabel)}</button></div>`;
       };
       function renderGuide() {
         const panel = $("#guide");
@@ -746,7 +858,10 @@
         pday = td(),
         calTab = "schedule",
         pediting = null,
-        visionBusy = false;
+        visionBusy = false,
+        visionBoardMode = "monthly",
+        visionMonth = td().slice(0, 7),
+        visionYear = String(new Date().getFullYear());
       const hrl = (h) => {
         const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
         return `${f(h)} – ${f(h + 1)}`;
@@ -964,9 +1079,31 @@
         "Relationship",
         "Discipline",
       ];
-      const ensureVisionPics = () => {
-        if (!Array.isArray(S.visionPics)) S.visionPics = [];
-        const current = S.visionPics;
+      const ensureVisionBoards = (state = S) => {
+        if (!state.visionBoards || typeof state.visionBoards !== "object")
+          state.visionBoards = { monthly: {}, yearly: {} };
+        state.visionBoards.monthly ||= {};
+        state.visionBoards.yearly ||= {};
+        if (Array.isArray(state.visionPics)) {
+          const month = td().slice(0, 7);
+          if (!state.visionBoards.monthly[month]?.length)
+            state.visionBoards.monthly[month] = state.visionPics;
+          delete state.visionPics;
+          if (state === S) {
+            visionBoardsDirty = true;
+            state.visionBoardsPending = true;
+          }
+        }
+        return state.visionBoards;
+      };
+      const ensureVisionPics = (
+        mode = visionBoardMode,
+        period = mode === "monthly" ? visionMonth : visionYear,
+      ) => {
+        const boards = ensureVisionBoards(),
+          shelf = boards[mode];
+        if (!Array.isArray(shelf[period])) shelf[period] = [];
+        const current = shelf[period];
         const slots = VISION_LABELS.map((label, i) => {
           const item = current[i];
           if (!item || typeof item !== "object")
@@ -977,8 +1114,8 @@
             src: item.src || "",
           };
         });
-        if (JSON.stringify(slots) !== JSON.stringify(current)) S.visionPics = slots;
-        return S.visionPics;
+        if (JSON.stringify(slots) !== JSON.stringify(current)) shelf[period] = slots;
+        return shelf[period];
       };
       const ensureIfThen = () => {
         if (!Array.isArray(S.ifThen)) S.ifThen = [];
@@ -990,10 +1127,26 @@
         habitTab = "habits",
         dc = null,
         deleteConfirmTimer = null;
+      const visionConfirmKey = (i) =>
+        `vision:${visionBoardMode}:${visionBoardMode === "monthly" ? visionMonth : visionYear}:${i}`;
       const vVisionBoard = () => {
-        const pictures = ensureVisionPics(),
-          filled = pictures.filter((picture) => picture.src).length;
-        return `<section class="vision-board"><div class="vision-head"><div><b>✨ Your vision board</b><small>Tap a photo to add or replace it. Rename each label on its torn paper.</small></div><span>${filled}/10</span></div><div class="vision-grid">${pictures.map((pic, i) => `<figure class="vision-slot"><label class="vision-pic" aria-label="Picture for ${esc(pic.label)}">${pic.src ? `<img src="${pic.src}" alt="${esc(pic.label)} vision picture">` : `<span class="vision-placeholder"><b>＋</b>Add photo</span>`}<input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label><figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === "vision:" + i ? "?" : "×"}</button>` : ""}</figure>`).join("")}</div></section>`;
+        const isMonthly = visionBoardMode === "monthly",
+          period = isMonthly ? visionMonth : visionYear,
+          pictures = ensureVisionPics(visionBoardMode, period),
+          filled = pictures.filter((picture) => picture.src).length,
+          heading = isMonthly
+            ? new Date(`${period}-01T12:00:00`).toLocaleString("en", {
+                month: "long",
+                year: "numeric",
+              })
+            : period,
+          slots = pictures
+            .map(
+              (pic, i) =>
+                `<figure class="vision-slot"><label class="vision-pic" aria-label="Picture for ${esc(pic.label)}">${pic.src ? `<img src="${pic.src}" alt="${esc(pic.label)} vision picture">` : `<span class="vision-placeholder"><b>＋</b>Add photo</span>`}<input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label><figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`,
+            )
+            .join("");
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Pictures sync with your Firebase account. Each month and year has its own 10 slots.</small></div><span>${filled}/10</span></div><div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -2290,6 +2443,7 @@
             : {
                 set: () => show("⚙ Settings", vSet),
                 stats: () => show("📊 Your stats", vStats),
+              guide: () => show("🧭 Daily guidance", vGuide),
                 timer: () => show("⏱ Focus timer", vTimer),
                 mani: () => {
                   md = td();
@@ -2486,6 +2640,8 @@
           im.src = URL.createObjectURL(f);
         },
         vpicSlot: async (input, i) => {
+          const mode = visionBoardMode,
+            period = mode === "monthly" ? visionMonth : visionYear;
           const file = input.files && input.files[0];
           input.value = "";
           if (!file) return;
@@ -2504,7 +2660,7 @@
                 try {
                   const scale = Math.min(
                       1,
-                      720 / Math.max(image.naturalWidth, image.naturalHeight),
+                      480 / Math.max(image.naturalWidth, image.naturalHeight),
                     ),
                     canvas = document.createElement("canvas");
                   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -2512,7 +2668,7 @@
                   const context = canvas.getContext("2d");
                   if (!context) throw new Error("Could not prepare this picture.");
                   context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                  resolve(canvas.toDataURL("image/jpeg", 0.7));
+                  resolve(canvas.toDataURL("image/jpeg", 0.58));
                 } catch (error) {
                   reject(error);
                 }
@@ -2523,9 +2679,11 @@
               };
               image.src = url;
             });
-            const slot = ensureVisionPics()[i];
+            const slot = ensureVisionPics(mode, period)[i];
             if (slot) {
               slot.src = src;
+              visionBoardsDirty = true;
+              S.visionBoardsPending = true;
               save();
             }
           } catch (error) {
@@ -2540,16 +2698,33 @@
           const slot = ensureVisionPics()[i];
           if (!slot) return;
           slot.label = x.trim() || VISION_LABELS[i] || "Vision";
+          visionBoardsDirty = true;
+          S.visionBoardsPending = true;
           save();
           R();
         },
         vpicSlotDel: (i) => {
-          if (!sure("vision:" + i)) return;
+          if (!sure(visionConfirmKey(i))) return;
           const slot = ensureVisionPics()[i];
           if (slot) {
             slot.src = "";
+            visionBoardsDirty = true;
+            S.visionBoardsPending = true;
             save();
           }
+          R();
+        },
+        vboardMode: (mode) => {
+          if (mode !== "monthly" && mode !== "yearly") return;
+          visionBoardMode = mode;
+          R();
+        },
+        vboardShift: (delta) => {
+          if (visionBoardMode === "monthly") {
+            const date = new Date(`${visionMonth}-01T12:00:00`);
+            date.setMonth(date.getMonth() + delta);
+            visionMonth = td(date).slice(0, 7);
+          } else visionYear = String(+visionYear + delta);
           R();
         },
         fadd: () => {
@@ -3713,16 +3888,40 @@
             app = a.initializeApp(FB);
           fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
           // Replace local state with the cloud copy for this account.
-          const adopt = (r) => {
+          const adopt = async (r) => {
             const next = { ...D, ...r, uid };
             const trimmed =
               (next.doneTasks || []).length > 50 ||
               (next.claimedRewards || []).length > 50;
             next.doneTasks = (next.doneTasks || []).slice(-50);
             next.claimedRewards = (next.claimedRewards || []).slice(-50);
+            const rootHasVision =
+              visionBoardEntries(next.visionBoards).length > 0 ||
+              (Array.isArray(next.visionPics) &&
+                next.visionPics.some((picture) => picture?.src));
+            let cloudBoards = null,
+              visionLoadError = null;
+            try {
+              cloudBoards = await readVisionBoards(uid);
+            } catch (e) {
+              visionLoadError = e;
+              console.error("Firebase vision boards could not be loaded:", e);
+              syncState("Vision board sync failed: " + e.message);
+            }
+            const hasCloudVision =
+              cloudBoards && visionBoardEntries(cloudBoards).length > 0;
+            if (hasCloudVision) {
+              next.visionBoards = cloudBoards;
+              delete next.visionPics;
+            } else ensureVisionBoards(next);
+            const boardsNeedSync =
+              !!visionLoadError ||
+              (!!cloudBoards && !hasCloudVision && rootHasVision);
+            next.visionBoardsPending = boardsNeedSync;
             if (!persistLocal(next)) return;
             S = next;
             collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
+            visionBoardsDirty = boardsNeedSync;
             ensureHomePreferences();
             revision++;
             dirty = 0;
@@ -3732,9 +3931,18 @@
             applyPos();
             badge();
             renderGuide();
-            syncState("Synced " + new Date().toLocaleTimeString());
+            syncState(
+              visionLoadError
+                ? "Vision board sync failed: " + visionLoadError.message
+                : "Synced " + new Date().toLocaleTimeString(),
+            );
             if (!document.activeElement.matches("input,textarea")) R();
             if (trimmed) push();
+            else if (visionBoardsDirty) {
+              dirty = 1;
+              clearTimeout(tm);
+              tm = setTimeout(push, 600);
+            }
           };
           p.onAuthStateChanged(fb.auth, (us) => {
             uid = us?.uid || null;
@@ -3756,8 +3964,12 @@
                   // Brand-new account: keep guest data, but never inherit another account's data.
                   if (S.uid && S.uid !== uid) {
                     S = { ...D };
+                    visionBoardsDirty = true;
+                    S.visionBoardsPending = true;
                     revision++;
                   }
+                  visionBoardsDirty = true;
+                  S.visionBoardsPending = true;
                   S.uid = uid;
                   S.t = Date.now();
                   revision++;
@@ -3776,8 +3988,15 @@
                       return;
                     }
                   }
-                  adopt(r);
-                } else if (r.t > S.t) adopt(r);
+                  adopt(r).catch((e) => {
+                    console.error("Cloud data could not be adopted:", e);
+                    syncState("Cloud data could not be loaded: " + e.message);
+                  });
+                } else if (r.t > S.t)
+                  adopt(r).catch((e) => {
+                    console.error("Cloud data could not be adopted:", e);
+                    syncState("Cloud data could not be loaded: " + e.message);
+                  });
                 else if (r.t < S.t) push();
                 else if (!S.uid) S.uid = uid;
                 first = false;
