@@ -28,6 +28,7 @@
         money: [],
         books: { j: [], m: [] },
         tasks: [],
+        taskCategories: [{ id: "general", name: "General" }],
         doneTasks: [],
         rewards: [],
         claimedRewards: [],
@@ -56,6 +57,8 @@
         guide: { dismissedDate: "" },
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
+        visionPics: [],
+        ifThen: [],
         statFix: null,
         period: { cycles: [], len: 28, plen: 5 },
         presets: [],
@@ -739,7 +742,8 @@
       let cm = new Date(),
         cd = td(),
         calTab = "schedule",
-        pediting = null;
+        pediting = null,
+        visionBusy = false;
       const hrl = (h) => {
         const f = (x) => `${x % 12 || 12}${x % 24 < 12 ? "AM" : "PM"}`;
         return `${f(h)} – ${f(h + 1)}`;
@@ -896,8 +900,9 @@
           g += `<b class="${k == cd ? "on" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
         }
         const tk = S.tasks.filter((t) => t.pl == cd);
-        const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button></div>`;
+        const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button><button class="${calTab === "vision" ? "on" : ""}" onclick="A.calTab('vision')">✨ Vision board</button></div>`;
         if (calTab === "period") return tabs + vPeriod();
+        if (calTab === "vision") return tabs + vVisionBoard();
         return (
           `${tabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
             .split("")
@@ -921,9 +926,48 @@
 <h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
         );
       };
+      const VISION_LABELS = [
+        "Health",
+        "Social",
+        "Travel",
+        "Personal Growth",
+        "Studies",
+        "Finances",
+        "Career",
+        "Habits",
+        "Relationship",
+        "Discipline",
+      ];
+      const ensureVisionPics = () => {
+        if (!Array.isArray(S.visionPics)) S.visionPics = [];
+        const current = S.visionPics;
+        const slots = VISION_LABELS.map((label, i) => {
+          const item = current[i];
+          if (!item || typeof item !== "object")
+            return { id: id(), label, src: "" };
+          return {
+            id: item.id || id(),
+            label: String(item.label || label),
+            src: item.src || "",
+          };
+        });
+        if (JSON.stringify(slots) !== JSON.stringify(current)) S.visionPics = slots;
+        return S.visionPics;
+      };
+      const ensureIfThen = () => {
+        if (!Array.isArray(S.ifThen)) S.ifThen = [];
+        else if (S.ifThen === D.ifThen) S.ifThen = [];
+        return S.ifThen;
+      };
       // ---------- habits
       let hx = null,
+        habitTab = "habits",
         dc = null;
+      const vVisionBoard = () => {
+        const pictures = ensureVisionPics(),
+          filled = pictures.filter((picture) => picture.src).length;
+        return `<section class="vision-board"><div class="vision-head"><div><b>✨ Your vision board</b><small>Tap a photo to add or replace it. Rename each label on its torn paper.</small></div><span>${filled}/10</span></div><div class="vision-grid">${pictures.map((pic, i) => `<figure class="vision-slot"><label class="vision-pic" aria-label="Picture for ${esc(pic.label)}">${pic.src ? `<img src="${pic.src}" alt="${esc(pic.label)} vision picture">` : `<span class="vision-placeholder"><b>＋</b>Add photo</span>`}<input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label><figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === "vision:" + i ? "?" : "×"}</button>` : ""}</figure>`).join("")}</div></section>`;
+      };
       const sure = (i) => {
         if (dc != i) {
           dc = i;
@@ -1029,6 +1073,42 @@
             `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default"><div class=q-title>📝 Note for today</div><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
           );
         };
+      const IT_SUITS = [
+        { g: "♥", c: "#c9647f" },
+        { g: "♦", c: "#c99a3f" },
+        { g: "♠", c: "#7d7bb5" },
+        { g: "♣", c: "#5a9b76" },
+      ];
+      const itMark = (it, d) =>
+        it.hid ? !!S.hl[d + it.hid] : !!(it.on && it.on[d]);
+      const itStreak = (it) => {
+        let n = 0;
+        for (let i = 0; ; i++) {
+          if (itMark(it, ago(i))) n++;
+          else if (i > 0) break;
+        }
+        return n;
+      };
+      const vIfThen = () => {
+        const list = ensureIfThen(),
+          habits = S.habits || [];
+        return (
+          `<div class="q-top" style="border-color:#e3c3cd"><div class=q-top-row><b style="font-family:inherit">🔀 If–Then intentions</b><small>${list.length} intention${list.length === 1 ? "" : "s"}</small></div><div class=g-sub>“If [cue], then I will [action].” Link one to a habit and its ticks feed your tracker.</div></div>` +
+          `<div class="q-form it-add"><div class="q-form-title">＋ New intention</div><div class="q-form-row"><label class=fl>If (cue)<input id=itc placeholder="I feel overwhelmed"></label></div><div class="q-form-row"><label class=fl>Then (action)<input id=ita placeholder="I write the next small step"></label></div><div class="q-form-row"><label class=fl>Linked habit<select id=ith><option value="">No linked habit</option>${habits.map((h) => `<option value="${h.id}">${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><button class="g-btn gold" onclick="A.itadd()">＋ Add</button></div></div>` +
+          `<div class="it-grid">${list.map((it, i) => {
+            const s = IT_SUITS[i % IT_SUITS.length],
+              link = habits.find((h) => h.id === it.hid),
+              p = Math.round(
+                (last(7).filter((d) => itMark(it, d)).length / 7) * 100,
+              );
+            return `<div class="it-card" style="--qc:${s.c}"><div class="it-head"><span class="q-suit">${s.g}</span><b>Intention ${i + 1}</b><button class="q-ico del" onclick="A.itdel('${it.id}')" aria-label="Delete intention">🗑</button></div><div class="it-sentence"><label class="it-line"><span class="it-k">If</span><input value="${esc(it.cue)}" onchange="A.itset('${it.id}','cue',this.value)" placeholder="A cue or situation"></label><label class="it-line"><span class="it-k">Then</span><input value="${esc(it.act)}" onchange="A.itset('${it.id}','act',this.value)" placeholder="Your response"></label></div><label class="it-link">Linked habit<select onchange="A.itset('${it.id}','hid',this.value)"><option value="">None</option>${habits.map((h) => `<option value="${h.id}" ${it.hid === h.id ? "selected" : ""}>${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><div class="it-dots">${last(7).map((d) => `<a class="${itMark(it, d) ? "on" : ""}" onclick="A.ittick('${d}','${it.id}')" aria-label="Tick ${d}">${d.slice(8)}</a>`).join("")}</div><div class="it-foot"><small>🔥 ${itStreak(it)} day streak · ${p}% this week</small><small>${link ? `→ ${esc(link.n)}` : "Not linked"}</small></div></div>`;
+          }).join("") || '<div class="g-empty"><b>♣</b>No intentions yet. Add an “If… then…” plan.</div>'}</div>`
+        );
+      };
+      const vHabitPage = () => {
+        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "ifthen" ? "on" : ""}" onclick="A.habtab('ifthen')">🔀 If–Then</button></div>`;
+        return tabs + (habitTab === "ifthen" ? vIfThen() : vHab());
+      };
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
         MI = ["🥐", "🍱", "🍝", "🍪", "🫖"],
@@ -1403,51 +1483,136 @@
         },
         sc = (t) => t.im * 3 + eu(t) * 3 - t.ef,
         recentDone = () => (S.doneTasks || []).slice(-50);
-      let tf = "all",
+      let taskPage = "overview",
         taskSection = "tasks",
+        timelineScale = "day",
         rewardPage = "board",
-        tx = null;
-      const QC = ["#c8102e", "#d9a93b", "#4b8bb3", "#9a8a8f"],
+        tx = null,
+        selectedTaskCategory = "general",
+        editingTaskCategory = null;
+      const QC = ["#c9647f", "#c99a3f", "#7d7bb5", "#5a9b76"],
         QS = ["🔥 Do now", "📅 Plan", "⚡ Quick", "🍃 Later"],
         QT = ["♥", "♦", "♠", "♣"],
-        RP = ["none", "daily", "weekly", "monthly"],
+        RP = ["none", "daily", "weekly", "monthly", "interval"],
         RL = {
           none: "No repeat",
           daily: "Every day",
           weekly: "Every week",
           monthly: "Every month",
+          interval: "Every N days",
         },
+        ensureTaskCategories = () => {
+          if (!Array.isArray(S.taskCategories) || !S.taskCategories.length)
+            S.taskCategories = D.taskCategories.map((category) => ({ ...category }));
+          else if (S.taskCategories === D.taskCategories)
+            S.taskCategories = S.taskCategories.map((category) => ({ ...category }));
+          const validIds = new Set(S.taskCategories.map((category) => category.id));
+          S.tasks.forEach((task) => {
+            if (!validIds.has(task.cat)) task.cat = S.taskCategories[0].id;
+          });
+          return S.taskCategories;
+        },
+        categoryName = (task) =>
+          ensureTaskCategories().find((category) => category.id === task.cat)?.name ||
+          "General",
         sl = (i, f, n) =>
           `<select onchange="A.tset('${i}','${f}',+this.value)">${[1, 2, 3, 4, 5].map((k) => `<option ${k == n ? "selected" : ""}>${k}</option>`).join("")}</select>`,
         dch = (x, l) =>
           x
             ? `<em class="${dd(x) < 0 ? "od" : ""}">${l} ${x.slice(5)}</em>`
             : "",
-        ted = (t) =>
-          `<div class="ed tq-form"><div class="q-form-title">✎ Edit Task</div><div class="q-form-row"><label class=fl>Task<input id=tni value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)"></label></div><div class="q-form-row"><label class=fl>Plan to do<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class=fl>Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label></div><div class="q-form-row"><label class=fl>Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label><label class=fl>Effort${sl(t.id, "ef", t.ef)}</label><label class=fl>Importance${sl(t.id, "im", t.im)}</label></div><small>Urgency is automatic: <b>${eu(t)}/5</b>, from the days left until the plan date or deadline.</small><div class="q-form-row"><label class=fl>Notes<textarea rows=3 onchange="A.tset('${t.id}','no',this.value)">${esc(t.no)}</textarea></label></div><div class="q-form-acts"><button class="g-btn sm pri" onclick="A.tx('${t.id}')">Done editing</button></div></div>`,
         tcard = (t) => {
           const q = qd(t);
-          const pct = Math.max(10, 100 - eu(t) * 12);
-          return `<div class="tc tq-card ${tx == t.id ? "wide" : ""}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">${QT[q]}</span><span class="t tt" onclick="A.tx('${t.id}')">${esc(t.n)}</span><span class="q-fire">⚡${eu(t)}/5</span></div><div class="q-meta"><span>${QS[q]}</span><span>Effort ${t.ef}/5</span><span>Importance ${t.im}/5</span></div><div class="tags">${dch(t.pl, "Do")}${dch(t.dl, "Due")}${t.rp && t.rp != "none" ? "<em>🔁 " + t.rp + "</em>" : ""}<em>+${10 + t.ef * 5} pts</em></div>${t.no ? `<small class=tq-note>📝 ${esc(t.no)}</small>` : ""}<div class="g-bar tq-progress"><i style="width:${pct}%"></i></div>${tx == t.id ? ted(t) : ""}</div><div class="q-acts tq-acts"><button class="q-ico" onclick="A.tx('${t.id}')" aria-label="Edit task">${tx == t.id ? "✔" : "✎"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          return `<div class="tc tq-card tq-task-card" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])} · auto urgency ${eu(t)}/5">⚡${eu(t)}/5</span></div><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div><div class="q-acts tq-acts"><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+        },
+        vTimeline = () => {
+          const categories = ensureTaskCategories(),
+            all = S.tasks,
+            CAT = [
+              { g: "♥", c: "#c9647f" },
+              { g: "♦", c: "#c99a3f" },
+              { g: "♠", c: "#7d7bb5" },
+              { g: "♣", c: "#5a9b76" },
+            ],
+            DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+            chip = (t) =>
+              `<button class="tq-tl-chip" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b>${t.dl ? '<span class="due">⚑</span>' : ""}</button>`;
+          let buckets = [],
+            title = "";
+          if (timelineScale === "day") {
+            title = "Next 7 days";
+            buckets = [...Array(7)].map((_, i) => {
+              const key = ago(-i),
+                d = new Date(key + "T12:00:00");
+              return { key, label: DOW[d.getDay()], sub: key.slice(5) };
+            });
+          } else if (timelineScale === "week") {
+            title = "Next 8 weeks";
+            buckets = [...Array(8)].map((_, i) => {
+              const start = ago(-i * 7),
+                end = ago(-(i * 7 + 6));
+              return {
+                start,
+                end,
+                label: start.slice(5),
+                sub: "→ " + end.slice(5),
+              };
+            });
+          } else {
+            title = "Next 12 months";
+            const now = new Date();
+            buckets = [...Array(12)].map((_, i) => {
+              const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+              return {
+                key: td(d).slice(0, 7),
+                label: d.toLocaleString("en", { month: "short" }),
+                sub: String(d.getFullYear()),
+              };
+            });
+          }
+          const inBucket = (t, b) => {
+            const date = t.pl || t.dl;
+            if (!date) return false;
+            if (timelineScale === "day") return date === b.key;
+            if (timelineScale === "week") return date >= b.start && date <= b.end;
+            return date.slice(0, 7) === b.key;
+          };
+          const cols = `120px repeat(${buckets.length}, 108px)`,
+            unscheduled = all.filter((t) => !t.pl && !t.dl);
+          return `<div class="g-seg tq-tabs"><button class="${timelineScale === "day" ? "on" : ""}" onclick="A.tscale('day')">Day · 7 days</button><button class="${timelineScale === "week" ? "on" : ""}" onclick="A.tscale('week')">Week · 8 weeks</button><button class="${timelineScale === "month" ? "on" : ""}" onclick="A.tscale('month')">Month · 12 months</button></div><div class="tq-timeline"><div class="tq-tl-scroll"><div class="tq-tl-head" style="grid-template-columns:${cols}"><div class="tq-tl-corner">${title}</div>${buckets.map((b) => `<div class="tq-tl-date"><b>${b.label}</b><small>${b.sub}</small></div>`).join("")}</div>${categories
+            .map((cat, ci) => {
+              const s = CAT[ci % CAT.length];
+              return `<div class="tq-tl-lane" style="grid-template-columns:${cols}"><div class="tq-tl-cat" style="--qc:${s.c}"><span class="q-suit">${s.g}</span>${esc(cat.name)}</div>${buckets.map((b) => `<div class="tq-tl-cell">${all.filter((t) => t.cat === cat.id && inBucket(t, b)).map(chip).join("")}</div>`).join("")}</div>`;
+            })
+            .join("")}</div></div>${unscheduled.length ? `<div class="tq-tl-unscheduled"><h5>♠ Unscheduled</h5><div class="tq-tl-unsched-chips">${unscheduled.map(chip).join("")}</div></div>` : ""}${all.length ? "" : '<div class="g-empty"><b>♠</b>No tasks yet. Add one in a category notebook.</div>'}`;
         },
         doneCard = (x) =>
           `<div class="tc tq-card tq-done" data-suit="♦"><button class="q-chk" aria-label="Completed task">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.task.n)}</span></div><div class="q-meta"><span>Done ${esc(x.completedDate)}</span><span>+${x.points || 0} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo" aria-label="Undo completed task" onclick="A.tundo('${x.cid}')">↶</button></div></div>`,
         claimedCard = (x) =>
           `<div class="tc tq-card tq-done tq-claimed" data-suit="♦"><span class="q-chk" aria-hidden="true">✓</span><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.reward.n)}</span></div><div class="q-meta"><span>Claimed ${esc(x.claimedDate)}</span><span>−${x.reward.c} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo claim" aria-label="Undo claimed reward" onclick="A.runclaim('${x.cid}')">↶</button></div></div>`,
         vTask = () => {
+          const categories = ensureTaskCategories();
           const all = [...S.tasks].sort(
               (a, b) => qd(a) - qd(b) || sc(b) - sc(a),
             ),
-            n = (k) => all.filter((t) => qd(t) == k).length,
             done = recentDone().sort((a, b) => b.completedAt - a.completedAt),
-            L = tf == "all" ? all : all.filter((t) => qd(t) == +tf);
-          const T = [["all", `All (${all.length})`],
-            ...QS.map((q, k) => ["" + k, `${q} (${n(k)})`]),
-            ["done", `✓ Done (${done.length})`]];
+            categoryTasks = (category) => all.filter((task) => task.cat === category.id),
+            activeCategory = categories.find((category) => category.id === selectedTaskCategory) || categories[0],
+            importanceBands = [
+              { label: "1–2 · Low", match: (task) => +task.im <= 2 },
+              { label: "3 · Medium", match: (task) => +task.im === 3 },
+              { label: "4 · High", match: (task) => +task.im === 4 },
+              { label: "5 · Top", match: (task) => +task.im >= 5 },
+            ];
           const rewards = (S.rewards || []),
             claimedRewards = (S.claimedRewards || []).slice(-50).reverse();
+          const overview = `<div class="tq-priority-board"><h4>Importance at a glance</h4><div class="tq-priority-grid">${importanceBands.map((band) => `<div class="tq-priority-note"><small>${band.label}</small><b>${all.filter(band.match).length}</b><span>active task${all.filter(band.match).length === 1 ? "" : "s"}</span></div>`).join("")}</div></div><div class="tq-category-board"><div class="tq-category-heading"><h4>Category notebooks</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div><div class="tq-sticky-grid">${categories.map((category, index) => {
+            const tasks = categoryTasks(category);
+            return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${esc(task.n)}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
+          }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
+          const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${categoryTasks(activeCategory).length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div></div><div class="gal tq-task-list">${categoryTasks(activeCategory).map(tcard).join("")}</div>${categoryTasks(activeCategory).length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
           return (
-            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>board</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
             (taskSection == "rewards"
               ? `<div class="g-seg tq-tabs"><button class="${rewardPage == "board" ? "on" : ""}" onclick="A.rpage('board')">Reward board (${rewards.length})</button><button class="${rewardPage == "claimed" ? "on" : ""}" onclick="A.rpage('claimed')">✓ Claimed (${claimedRewards.length})</button></div>` +
                 (rewardPage == "claimed"
@@ -1462,12 +1627,15 @@
                   .join("") +
                 `</div>` +
                 (rewards.length ? "" : `<div class="g-empty"><b>♦</b>Add a reward you want to earn.</div>`))
-              : `<div class="g-seg tq-tabs">${T.map(([k, l]) => `<button class="${tf == k ? "on" : ""}" onclick="A.tf('${k}')">${l}</button>`).join("")}</div>` +
-                (tf == "done"
-                  ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
-                    (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
-                  : `<div class="q-form tq-add"><div class="q-form-title">♠ Quick Add</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div></div><div class=gal>${L.map(tcard).join("")}</div>` +
-                    (L.length ? "" : `<div class="g-empty"><b>♠</b>Nothing here yet. Add a task to get started.</div>`)))
+              : `<div class="g-seg tq-tabs tq-page-tabs"><button class="${taskPage === "overview" || taskPage === "category" ? "on" : ""}" onclick="A.tpage('overview')">📖 Overview</button><button class="${taskPage === "timeline" ? "on" : ""}" onclick="A.tpage('timeline')">🗓 Timeline</button><button class="${taskPage === "done" ? "on" : ""}" onclick="A.tpage('done')">✓ Completed (${done.length})</button></div>` +
+                (taskPage === "timeline"
+                  ? vTimeline()
+                  : taskPage === "done"
+                    ? `<div class=gal>${done.map(doneCard).join("")}</div>` +
+                      (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
+                    : taskPage === "category"
+                      ? notebook
+                      : overview))
           );
         };
       // ---------- timer / tv / radio
@@ -2034,7 +2202,7 @@
                 tv: () => show("📺 Watchlist", vTV),
                 radio: () => show("📻 Radio", vRadio),
                 cal: () => show("🗓 Calendar", vCal),
-                hab: () => show("📌 Habit board", vHab),
+                hab: () => show("📌 Habit board", vHabitPage),
                 food: () => show("🍎 Fridge", vFood),
                 book: () => {
                   bk = "j";
@@ -2140,9 +2308,53 @@
         hdel: (i) => {
           if (sure(i)) {
             S.habits = S.habits.filter((x) => x.id != i);
+            ensureIfThen().forEach((it) => {
+              if (it.hid == i) it.hid = "";
+            });
             save();
             R();
           }
+        },
+        habtab: (k) => {
+          habitTab = k;
+          R();
+        },
+        itadd: () => {
+          const cue = v("itc").trim(),
+            act = v("ita").trim(),
+            hid = v("ith") || "";
+          if (!cue || !act)
+            return alert("Write both the cue (If) and the action (Then).");
+          ensureIfThen().push({ id: id(), cue, act, hid, on: {} });
+          save();
+          R();
+        },
+        itset: (i, f, x) => {
+          const it = ensureIfThen().find((item) => item.id == i);
+          if (!it) return;
+          it[f] = f === "hid" ? x : x.trim();
+          save();
+          R();
+        },
+        itdel: (i) => {
+          if (sure(i)) {
+            S.ifThen = ensureIfThen().filter((item) => item.id != i);
+            save();
+            R();
+          }
+        },
+        ittick: (d, i) => {
+          const it = ensureIfThen().find((item) => item.id == i);
+          if (!it) return;
+          const on = it.hid ? !S.hl[d + it.hid] : !(it.on || {})[d];
+          if (it.hid) S.hl[d + it.hid] = on;
+          else {
+            it.on = it.on || {};
+            it.on[d] = on;
+          }
+          xp(on ? 5 : -5);
+          save();
+          R();
         },
         tick: (d, i) => {
           S.hl[d + i] = !S.hl[d + i];
@@ -2176,6 +2388,73 @@
             fimg = c.toDataURL("image/jpeg", 0.6);
           };
           im.src = URL.createObjectURL(f);
+        },
+        vpicSlot: async (input, i) => {
+          const file = input.files && input.files[0];
+          input.value = "";
+          if (!file) return;
+          if (visionBusy)
+            return alert("Please wait for the current picture to finish processing.");
+          if (!file.type.startsWith("image/"))
+            return alert("Please choose an image file.");
+          visionBusy = true;
+          R();
+          try {
+            const src = await new Promise((resolve, reject) => {
+              const image = new Image(),
+                url = URL.createObjectURL(file);
+              image.onload = () => {
+                URL.revokeObjectURL(url);
+                try {
+                  const scale = Math.min(
+                      1,
+                      720 / Math.max(image.naturalWidth, image.naturalHeight),
+                    ),
+                    canvas = document.createElement("canvas");
+                  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                  const context = canvas.getContext("2d");
+                  if (!context) throw new Error("Could not prepare this picture.");
+                  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                  resolve(canvas.toDataURL("image/jpeg", 0.7));
+                } catch (error) {
+                  reject(error);
+                }
+              };
+              image.onerror = () => {
+                URL.revokeObjectURL(url);
+                reject(new Error("Could not read this picture."));
+              };
+              image.src = url;
+            });
+            const slot = ensureVisionPics()[i];
+            if (slot) {
+              slot.src = src;
+              save();
+            }
+          } catch (error) {
+            console.error("Vision picture could not be added:", error);
+            alert(`Could not add picture: ${error.message}`);
+          } finally {
+            visionBusy = false;
+            R();
+          }
+        },
+        vplabel: (i, x) => {
+          const slot = ensureVisionPics()[i];
+          if (!slot) return;
+          slot.label = x.trim() || VISION_LABELS[i] || "Vision";
+          save();
+          R();
+        },
+        vpicSlotDel: (i) => {
+          if (!sure("vision:" + i)) return;
+          const slot = ensureVisionPics()[i];
+          if (slot) {
+            slot.src = "";
+            save();
+          }
+          R();
         },
         fadd: () => {
           const n = v("fn").trim();
@@ -2345,12 +2624,17 @@
         tadd: () => {
           const n = v("tn").trim();
           if (!n) return;
+          const categories = ensureTaskCategories();
+          if (!categories.some((category) => category.id === selectedTaskCategory))
+            selectedTaskCategory = categories[0].id;
           const t = {
             id: id(),
             n,
+            cat: selectedTaskCategory,
             dl: "",
             pl: "",
             rp: "none",
+            rpi: 1,
             ef: 2,
             im: 3,
             ur: 1,
@@ -2359,9 +2643,16 @@
           S.tasks.push(t);
           tx = t.id;
           taskSection = "tasks";
-          tf = "all";
+          taskPage = "category";
           save();
           R();
+          setTimeout(() => {
+            const e = document.querySelector(`[data-task="${t.id}"] .tq-notes textarea`);
+            if (e) {
+              e.scrollIntoView({ block: "center", behavior: "smooth" });
+              e.focus();
+            }
+          }, 80);
         },
         tx: (i) => {
           tx = tx == i ? null : i;
@@ -2374,13 +2665,34 @@
             50,
           );
         },
-        tf: (k) => {
-          tf = k;
+        tpage: (k) => {
+          taskPage = k;
+          tx = null;
           R();
+        },
+        tscale: (k) => {
+          timelineScale = k;
+          R();
+        },
+        tchip: (i) => {
+          const task = S.tasks.find((t) => t.id == i);
+          if (!task) return;
+          selectedTaskCategory = task.cat;
+          taskSection = "tasks";
+          taskPage = "category";
+          tx = i;
+          R();
+          setTimeout(
+            () =>
+              document
+                .querySelector(`[data-task="${i}"]`)
+                ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+            60,
+          );
         },
         tsection: (k) => {
           taskSection = k;
-          if (k == "tasks") tf = "all";
+          if (k == "tasks") taskPage = "overview";
           R();
         },
         rpage: (k) => {
@@ -2389,13 +2701,67 @@
         },
         tset: (i, f, x) => {
           if (f == "n" && !x.trim()) return;
-          S.tasks.find((t) => t.id == i)[f] = x;
+          const task = S.tasks.find((t) => t.id == i);
+          if (!task) return;
+          if (f === "rpi") x = Math.max(1, Math.min(3650, +x || 1));
+          task[f] = x;
+          save();
+          R();
+        },
+        tcatopen: (i) => {
+          selectedTaskCategory = i;
+          taskPage = "category";
+          tx = null;
+          R();
+        },
+        tcatadd: () => {
+          const name = v("tcn").trim(),
+            categories = ensureTaskCategories();
+          if (!name) return;
+          if (categories.some((category) => category.name.toLowerCase() === name.toLowerCase()))
+            return alert("A category with that name already exists.");
+          const category = { id: id(), name };
+          categories.push(category);
+          selectedTaskCategory = category.id;
+          editingTaskCategory = null;
+          save();
+          R();
+        },
+        tcatedit: (i) => {
+          editingTaskCategory = editingTaskCategory === i ? null : i;
+          R();
+        },
+        tcatrename: (i) => {
+          const name = v("tcr" + i).trim(),
+            categories = ensureTaskCategories(),
+            category = categories.find((item) => item.id === i);
+          if (!category || !name) return;
+          if (categories.some((item) => item.id !== i && item.name.toLowerCase() === name.toLowerCase()))
+            return alert("A category with that name already exists.");
+          category.name = name;
+          editingTaskCategory = null;
+          save();
+          R();
+        },
+        tcatdel: (i) => {
+          const categories = ensureTaskCategories();
+          if (categories.length <= 1)
+            return alert("Keep at least one task category.");
+          if (!sure("category:" + i)) return;
+          const fallback = categories.find((category) => category.id !== i);
+          S.tasks.forEach((task) => {
+            if (task.cat === i) task.cat = fallback.id;
+          });
+          S.taskCategories = categories.filter((category) => category.id !== i);
+          if (selectedTaskCategory === i) selectedTaskCategory = fallback.id;
+          if (editingTaskCategory === i) editingTaskCategory = null;
           save();
           R();
         },
         tdone: (i) => {
-          const t = S.tasks.find((x) => x.id == i),
-            pt = 10 + t.ef * 5,
+          const t = S.tasks.find((x) => x.id == i);
+          if (!t) return;
+          const pt = 10 + t.ef * 5,
             completedAt = Date.now(),
             completedDate = td();
           S.doneTasks = S.doneTasks || [];
@@ -2415,7 +2781,8 @@
               const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
               if (t.rp == "daily") d.setDate(d.getDate() + 1);
               else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
-              else d.setMonth(d.getMonth() + 1);
+              else if (t.rp == "monthly") d.setMonth(d.getMonth() + 1);
+              else d.setDate(d.getDate() + Math.max(1, Math.min(3650, +t.rpi || 1)));
               return td(d);
             };
             if (t.dl) t.dl = adv(t.dl);
@@ -2437,7 +2804,7 @@
           if (count > 0) S.tdn[x.completedDate] = count;
           else delete S.tdn[x.completedDate];
           tx = null;
-          tf = "all";
+          taskPage = "overview";
           taskSection = "tasks";
           save();
           R();
@@ -2739,12 +3106,17 @@
           }
         },
         tnew: () => {
+          const categories = ensureTaskCategories();
+          if (!categories.some((category) => category.id === selectedTaskCategory))
+            selectedTaskCategory = categories[0].id;
           const t = {
             id: id(),
             n: "New task",
+            cat: selectedTaskCategory,
             dl: "",
             pl: "",
             rp: "none",
+            rpi: 1,
             ef: 2,
             im: 3,
             ur: 1,
@@ -2753,16 +3125,17 @@
           S.tasks.push(t);
           tx = t.id;
           taskSection = "tasks";
-          tf = "all";
+          taskPage = "category";
           save();
           R();
           setTimeout(() => {
-            const e = $("#tni");
+            const e = document.querySelector(`[data-task="${t.id}"] .tq-name`);
             if (e) {
+              e.scrollIntoView({ block: "center", behavior: "smooth" });
               e.focus();
               e.select();
             }
-          }, 60);
+          }, 80);
         },
         resize: (dw, dh) => {
           if (!selK) return alert("Tap a furniture first.");

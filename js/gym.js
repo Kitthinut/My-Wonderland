@@ -9,9 +9,11 @@
     `
 <style>
 :root {
-  --g-ink: #2f2a5a; --g-deep: #261e54; --g-violet: #46358c; --g-soft: #7a6a8f;
-  --g-lav: #d9ccff; --g-line: #e4d9ff; --g-paper: #fffdf6; --g-gold: #ffc94d; --g-gold2: #ffe38f;
-  --g-rose: #ff7fae; --g-mint: #3f9c72; --g-serif: Georgia, "Times New Roman", serif;
+  --g-ink: #3b3038; --g-deep: #4a3f52; --g-violet: #8f7bb5; --g-soft: #8a7b90;
+  --g-lav: #efe7f6; --g-line: #ece2e6; --g-paper: #fffdf9; --g-gold: #dfb96e; --g-gold2: #f3dfae;
+  --g-rose: #c9647f; --g-mint: #5a9b76; --g-serif: Georgia, "Times New Roman", serif;
+  --suit-heart: #c9647f; --suit-diamond: #c99a3f; --suit-spade: #7d7bb5; --suit-club: #5a9b76;
+  --suit-heart-soft: #fbe8ec; --suit-diamond-soft: #fbf1dc; --suit-spade-soft: #ecebfa; --suit-club-soft: #e6f2ea;
 }
 
 /* ---------- Room switcher (segmented control) ---------- */
@@ -258,7 +260,7 @@
 
 /* ---------- Shared soft panels for gym and main-room furniture ---------- */
 .q-top:not([style*="background"]), .ws-banner, .g-hero {
-  background: #faf8ff; color: var(--g-ink); border: 1px solid var(--g-line);
+  background: #fffaf6; color: var(--g-ink); border: 1px solid var(--g-line);
   border-radius: 14px; box-shadow: none;
 }
 .q-top:not([style*="background"]) { padding: 11px 12px; border-color: var(--g-line) !important; }
@@ -288,14 +290,14 @@
 .q-ico { color: #806da9; }
 .q-ico:hover { background: #f3effa; color: #4a3a70; }
 .q-go { color: #b3a5c9; }
-.g-seg { background: #f8f6fc; border: 1px solid var(--g-line); border-radius: 12px; }
+.g-seg { background: #fbf6f7; border: 1px solid var(--g-line); border-radius: 12px; }
 .g-seg button { border-radius: 9px; }
-.g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 1px 3px rgba(53,43,114,.1); }
+.g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 1px 3px rgba(120,80,95,.12), inset 0 -2px 0 var(--suit-heart); }
 .g-btn { border-width: 1px; border-radius: 10px; }
 .g-btn.block { font-family: inherit; }
-.g-bar i { background: #bca9e6; }
+.g-bar i { background: linear-gradient(90deg, var(--suit-heart), var(--suit-diamond), var(--suit-spade), var(--suit-club)); }
 .g-bar i::after { display: none; }
-.g-empty { border: 1px solid var(--g-line); background: #faf8ff; }
+.g-empty { border: 1px solid var(--g-line); background: #fffaf6; }
 .g-h { font-family: inherit; text-transform: none; letter-spacing: 0; color: var(--g-soft); }
 .g-h::before, .g-h::after { display: none; }
 .g-hero { padding: 12px; margin-bottom: 8px; }
@@ -307,11 +309,11 @@
 .g-stat { background: #fff; border-color: var(--g-line); border-radius: 10px; padding: 6px 3px; }
 .g-stat b { color: var(--g-ink); }
 .g-stat span { font-size: 9.5px; color: var(--g-soft); opacity: 1; }
-.g-stat.top { border-color: #c9b6ff; background: #f4f0fb; }
+.g-stat.top { border-color: #e3c3cd; background: #fbf0f3; }
 .g-tile { background: #fff; border: 1px solid var(--g-line); border-radius: 12px; box-shadow: none; }
 .g-tile b { font-family: inherit; color: var(--g-ink); }
 .g-lvl-box { background: #fff; color: var(--g-ink); border: 1px solid var(--g-line); border-radius: 14px; }
-.g-lvl-badge { background: #eee8f8; color: var(--g-ink); box-shadow: none; }
+.g-lvl-badge { background: #f7edf1; color: var(--g-ink); box-shadow: none; }
 .g-lvl-badge b { font-family: inherit; }
 .g-attr-name, .g-attr-val { font-family: inherit; color: var(--g-ink); }
 .ws-banner { padding: 12px; margin-bottom: 8px; }
@@ -331,7 +333,7 @@
 .tq-card::before { width: 3px; }
 .tq-card::after { display: none; }
 .tq-card .q-title { font-family: inherit; color: var(--g-ink); }
-.tq-top { background: #faf8ff; }
+.tq-top { background: #fffaf6; }
 .tq-summary span { background: #fff; border-color: var(--g-line); color: var(--g-soft); }
 .tq-summary b { color: var(--g-ink); }
 .mt td, .mt th { border-color: #ece7f4; padding: 5px 6px; }
