@@ -1696,6 +1696,12 @@ input[type="range"] {
   align-items: center;
   gap: 7px;
 }
+.tq-task-details {
+  margin-top: 2px;
+}
+.tq-collapsed-summary {
+  display: none;
+}
 .tq-task-head .q-suit {
   font-size: 15px;
 }
@@ -1789,8 +1795,39 @@ input[type="range"] {
   background: #fff;
 }
 .tq-task-card .tq-acts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
   align-self: flex-start;
   margin-left: 0;
+}
+.tq-collapse-toggle {
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 8px !important;
+  font: 700 10px/1.2 Quicksand, Mali, sans-serif;
+  white-space: nowrap;
+}
+.tq-card.tq-task-card.is-collapsed {
+  align-items: center;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.tq-task-card.is-collapsed .tq-task-details {
+  display: none;
+}
+.tq-task-card.is-collapsed .tq-collapsed-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 3px 0 0 29px;
+  color: #756871;
+  font: 500 11px/1.35 Quicksand, Mali, sans-serif;
+  overflow-wrap: anywhere;
+}
+.tq-task-card.is-collapsed .tq-note-preview {
+  color: #8a7b83;
 }
 .tq-task-list {
   grid-template-columns: 1fr;

@@ -438,6 +438,8 @@
       const R = () => cur && cur(),
         show = (t, f) => {
           curF = f;
+          clearTimeout(deleteConfirmTimer);
+          deleteConfirmTimer = null;
           dc = null;
           $("#ti").textContent = t;
           $("#m").hidden = false;
@@ -986,7 +988,8 @@
       // ---------- habits
       let hx = null,
         habitTab = "habits",
-        dc = null;
+        dc = null,
+        deleteConfirmTimer = null;
       const vVisionBoard = () => {
         const pictures = ensureVisionPics(),
           filled = pictures.filter((picture) => picture.src).length;
@@ -994,10 +997,20 @@
       };
       const sure = (i) => {
         if (dc != i) {
+          clearTimeout(deleteConfirmTimer);
           dc = i;
           R();
+          deleteConfirmTimer = setTimeout(() => {
+            if (dc === i) {
+              dc = null;
+              deleteConfirmTimer = null;
+              R();
+            }
+          }, 3000);
           return 0;
         }
+        clearTimeout(deleteConfirmTimer);
+        deleteConfirmTimer = null;
         dc = null;
         return 1;
       };
@@ -1513,7 +1526,8 @@
         rewardPage = "board",
         tx = null,
         selectedTaskCategory = "general",
-        editingTaskCategory = null;
+        editingTaskCategory = null,
+        collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
       const QC = ["#c9647f", "#c99a3f", "#7d7bb5", "#5a9b76"],
         QS = ["🔥 Do now", "📅 Plan", "⚡ Quick", "🍃 Later"],
         QT = ["♥", "♦", "♠", "♣"],
@@ -1546,9 +1560,19 @@
             ? `<em class="${dd(x) < 0 ? "od" : ""}">${l} ${x.slice(5)}</em>`
             : "",
         tcard = (t) => {
-          const q = qd(t);
-          const timeLine = t.tstart || t.tend ? `${t.tstart || "?"}–${t.tend || "?"}` : "No time set";
-          return `<div class="tc tq-card tq-task-card" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])} · ${timeLine}">⏱ ${timeLine}</span></div><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div><div class="q-acts tq-acts"><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          const q = qd(t),
+            collapsed = collapsedTasks.has(t.id),
+            timeLine = t.tstart || t.tend ? `${t.tstart || "?"}–${t.tend || "?"}` : "",
+            notes = (t.no || "").trim(),
+            summary = [
+              categoryName(t),
+              t.pl && `Plan ${t.pl}`,
+              t.dl && `Due ${t.dl}`,
+              timeLine,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+          return `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])}${timeLine ? ` · ${esc(timeLine)}` : ""}">⏱ ${timeLine || "No time set"}</span></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}"><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
         };
         vTimeline = () => {
           const categories = ensureTaskCategories(),
@@ -2713,6 +2737,7 @@
             no: "",
           };
           S.tasks.push(t);
+          collapsedTasks.delete(t.id);
           tx = t.id;
           taskSection = "tasks";
           taskPage = "category";
@@ -2784,6 +2809,17 @@
           if (f === "rpi") x = Math.max(1, Math.min(3650, +x || 1));
           task[f] = x;
           save();
+          R();
+        },
+        ttoggle: (i) => {
+          const active = document.activeElement;
+          if (
+            active instanceof HTMLElement &&
+            active.matches("input, textarea, select")
+          )
+            active.blur();
+          if (collapsedTasks.has(i)) collapsedTasks.delete(i);
+          else collapsedTasks.add(i);
           R();
         },
         tcatopen: (i) => {
@@ -2867,7 +2903,11 @@
               };
               if (t.dl) t.dl = adv(t.dl);
               t.pl = adv(t.pl);
-            } else S.tasks = S.tasks.filter((x) => x.id != i);
+              collapsedTasks.add(i);
+            } else {
+              S.tasks = S.tasks.filter((x) => x.id != i);
+              collapsedTasks.delete(i);
+            }
             save();
             R();
           };
@@ -2882,6 +2922,7 @@
           const task = S.tasks.find((t) => t.id == x.task.id);
           if (task) Object.assign(task, x.task);
           else S.tasks.push({ ...x.task });
+          collapsedTasks.add(x.task.id);
           S.doneTasks = S.doneTasks.filter((d) => d.cid != i);
           S.pts = Math.max(0, S.pts - x.points);
           xp(-x.points);
@@ -2897,6 +2938,7 @@
         tdel: (i) => {
           if (sure(i)) {
             S.tasks = S.tasks.filter((x) => x.id != i);
+            collapsedTasks.delete(i);
             save();
             R();
           }
@@ -3233,6 +3275,7 @@
             no: "",
           };
           S.tasks.push(t);
+          collapsedTasks.delete(t.id);
           tx = t.id;
           taskSection = "tasks";
           taskPage = "category";
@@ -3679,6 +3722,7 @@
             next.claimedRewards = (next.claimedRewards || []).slice(-50);
             if (!persistLocal(next)) return;
             S = next;
+            collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
             ensureHomePreferences();
             revision++;
             dirty = 0;
