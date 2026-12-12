@@ -26,6 +26,24 @@
         food: [],
         favs: [],
         money: [],
+        moneyCategories: [
+          "Bills",
+          "Subscriptions",
+          "Food & Drink",
+          "Groceries",
+          "Health",
+          "Shopping",
+          "Transport",
+          "Entertainment",
+          "Travel",
+          "Gifts",
+          "Income",
+          "Other",
+        ].map((name) => ({
+          id: name.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+          name,
+        })),
+        bills: [],
         books: { j: [], m: [] },
         tasks: [],
         taskCategories: [{ id: "general", name: "General" }],
@@ -960,14 +978,13 @@
           nowPhase = pPhase(td(), st),
           legend = ["menstrual", "follicular", "ovulation", "luteal", "predicted"]
             .map((k) => `<span>${PHASES[k].emoji} ${PHASES[k].label}</span>`)
-            .join(" · "),
-          pd = (S.period.daily && S.period.daily[pday]) || { pain: "", mood: "", emotions: "", stress: "" };
+            .join(" · ");
         // period cycle month grid
         const y = cm.getFullYear(), m = cm.getMonth(), f = new Date(y, m, 1).getDay(), n = new Date(y, m + 1, 0).getDate();
         let pgCells = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
           const k = `${y}-${pad(m + 1)}-${pad(d)}`, ph = pPhase(k, st), isToday = k === td();
-          pgCells += `<b class="${isToday ? 'today' : ''}" style="${ph?.key==='menstrual'?'background:#ff9ec7;color:#fff':ph?.key==='ovulation'?'background:#ffe3a3;color:#2b1a22':ph?.key==='predicted'?'background:#ffd6e8;color:#7a1f4e':''}" title="${ph ? ph.label : ''}" onclick="A.day('${k}');A.pdaySet('${k}')">${d}<u>${ph ? ph.emoji : ''}</u></b>`;
+          pgCells += `<b class="${isToday ? 'today' : ''}" style="${ph?.key==='menstrual'?'background:#ff9ec7;color:#fff':ph?.key==='ovulation'?'background:#ffe3a3;color:#2b1a22':ph?.key==='predicted'?'background:#ffd6e8;color:#7a1f4e':''}" title="${ph ? ph.label : ''}" onclick="A.day('${k}')">${d}<u>${ph ? ph.emoji : ''}</u></b>`;
         }
         return `<div class="q-top" style="background:linear-gradient(135deg,#7a1f4e,#b3265e);border-color:#ff9ec7;padding:10px 12px">
           <div class="q-top-row"><b style="font-family:inherit">🌸 Period</b><small>${nowPhase ? `${nowPhase.emoji} ${nowPhase.label}` : "not started"}</small></div>
@@ -980,7 +997,6 @@
           <div class="row" style="margin:0 0 6px"><button class="s" onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class="s" onclick="A.nav(1)">▶</button></div>
           <div class="grid">${"SMTWTFS".split("").map((x) => `<small>${x}</small>`).join("")}</div>
           <div class="grid">${pgCells}</div>
-          <small class="g-sub" style="display:block;margin-top:6px">Tap a day to set it for daily check-in below.</small>
         </div>
         <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
           <div class="row" style="gap:5px"><input id=pstart-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pstart()">Start</button><input id=pend-date type=date value="${td()}" style="flex:1;min-width:0"><button class="g-btn sm" onclick="A.pend()">End</button><button class="g-btn sm" onclick="A.pundo()">↶</button></div>
@@ -988,14 +1004,6 @@
             <div class="row" style="gap:5px"><label style="flex:1">Cycle<input id=plen type=number min=15 max=60 value="${st.avg}"></label><label style="flex:1">Period<input id=pplen type=number min=1 max=15 value="${st.plen}"></label><button class="g-btn sm" onclick="A.psetp()">Save</button></div>
             <small class="g-sub">${st.gaps.length ? `Average of ${st.gaps.length} cycle${st.gaps.length == 1 ? "" : "s"}: ${st.gaps.join(", ")} days` : "Log two starts to learn your average."}</small>
           </details>
-        </div>
-        <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
-          <div class="q-title" style="font-size:13px">🧠 Daily check-in (mental section)</div>
-          <div class="row" style="gap:5px"><label style="flex:1">Date<input type=date id=pday-date value="${pday}" onchange="A.pdaySet(this.value)"></label></div>
-          <div class="row" style="gap:5px"><label style="flex:1">Pain (0-10)<select id=pd-pain onchange="A.pdaily(document.getElementById('pday-date').value,'pain',this.value)"><option value="">-</option>${[...Array(11)].map((_,i)=>`<option value="${i}" ${String(pd.pain)===String(i)?'selected':''}>${i}</option>`).join('')}</select></label><label style="flex:1">Stress (0-10)<select id=pd-stress onchange="A.pdaily(document.getElementById('pday-date').value,'stress',this.value)"><option value="">-</option>${[...Array(11)].map((_,i)=>`<option value="${i}" ${String(pd.stress)===String(i)?'selected':''}>${i}</option>`).join('')}</select></label></div>
-          <div class="row" style="gap:5px"><label style="flex:1">Mood<select id=pd-mood onchange="A.pdaily(document.getElementById('pday-date').value,'mood',this.value)"><option value="">-</option><option value="1" ${String(pd.mood)==='1'?'selected':''}>😢 Very low</option><option value="2" ${String(pd.mood)==='2'?'selected':''}>😕 Low</option><option value="3" ${String(pd.mood)==='3'?'selected':''}>😐 Okay</option><option value="4" ${String(pd.mood)==='4'?'selected':''}>🙂 Good</option><option value="5" ${String(pd.mood)==='5'?'selected':''}>😄 Great</option></select></label></div>
-          <label>Emotions<input id=pd-emotions value="${esc(pd.emotions||'')}" placeholder="e.g. anxious, calm, irritable" onchange="A.pdaily(document.getElementById('pday-date').value,'emotions',this.value)"></label>
-          <button class="g-btn sm" style="width:100%;margin-top:6px" onclick="A.pdailyClear(document.getElementById('pday-date').value)">Clear this day</button>
         </div>
         <div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;padding:8px 10px">
           <div class="q-title" style="font-size:13px">🧾 Cycles <small class="g-sub">${st.cs.length}</small></div>
@@ -1481,7 +1489,7 @@
           `</div></div><div class=row><button onclick="A.bp(-1)">◀</button><small>page ${pg + 1} of ${B.length}</small><button onclick="A.bp(2)">+ New page</button><button onclick="A.bp(1)">▶</button></div>`
         );
       };
-      // ---------- money
+      // ---------- money & bills
       const CT = [
           "Bills",
           "Subscriptions",
@@ -1493,27 +1501,100 @@
           "Transport",
           "Travel",
           "Gifts",
+          "Income",
           "Other",
-        ],
-        CC = [
-          "#c8102e",
-          "#e8833a",
-          "#d9a93b",
-          "#a3c46a",
-          "#6aa57a",
-          "#4bb3a8",
-          "#4b8bb3",
-          "#7b5ea7",
-          "#b07acb",
-          "#d6609a",
-          "#9a8a8f",
         ],
         MS = [...Array(12)].map((_, i) =>
           new Date(2000, i, 1).toLocaleString("en", { month: "short" }),
         ),
-        ct = (x) => (CT.includes(x.cat) ? x.cat : "Other");
-      let mr = "y",
-        ma0 = td();
+        fmtM = (n) => {
+          const val = Math.round((+n || 0) * 100) / 100;
+          return val.toLocaleString("en", { maximumFractionDigits: 2 });
+        },
+        ordDay = (n) => {
+          const num = Math.max(1, Math.min(31, +n || 1)),
+            s = ["th", "st", "nd", "rd"],
+            v = num % 100;
+          return num + (s[(v - 20) % 10] || s[v] || s[0]);
+        },
+        ensureMoneyCategories = () => {
+          if (!Array.isArray(S.moneyCategories) || !S.moneyCategories.length)
+            S.moneyCategories = D.moneyCategories.map((c) => ({ ...c }));
+          else if (S.moneyCategories === D.moneyCategories)
+            S.moneyCategories = S.moneyCategories.map((c) => ({ ...c }));
+          S.moneyCategories = S.moneyCategories
+            .filter((c) => c && String(c.name || "").trim())
+            .map((c) => ({ id: c.id || id(), name: String(c.name).trim() }));
+          if (!S.moneyCategories.length)
+            S.moneyCategories = D.moneyCategories.map((c) => ({ ...c }));
+          const known = new Set(
+            S.moneyCategories.map((c) => c.name.toLowerCase()),
+          );
+          (S.money || []).forEach((x) => {
+            const name = String(x.cat || "Other").trim() || "Other";
+            if (!known.has(name.toLowerCase())) {
+              known.add(name.toLowerCase());
+              S.moneyCategories.push({ id: id(), name });
+            }
+          });
+          (S.bills || []).forEach((b) => {
+            const name = String(b.category || "Bills").trim() || "Bills";
+            if (!known.has(name.toLowerCase())) {
+              known.add(name.toLowerCase());
+              S.moneyCategories.push({ id: id(), name });
+            }
+          });
+          return S.moneyCategories;
+        },
+        ct = (x) => {
+          const cats = ensureMoneyCategories(),
+            raw = String(x?.cat || "").trim().toLowerCase(),
+            hit = cats.find((c) => c.name.toLowerCase() === raw);
+          return hit ? hit.name : cats[0]?.name || "Other";
+        },
+        ensureBills = () => {
+          if (!Array.isArray(S.bills)) S.bills = [];
+          else if (S.bills === D.bills) S.bills = [];
+          S.bills.forEach((b) => {
+            b.id = b.id || id();
+            b.kind = b.kind === "debt" ? "debt" : "bill";
+            b.name = String(b.name || "Bill").trim() || "Bill";
+            b.amount = Math.max(0, +b.amount || 0);
+            b.total = Math.max(0, +b.total || 0);
+            if (b.remaining == null) b.remaining = b.kind === "debt" ? b.total : 0;
+            b.remaining = Math.max(0, +b.remaining || 0);
+            b.paidTotal = Math.max(0, +b.paidTotal || 0);
+            b.dueDate = String(b.dueDate || "");
+            const badMonth = b.dueDate.match(/^(\d{4})-13-(\d{2})$/);
+            if (badMonth) b.dueDate = `${+badMonth[1] + 1}-01-${badMonth[2]}`;
+            b.repeatType = ["none", "monthday", "days"].includes(b.repeatType)
+              ? b.repeatType
+              : "none";
+            b.repeatVal = Math.max(
+              1,
+              Math.min(b.repeatType === "monthday" ? 31 : 3650, +b.repeatVal || 1),
+            );
+            b.category = b.category || "Bills";
+            b.logToMoney = b.logToMoney !== false;
+            b.note = String(b.note || "");
+            b.settled = !!b.settled;
+            b.settledDate = b.settledDate || "";
+            b.history = Array.isArray(b.history) ? b.history.slice(-20) : [];
+          });
+          return S.bills;
+        };
+      let mr = "m",
+        ma0 = td(),
+        moneyTab = "ledger",
+        moneyPage = "overview",
+        selectedMoneyCategory = "bills",
+        editingMoneyCategory = null,
+        moneyCatScope = "period",
+        expandedMoney = new Set(),
+        expandedBills = new Set(),
+        billFormOpen = false,
+        billFormKind = "debt",
+        billFormRepeat = "monthday";
       const mper = () => {
         const a = new Date(ma0 + "T12:00:00"),
           Y = a.getFullYear(),
@@ -1548,106 +1629,243 @@
           })),
         };
       };
-      const vMoney = () => {
-        const P = mper(),
-          rw = P.rows.map((r) => {
-            const Lm = S.money.filter((x) => x.d.startsWith(r.p)),
-              c = {};
-            Lm.filter((x) => x.t == "out").forEach(
-              (x) => (c[ct(x)] = (c[ct(x)] || 0) + x.a),
-            );
-            return {
-              ...r,
-              c,
-              o: Object.values(c).reduce((a, b) => a + b, 0),
-              i: Lm.filter((x) => x.t == "in").reduce((a, x) => a + x.a, 0),
+      const inMoneyPeriod = (dateStr, P) =>
+          !!dateStr && P.rows.some((r) => dateStr.startsWith(r.p)),
+        firstLine = (s) =>
+          String(s || "")
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .find(Boolean) || "",
+        moneyEntryCard = (x) => {
+          const open = expandedMoney.has(x.id),
+            isIn = x.t === "in",
+            suit = isIn ? "♦" : "♥",
+            qc = isIn ? "#3f9c72" : "#c9647f",
+            catName = ct(x),
+            noteText = String(x.c || "").trim(),
+            headline = String(x.title || "").trim() || firstLine(noteText) || catName,
+            notePreview =
+              noteText && noteText !== headline
+                ? noteText
+                : noteText.length > 60 || noteText.includes("\n")
+                  ? noteText
+                  : "",
+            cats = ensureMoneyCategories();
+          return `<div class="tc tq-card tq-task-card mq-entry-card${open ? "" : " is-collapsed"}" data-money="${x.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head mq-entry-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.mtoggle('${x.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(headline)}</span><span class="mq-amt ${isIn ? "in" : "out"}">${isIn ? "+" : "−"}${fmtM(x.a)}</span></div><div class="tq-collapsed-summary mq-entry-summary" onclick="A.mtoggle('${x.id}')"><span>${esc(x.d)} · ${esc(catName)}${x.billName ? ` · 🌿 ${esc(x.billName)}` : ""}</span>${notePreview ? `<span class="tq-note-preview">📝 ${esc(notePreview.slice(0, 110))}${notePreview.length > 110 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="money-details-${x.id}"><div class="tq-field-grid"><label class="fl">Title / Item<input value="${esc(x.title || "")}" placeholder="What was this for?" onchange="A.mset('${x.id}','title',this.value)"></label><label class="fl">Amount<input type=number min="0" step="any" value="${x.a}" onchange="A.mset('${x.id}','a',this.value)"></label><label class="fl">Type<select onchange="A.mset('${x.id}','t',this.value)"><option value="out" ${!isIn ? "selected" : ""}>Expense</option><option value="in" ${isIn ? "selected" : ""}>Income</option></select></label><label class="fl">Category<select onchange="A.mset('${x.id}','cat',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === catName ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label><label class="fl">Date<input type=date value="${esc(x.d)}" onchange="A.mset('${x.id}','d',this.value)"></label></div><label class="tq-notes">Full note<textarea rows=3 oninput="this.style.height='auto';this.style.height=Math.max(84,this.scrollHeight)+'px'" onchange="A.mset('${x.id}','c',this.value)" placeholder="Write receipt details, payment method, who/where, or anything you want to remember…">${esc(x.c || "")}</textarea></label>${x.billName ? `<div class="g-sub" style="margin-top:6px">🌿 Linked payment from <b>${esc(x.billName)}</b></div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="money-details-${x.id}" onclick="A.mtoggle('${x.id}')">${open ? "Finish editing" : "View full"}</button><button class="q-ico del" onclick="A.mdel('${x.id}')" aria-label="Delete entry">${dc === "m:" + x.id ? "?" : "🗑"}</button></div></div>`;
+        },
+        nextBillDue = (b) => {
+          const today = td();
+          if (b.repeatType === "days") {
+            const base = b.dueDate && b.dueDate > today ? b.dueDate : today;
+            return pShift(base, Math.max(1, Math.min(3650, +b.repeatVal || 1)));
+          }
+          if (b.repeatType === "monthday") {
+            const day = Math.max(1, Math.min(31, +b.repeatVal || 1));
+            const makeDay = (y, m) => {
+              const dt = new Date(y, m, 1),
+                ny = dt.getFullYear(),
+                nm = dt.getMonth(),
+                last = new Date(ny, nm + 1, 0).getDate();
+              return `${ny}-${pad(nm + 1)}-${pad(Math.min(day, last))}`;
             };
-          }),
-          tot = { c: {}, o: 0, i: 0 };
-        rw.forEach((m) => {
-          tot.o += m.o;
-          tot.i += m.i;
-          CT.forEach((c) => (tot.c[c] = (tot.c[c] || 0) + (m.c[c] || 0)));
-        });
-        const mx = Math.max(1, ...rw.map((m) => m.o)),
-          T = tot.o,
-          per = mr == "y" ? "Month" : "Day";
-        let acc = 0;
-        const dn = T
-          ? CT.filter((c) => tot.c[c])
-              .map((c) => {
-                const fr = tot.c[c] / T,
-                  e = `<circle cx="60" cy="60" r="40" fill="none" stroke="${CC[CT.indexOf(c)]}" stroke-width="22" stroke-dasharray="${f1(fr * 251.3)} 251.3" stroke-dashoffset="${f1(-acc * 251.3)}" transform="rotate(-90 60 60)"/>`;
-                acc += fr;
-                return e;
-              })
-              .join("")
-          : "";
-        return (
-          `<div class="g-seg">${[
-            ["w", "Week"],
-            ["m", "Month"],
-            ["y", "Year"],
-          ]
-            .map(
-              ([k, n]) =>
-                `<button class="${mr == k ? "on" : ""}" onclick="mr='${k}';R()">${n}</button>`,
-            )
-            .join(
-              "",
-            )}</div><div class="q-top" style="border-color:#ffc94d"><div class=q-top-row><b style="font-family:inherit">${P.t}</b><small>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} view</small></div><div class=q-meta><span>Income <b class=in>+${tot.i}</b></span><span>Expense <b class=out>−${tot.o}</b></span><span>Saved <b>${tot.i - tot.o}</b></span></div><div class=g-bar lt style="margin-top:7px"><i style="width:${Math.min(100, (tot.i / Math.max(1, tot.i + T)) * 100)}%;background:#3f9c72"></i></div></div>
-<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default"><div class=q-title>＋ Add entry</div><div class=row><select id=mt style="max-width:110px"><option value=out>Expense</option><option value=in>Income</option></select><input id=ma type=number placeholder=Amount></div><div class=row><select id=mcat>${CT.map((c) => `<option>${c}</option>`).join("")}</select><input id=md type=date value=${td()}></div><input id=mc placeholder="Note"><button class="g-btn pri" style="width:100%;margin-top:6px" onclick="A.madd()">Add</button></div>
-<div class="q-top" style="border-color:#c8102e"><div class=q-top-row><b style="font-family:inherit">${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"} tracker</b><small>${P.t}</small></div><div class=row style="margin-top:5px"><button class=g-btn.sm onclick="A.mnav(-1)">◀</button><button class=g-btn.sm onclick="A.mnav(1)">▶</button></div></div><div class="q-card" style="--qc:#c8102e;display:block;cursor:default"><div class=sc><table class=mt><tr><th>${per}</th>${CT.map((c, k) => `<th style="background:${CC[k]}44">${c}</th>`).join("")}<th>Spent</th><th>Income</th><th>Saved</th></tr>` +
-          rw
-            .map(
-              (m) =>
-                `<tr><td>${m.l}</td>${CT.map((c) => {
-                  const v = m.c[c] || 0,
-                    b = S.bud[c];
-                  return `<td class="${mr == "y" && b && v > b ? "ov" : ""}">${v || "-"}</td>`;
-                }).join(
-                  "",
-                )}<td><b>${m.o || "-"}</b></td><td>${m.i || "-"}</td><td class="${m.i - m.o < 0 ? "ov" : ""}">${m.o || m.i ? m.i - m.o : "-"}</td></tr>`,
-            )
-            .join("") +
-          `<tr style="background:#f6d5d9"><td>Total</td>${CT.map((c) => {
-            const v = tot.c[c] || 0,
-              b = S.bud[c] * P.sc;
-            return `<td class="${b && v > b ? "ov" : ""}"><b>${v || "-"}</b></td>`;
-          }).join(
-            "",
-          )}<td><b>${tot.o || "-"}</b></td><td><b>${tot.i || "-"}</b></td><td><b>${tot.i - tot.o}</b></td></tr><tr><td>Monthly budget</td>${CT.map((c) => `<td><input type=number class=bi value="${S.bud[c] || ""}" onchange="A.mbud('${c}',this.value)" aria-label="${c} budget"></td>`).join("")}<td></td><td></td><td></td></tr></table></div></div><small class="g-sub">Red = over budget (budget is scaled to the period).</small>
-<div class="q-top" style="border-color:#6aa57a"><div class=q-top-row><b style="font-family:inherit">📊 Breakdown</b><small>Spending by ${per.toLowerCase()}</small></div></div>` +
-          rw
-            .map(
-              (m) =>
-                `<div class=row style="margin:2px 0"><small style="width:34px">${m.l}</small><div style="flex:1"><div class=sb style="width:${f1((m.o / mx) * 100)}%">${CT.map((c, j) => (m.c[c] ? `<i style="flex:${m.c[c]};background:${CC[j]}"></i>` : "")).join("")}</div></div><small>${m.o || ""}</small></div>`,
-            )
-            .join("") +
-          `<div class="q-top" style="border-color:#7b5ea7"><div class=q-top-row><b style="font-family:inherit">🏷 Categories</b><small>${mr == "y" ? "Year" : mr == "m" ? "Month" : "Week"}</small></div></div>` +
-          (T
-            ? `<div class=row><svg viewBox="0 0 120 120" width="130" height="130">${dn}</svg><div style="flex:1;font-size:12px">${CT.filter(
-                (c) => tot.c[c],
+            if (b.dueDate && b.dueDate > today) {
+              const dt = new Date(b.dueDate + "T12:00:00");
+              if (!Number.isNaN(dt.getTime()))
+                return makeDay(dt.getFullYear(), dt.getMonth() + 1);
+            }
+            const now = new Date(today + "T12:00:00");
+            const thisMonth = makeDay(now.getFullYear(), now.getMonth());
+            if (today < thisMonth && b.dueDate !== thisMonth) return thisMonth;
+            return makeDay(now.getFullYear(), now.getMonth() + 1);
+          }
+          return b.dueDate;
+        },
+        billRepeatLabel = (b) => {
+          if (b.repeatType === "monthday")
+            return `Every ${ordDay(b.repeatVal)} of month`;
+          if (b.repeatType === "days") {
+            const n = Math.max(1, +b.repeatVal || 1);
+            return n === 1 ? "Every day" : `Every ${n} days`;
+          }
+          return "One-time";
+        },
+        billDuePill = (b) => {
+          const today = td(),
+            lastPaid = b.history?.length
+              ? b.history[b.history.length - 1].d
+              : "",
+            paidToday = lastPaid === today;
+          if (!b.dueDate)
+            return paidToday
+              ? `<span class="mq-pill paid">✓ Paid today</span>`
+              : `<span class="mq-pill soft">Flexible</span>`;
+          const diff = pDiff(today, b.dueDate);
+          if (Number.isNaN(diff))
+            return `<span class="mq-pill soft">${esc(b.dueDate)}</span>`;
+          if (diff < 0)
+            return `<span class="mq-pill overdue">Past due · ${-diff}d</span>`;
+          if (diff === 0) return `<span class="mq-pill today">Due today</span>`;
+          if (diff <= 3)
+            return `<span class="mq-pill soon">${paidToday ? "✓ Paid · " : ""}Next in ${diff}d · ${b.dueDate}</span>`;
+          return `<span class="mq-pill ${paidToday ? "paid" : "soft"}">${paidToday ? "✓ Paid · " : ""}Next due ${b.dueDate}</span>`;
+        },
+        vLedger = () => {
+          const P = mper(),
+            cats = ensureMoneyCategories(),
+            periodEntries = (S.money || [])
+              .filter((x) => inMoneyPeriod(x.d, P))
+              .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0)),
+            totIn = periodEntries
+              .filter((x) => x.t === "in")
+              .reduce((a, x) => a + (+x.a || 0), 0),
+            totOut = periodEntries
+              .filter((x) => x.t === "out")
+              .reduce((a, x) => a + (+x.a || 0), 0),
+            net = totIn - totOut,
+            header = `<div class="g-seg">${[
+              ["w", "Week"],
+              ["m", "Month"],
+              ["y", "Year"],
+            ]
+              .map(
+                ([k, n]) =>
+                  `<button class="${mr == k ? "on" : ""}" onclick="A.mrange('${k}')">${n}</button>`,
               )
+              .join("")}</div><div class="q-top" style="border-color:#ffc94d"><div class="q-top-row"><div class="row" style="margin:0;gap:6px"><button class="g-btn sm" onclick="A.mnav(-1)" aria-label="Previous period">◀</button><b style="font-family:inherit">${P.t}</b><button class="g-btn sm" onclick="A.mnav(1)" aria-label="Next period">▶</button></div><small>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"}</small></div><div class="q-meta"><span>Income <b class="in">+${fmtM(totIn)}</b></span><span>Expense <b class="out">−${fmtM(totOut)}</b></span><span>Net <b class="${net >= 0 ? "in" : "out"}">${net >= 0 ? "+" : "−"}${fmtM(Math.abs(net))}</b></span></div><div class="g-bar lt" style="margin-top:7px"><i style="width:${Math.min(100, (totIn / Math.max(1, totIn + totOut)) * 100)}%;background:#3f9c72"></i></div></div>`;
+
+          if (moneyPage === "category") {
+            const activeCat =
+                cats.find((c) => c.id === selectedMoneyCategory) || cats[0],
+              allCatEntries = (S.money || [])
+                .filter((x) => ct(x) === activeCat.name)
+                .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0)),
+              shown =
+                moneyCatScope === "all"
+                  ? allCatEntries
+                  : allCatEntries.filter((x) => inMoneyPeriod(x.d, P)),
+              catIn = shown
+                .filter((x) => x.t === "in")
+                .reduce((a, x) => a + (+x.a || 0), 0),
+              catOut = shown
+                .filter((x) => x.t === "out")
+                .reduce((a, x) => a + (+x.a || 0), 0),
+              catNet = catIn - catOut;
+            return (
+              header +
+              `<div class="tq-notebook-heading"><button class="s" onclick="A.mpage('overview')">← All post-its</button><h4>${esc(activeCat.name)} post-it</h4><span>${shown.length} entr${shown.length === 1 ? "y" : "ies"} · ${catNet >= 0 ? "+" : "−"}${fmtM(Math.abs(catNet))}</span></div><div class="g-seg tq-tabs"><button class="${moneyCatScope === "period" ? "on" : ""}" onclick="A.mcatscope('period')">This ${mr === "y" ? "year" : mr === "m" ? "month" : "week"} (${allCatEntries.filter((x) => inMoneyPeriod(x.d, P)).length})</button><button class="${moneyCatScope === "all" ? "on" : ""}" onclick="A.mcatscope('all')">All time (${allCatEntries.length})</button></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCat.name)}</div><div class="q-form-row"><select id="mt" style="max-width:110px"><option value="out">Expense</option><option value="in" ${activeCat.name.toLowerCase() === "income" ? "selected" : ""}>Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Short title (optional)"></div><textarea id="mc" rows="2" placeholder="Full note (receipt, details, who/where)…"></textarea><div class="q-form-acts"><button class="g-btn gold" style="width:100%" onclick="A.madd('${esc(activeCat.name)}')">＋ Add entry</button></div></div><div class="gal tq-task-list">${shown.map(moneyEntryCard).join("")}</div>${shown.length ? "" : `<div class="g-empty"><b>♥</b>No entries in ${esc(activeCat.name)}${moneyCatScope === "period" ? " for this period" : ""}.</div>`}`
+            );
+          }
+
+          const addCard = `<div class="q-form tq-add"><div class="q-form-title">＋ Add entry</div><div class="q-form-row"><select id="mt" style="max-width:105px"><option value="out">Expense</option><option value="in">Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><select id="mcat">${cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("")}</select><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Short title (optional)"></div><textarea id="mc" rows="2" placeholder="Full note (receipt, details, who/where)…"></textarea><div class="q-form-acts"><button class="g-btn pri" style="width:100%" onclick="A.madd()">＋ Add entry</button></div></div>`;
+          const stickies = `<div class="tq-category-board"><div class="tq-category-heading"><h4>Category post-its</h4><span>${periodEntries.length} entr${periodEntries.length === 1 ? "y" : "ies"} across ${cats.length} post-its</span></div><div class="tq-sticky-grid">${cats
+            .map((category, index) => {
+              const items = periodEntries.filter(
+                  (x) => ct(x) === category.name,
+                ),
+                cIn = items
+                  .filter((x) => x.t === "in")
+                  .reduce((a, x) => a + (+x.a || 0), 0),
+                cOut = items
+                  .filter((x) => x.t === "out")
+                  .reduce((a, x) => a + (+x.a || 0), 0),
+                cNet = cIn - cOut,
+                statLine = items.length
+                  ? `${items.length} · ${cNet >= 0 ? "+" : "−"}${fmtM(Math.abs(cNet))}`
+                  : "0 entries";
+              return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.mcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${statLine}</small>${items.length ? `<ul>${items.slice(0, 4).map((x) => `<li>${esc((x.title || firstLine(x.c) || x.d.slice(5)).slice(0, 24))} · ${x.t === "in" ? "+" : "−"}${fmtM(x.a)}</li>`).join("")}${items.length > 4 ? `<li>+${items.length - 4} more…</li>` : ""}</ul>` : "<p>Tap to open or add.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.mcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.mcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "mcat:" + category.id ? "?" : "×"}</button></div>${editingMoneyCategory === category.id ? `<div class="tq-cat-rename"><input id="mcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.mcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
+            })
+            .join("")}</div><div class="tq-add-category"><input id="mcn" placeholder="New post-it category" onkeydown="event.key=='Enter'&&A.mcatadd()"><button class="g-btn gold" onclick="A.mcatadd()">＋ Add post-it</button></div></div>`;
+          const recentList = `<div class="tq-category-heading" style="margin:10px 0 6px"><h4>Entries in ${esc(P.t)}</h4><span>Tap View full for full note</span></div><div class="gal tq-task-list">${periodEntries.map(moneyEntryCard).join("")}</div>${periodEntries.length ? "" : '<div class="g-empty"><b>♥</b>No entries in this period yet.</div>'}`;
+          return header + addCard + stickies + recentList;
+        },
+        vBills = () => {
+          const bills = ensureBills(),
+            cats = ensureMoneyCategories(),
+            active = bills
+              .filter((b) => !b.settled)
+              .sort((a, b) => {
+                const da = a.dueDate || "9999-99-99",
+                  db = b.dueDate || "9999-99-99";
+                return da.localeCompare(db);
+              }),
+            settled = bills.filter((b) => b.settled),
+            toClear = active.reduce(
+              (sum, b) =>
+                sum +
+                (b.kind === "debt" || b.total > 0
+                  ? Math.max(0, b.remaining)
+                  : b.amount),
+              0,
+            ),
+            clearedTotal = bills.reduce((sum, b) => sum + (b.paidTotal || 0), 0),
+            debtTotals = bills.filter((b) => b.kind === "debt" || b.total > 0),
+            debtBase = debtTotals.reduce(
+              (sum, b) => sum + Math.max(b.total, b.paidTotal + b.remaining),
+              0,
+            ),
+            debtPaid = debtTotals.reduce((sum, b) => sum + (b.paidTotal || 0), 0),
+            progressPct = debtBase
+              ? Math.min(100, Math.round((debtPaid / debtBase) * 100))
+              : bills.length
+                ? Math.round((settled.length / bills.length) * 100)
+                : 0,
+            showAdd = billFormOpen || !bills.length;
+
+          const topCard = `<div class="q-top mq-bills-top"><div class="q-top-row"><div class="q-day">SETTLE <small>at your pace</small></div><small>${active.length} active · ${settled.length} settled</small></div><div class="g-bar lt" style="margin-top:7px"><i style="width:${progressPct}%;background:#3f9c72"></i></div><div class="tq-summary" style="margin-top:8px"><span>Cleared so far <b style="color:#2b7a57">${fmtM(clearedTotal)}</b></span><span>Remaining <b>${fmtM(toClear)}</b></span></div><div class="g-sub" style="margin-top:4px">${debtBase ? `${progressPct}% of tracked payoff balances cleared — every little payment counts.` : "Keep recurring bills and payoffs organized without the stress."}</div></div>`;
+
+          const toggleAddRow = `<div class="row" style="margin:8px 0"><button class="g-btn ${showAdd ? "" : "gold"}" style="width:100%" onclick="A.bformtoggle()">${showAdd ? "Hide form" : "＋ Add bill or payoff"}</button></div>`;
+
+          const addForm = showAdd
+            ? `<div class="q-form tq-add"><div class="q-form-title">🌿 New bill or payoff</div><div class="g-seg tq-tabs" style="margin-bottom:4px"><button type="button" class="${billFormKind === "debt" ? "on" : ""}" onclick="A.bformkind('debt')">🌱 Payoff / Debt</button><button type="button" class="${billFormKind === "bill" ? "on" : ""}" onclick="A.bformkind('bill')">🧾 Recurring Bill</button></div><div class="q-form-row"><input id="bn" placeholder="${billFormKind === "debt" ? "What to clear (e.g. Card, Loan, Alex)" : "Bill name (e.g. Phone, Rent, Internet)"}"></div><div class="q-form-row"><label class="fl">${billFormKind === "debt" ? "Usual payment" : "Amount"}<input id="ba" type="number" min="0" step="any" placeholder="0"></label>${billFormKind === "debt" ? `<label class="fl">Total balance to clear<input id="btot" type="number" min="0" step="any" placeholder="Total owed"></label>` : ""}<label class="fl">Next due date<input id="bdue" type="date" value="${td()}"></label></div><div class="q-form-row"><label class="fl">Repeat<select id="brep" onchange="A.bformrep(this.value)"><option value="monthday" ${billFormRepeat === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${billFormRepeat === "days" ? "selected" : ""}>Every N days</option><option value="none" ${billFormRepeat === "none" ? "selected" : ""}>One-time</option></select></label>${billFormRepeat === "monthday" ? `<label class="fl">Day of month (1–31)<input id="bval" type="number" min="1" max="31" value="1"></label>` : billFormRepeat === "days" ? `<label class="fl">Every N days<input id="bval" type="number" min="1" max="3650" value="30"></label>` : ""}<label class="fl">Category<select id="bcat">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === "Bills" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row"><input id="blog" type="checkbox" checked><span>Also log payments into Expense / Income</span></label><textarea id="bnote" rows="2" placeholder="Optional note (account info, link, reminder)…"></textarea><div class="q-form-acts"><button class="g-btn pri" style="width:100%" onclick="A.badd()">Save</button></div></div>`
+            : "";
+
+          const today = td();
+          const billCard = (b) => {
+            const open = expandedBills.has(b.id),
+              isDebt = b.kind === "debt" || b.total > 0,
+              suit = isDebt ? "♦" : "♣",
+              isOverdue = !b.settled && !!b.dueDate && b.dueDate < today,
+              qc = isOverdue ? "#d93848" : isDebt ? "#3f9c72" : "#7d7bb5",
+              lastPaid = b.history?.length
+                ? b.history[b.history.length - 1].d
+                : "",
+              baseTotal = isDebt ? Math.max(b.total, b.paidTotal + b.remaining) : 0,
+              pct =
+                isDebt && baseTotal > 0
+                  ? Math.min(100, Math.round((b.paidTotal / baseTotal) * 100))
+                  : 0,
+              payAmt = isDebt
+                ? b.remaining > 0
+                  ? Math.min(b.amount || b.remaining, b.remaining)
+                  : b.amount
+                : b.amount,
+              finishes = isDebt && b.remaining > 0 && payAmt >= b.remaining,
+              stepsLeft =
+                isDebt && b.remaining > 0 && b.amount > 0
+                  ? Math.ceil(b.remaining / b.amount)
+                  : 0;
+            return `<div class="tc tq-card tq-task-card mq-bill-card${isOverdue ? " is-overdue" : ""}${open ? "" : " is-collapsed"}" data-bill="${b.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.btoggle('${b.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(b.name)}</span>${billDuePill(b)}</div><div class="mq-bill-meta">${b.dueDate ? `<span>${isOverdue ? "Was due" : "Next due"} <b>${esc(b.dueDate)}</b></span>` : ""}${lastPaid ? `<span>✓ Paid <b>${esc(lastPaid === today ? "today" : lastPaid)}</b></span>` : ""}<span>${esc(billRepeatLabel(b))}</span><span>${esc(b.category)}</span>${b.amount ? `<span>${isDebt ? "Step" : "Amount"} <b>${fmtM(b.amount)}</b></span>` : ""}${isDebt && b.remaining > 0 ? `<span><b>${fmtM(b.remaining)}</b> left${baseTotal ? ` of ${fmtM(baseTotal)}` : ""}${stepsLeft ? ` · ~${stepsLeft}×` : ""}</span>` : ""}</div>${isDebt && baseTotal > 0 ? `<div class="mq-payoff-bar"><div class="g-bar"><i style="width:${pct}%;background:#3f9c72"></i></div><small>${pct}% cleared</small></div>` : ""}${b.note && !open ? `<div class="tq-note-preview" style="margin-top:3px;font-size:11px;color:#8a7b83">📝 ${esc(firstLine(b.note).slice(0, 90))}</div>` : ""}<div class="mq-pay-row"><button class="g-btn sm ${finishes ? "gold" : "pri"}" onclick="A.bpay('${b.id}')">${finishes ? `✨ Settle ${fmtM(payAmt)}` : payAmt > 0 ? `✓ Pay ${fmtM(payAmt)}` : "✓ Mark paid"}</button>${isDebt && b.remaining > 0 ? `<div class="mq-chip-in"><input id="bchip_${b.id}" type="number" min="0.01" step="any" placeholder="Extra"><button class="g-btn sm" onclick="A.bpay('${b.id}','bchip_${b.id}')">Chip in</button></div>` : ""}</div><div class="tq-task-details" id="bill-details-${b.id}"><div class="tq-field-grid"><label class="fl">Name<input value="${esc(b.name)}" onchange="A.bset('${b.id}','name',this.value)"></label><label class="fl">Type<select onchange="A.bset('${b.id}','kind',this.value)"><option value="debt" ${b.kind === "debt" ? "selected" : ""}>Payoff / Debt</option><option value="bill" ${b.kind === "bill" ? "selected" : ""}>Recurring Bill</option></select></label><label class="fl">${isDebt ? "Usual payment" : "Amount"}<input type="number" min="0" step="any" value="${b.amount}" onchange="A.bset('${b.id}','amount',this.value)"></label>${b.kind === "debt" || b.total > 0 ? `<label class="fl">Remaining left<input type="number" min="0" step="any" value="${b.remaining}" onchange="A.bset('${b.id}','remaining',this.value)"></label><label class="fl">Starting total<input type="number" min="0" step="any" value="${b.total}" onchange="A.bset('${b.id}','total',this.value)"></label>` : ""}<label class="fl">Next due date<input type="date" value="${esc(b.dueDate)}" onchange="A.bset('${b.id}','dueDate',this.value)"></label><label class="fl">Repeat<select onchange="A.bset('${b.id}','repeatType',this.value)"><option value="monthday" ${b.repeatType === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${b.repeatType === "days" ? "selected" : ""}>Every N days</option><option value="none" ${b.repeatType === "none" ? "selected" : ""}>One-time</option></select></label>${b.repeatType !== "none" ? `<label class="fl">${b.repeatType === "monthday" ? "Day of month (1–31)" : "Every N days"}<input type="number" min="1" max="${b.repeatType === "monthday" ? 31 : 3650}" value="${b.repeatVal}" onchange="A.bset('${b.id}','repeatVal',this.value)"></label>` : ""}<label class="fl">Category<select onchange="A.bset('${b.id}','category',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === b.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row" style="margin-top:8px"><input type="checkbox" ${b.logToMoney ? "checked" : ""} onchange="A.bset('${b.id}','logToMoney',this.checked)"><span>Also log payments into Expense / Income</span></label><label class="tq-notes">Full note<textarea rows="3" oninput="this.style.height='auto';this.style.height=Math.max(84,this.scrollHeight)+'px'" onchange="A.bset('${b.id}','note',this.value)" placeholder="Account number, payment link, or notes…">${esc(b.note)}</textarea></label>${b.history.length ? `<div class="mq-history"><div class="row" style="margin:0 0 4px"><small><b>Recent payments</b></small><button class="g-btn sm" onclick="A.bundo('${b.id}')">↶ Undo last</button></div>${b.history.slice(-5).reverse().map((h) => `<div class="mq-hist-row"><span>${esc(h.d)}</span><b>−${fmtM(h.a)}</b></div>`).join("")}</div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="bill-details-${b.id}" onclick="A.btoggle('${b.id}')">${open ? "Finish editing" : "View full"}</button><button class="q-ico del" onclick="A.bdel('${b.id}')" aria-label="Delete">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`;
+          };
+
+          const activeHtml = active.length
+            ? `<div class="gal tq-task-list">${active.map(billCard).join("")}</div>`
+            : `<div class="g-empty"><b>✨</b>Nothing waiting to be paid right now.</div>`;
+
+          const settledHtml = settled.length
+            ? `<details class="g-more" style="margin-top:10px"><summary>✨ Settled & cleared (${settled.length})</summary><div class="gal tq-task-list" style="margin-top:8px">${settled
                 .map(
-                  (c) =>
-                    `<div><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${CC[CT.indexOf(c)]}"></span> ${c} ${Math.round((tot.c[c] / T) * 100)}%</div>`,
+                  (b) =>
+                    `<div class="tc tq-card tq-done mq-settled-card" data-suit="✨"><span class="q-chk" aria-hidden="true">✓</span><div class="q-main"><div class="q-title"><span class="t">${esc(b.name)}</span></div><div class="q-meta"><span>Cleared ${esc(b.settledDate || "")}</span><span>Total paid ${fmtM(b.paidTotal)}</span></div></div><div class="q-acts"><button class="q-ico" title="Reopen" aria-label="Reopen" onclick="A.breopen('${b.id}')">↶</button><button class="q-ico del" aria-label="Delete" onclick="A.bdel('${b.id}')">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`,
                 )
-                .join("")}</div></div>`
-            : "<p>No expenses in this period.</p>") +
-          `<div class="q-top" style="border-color:#4b8bb3"><div class=q-top-row><b style="font-family:inherit">🧾 Entries</b><small>Latest 40</small></div></div>
-          <div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default">` +
-          (S.money
-            .filter((x) => rw.some((r) => x.d.startsWith(r.p)))
-            .sort((a, b) => (a.d < b.d ? 1 : -1))
-            .slice(0, 40)
-            .map(
-              (x) =>
-                `<div class=row><span class=g-sub>${x.d.slice(5)} · ${esc(ct(x))}${x.c ? " · " + esc(x.c) : ""}</span><span class=${x.t}><b>${x.t == "in" ? "+" : "−"}${x.a}</b><button class="q-ico del" onclick="A.mdel('${x.id}')" aria-label="Delete">✕</button></span></div>`,
-            )
-            .join("") || '<small class="g-sub">No entries in this period.</small>') +
-          `</div>`
-        );
+                .join("")}</div></details>`
+            : "";
+
+          return topCard + toggleAddRow + addForm + activeHtml + settledHtml;
+        };
+      const vMoney = () => {
+        const activeCount = ensureBills().filter((b) => !b.settled).length;
+        const tabs = `<div class="g-seg tq-tabs tq-main-tabs"><button class="${moneyTab === "ledger" ? "on" : ""}" onclick="A.mtab('ledger')">💸 Expense / Income</button><button class="${moneyTab === "bills" ? "on" : ""}" onclick="A.mtab('bills')">🌿 Bills & Settle${activeCount ? ` (${activeCount})` : ""}</button></div>`;
+        return tabs + (moneyTab === "bills" ? vBills() : vLedger());
       };
       // ---------- tasks
       const dd = (x) =>
@@ -2839,14 +3057,112 @@
           save();
           R();
         },
-        madd: () => {
-          const a = +v("ma");
-          if (!a) return;
+        mtab: (t) => {
+          moneyTab = t === "bills" ? "bills" : "ledger";
+          R();
+        },
+        mpage: (p) => {
+          moneyPage = p === "category" ? "category" : "overview";
+          R();
+        },
+        mrange: (k) => {
+          mr = k;
+          R();
+        },
+        mcatscope: (s) => {
+          moneyCatScope = s === "all" ? "all" : "period";
+          R();
+        },
+        mcatopen: (catId) => {
+          selectedMoneyCategory = catId;
+          moneyPage = "category";
+          moneyCatScope = "period";
+          R();
+        },
+        mcatadd: () => {
+          const name = v("mcn").trim(),
+            cats = ensureMoneyCategories();
+          if (!name) return;
+          if (cats.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+            return alert("A post-it category with that name already exists.");
+          const category = { id: id(), name };
+          cats.push(category);
+          selectedMoneyCategory = category.id;
+          editingMoneyCategory = null;
+          save();
+          R();
+        },
+        mcatedit: (catId) => {
+          editingMoneyCategory = editingMoneyCategory === catId ? null : catId;
+          R();
+        },
+        mcatrename: (catId) => {
+          const name = v("mcr" + catId).trim(),
+            cats = ensureMoneyCategories(),
+            category = cats.find((c) => c.id === catId);
+          if (!category || !name) return;
+          if (
+            cats.some(
+              (c) => c.id !== catId && c.name.toLowerCase() === name.toLowerCase(),
+            )
+          )
+            return alert("A post-it category with that name already exists.");
+          const oldName = category.name;
+          category.name = name;
+          (S.money || []).forEach((x) => {
+            if (x.cat === oldName) x.cat = name;
+          });
+          (S.bills || []).forEach((b) => {
+            if (b.category === oldName) b.category = name;
+          });
+          editingMoneyCategory = null;
+          save();
+          R();
+        },
+        mcatdel: (catId) => {
+          const cats = ensureMoneyCategories();
+          if (cats.length <= 1)
+            return alert("Keep at least one category post-it.");
+          if (!sure("mcat:" + catId)) return;
+          const removed = cats.find((c) => c.id === catId),
+            fallback = cats.find((c) => c.id !== catId);
+          if (removed && fallback) {
+            (S.money || []).forEach((x) => {
+              if (x.cat === removed.name) x.cat = fallback.name;
+            });
+            (S.bills || []).forEach((b) => {
+              if (b.category === removed.name) b.category = fallback.name;
+            });
+          }
+          S.moneyCategories = cats.filter((c) => c.id !== catId);
+          if (selectedMoneyCategory === catId) selectedMoneyCategory = fallback.id;
+          if (editingMoneyCategory === catId) editingMoneyCategory = null;
+          save();
+          R();
+        },
+        mtoggle: (entryId) => {
+          const active = document.activeElement;
+          if (
+            active instanceof HTMLElement &&
+            active.matches("input, textarea, select")
+          )
+            active.blur();
+          if (expandedMoney.has(entryId)) expandedMoney.delete(entryId);
+          else expandedMoney.add(entryId);
+          R();
+        },
+        madd: (presetCat) => {
+          const a = Math.abs(+v("ma") || 0);
+          if (!a) return alert("Enter an amount first.");
+          const catEl = document.getElementById("mcat"),
+            catName = presetCat || (catEl ? catEl.value : "Other"),
+            title = (document.getElementById("mtitle")?.value || "").trim();
           S.money.push({
             id: id(),
             t: v("mt"),
-            a: Math.abs(a),
-            cat: v("mcat"),
+            a,
+            cat: catName,
+            title,
             c: v("mc"),
             d: v("md") || td(),
           });
@@ -2854,8 +3170,20 @@
           save();
           R();
         },
+        mset: (entryId, field, val) => {
+          const item = (S.money || []).find((x) => x.id === entryId);
+          if (!item) return;
+          if (field === "a") item.a = Math.max(0, +val || 0);
+          else if (field === "d") item.d = val || td();
+          else if (field === "t") item.t = val === "in" ? "in" : "out";
+          else item[field] = val;
+          save();
+          R();
+        },
         mdel: (i) => {
+          if (!sure("m:" + i)) return;
           S.money = S.money.filter((x) => x.id != i);
+          expandedMoney.delete(i);
           save();
           R();
         },
@@ -2871,6 +3199,218 @@
         },
         mbud: (c, x) => {
           S.bud[c] = +x || 0;
+          save();
+          R();
+        },
+        bformtoggle: () => {
+          billFormOpen = !billFormOpen;
+          R();
+        },
+        bformkind: (k) => {
+          billFormKind = k === "bill" ? "bill" : "debt";
+          R();
+        },
+        bformrep: (r) => {
+          billFormRepeat = ["none", "monthday", "days"].includes(r) ? r : "none";
+          R();
+        },
+        badd: () => {
+          const name = (document.getElementById("bn")?.value || "").trim(),
+            amount = Math.max(0, +(document.getElementById("ba")?.value || 0)),
+            totalRaw = Math.max(
+              0,
+              +(document.getElementById("btot")?.value || 0),
+            ),
+            dueDate = document.getElementById("bdue")?.value || "",
+            repeatType = document.getElementById("brep")?.value || "none",
+            repeatVal = Math.max(
+              1,
+              Math.min(
+                repeatType === "monthday" ? 31 : 3650,
+                +(document.getElementById("bval")?.value || 1),
+              ),
+            ),
+            category = document.getElementById("bcat")?.value || "Bills",
+            logToMoney = !!document.getElementById("blog")?.checked,
+            note = document.getElementById("bnote")?.value || "";
+          if (!name) return alert("Give this bill or payoff a name.");
+          const total =
+            billFormKind === "debt" ? Math.max(totalRaw, amount) : 0;
+          const item = {
+            id: id(),
+            kind: billFormKind,
+            name,
+            amount,
+            total,
+            remaining: billFormKind === "debt" ? total : 0,
+            paidTotal: 0,
+            dueDate,
+            repeatType,
+            repeatVal,
+            category,
+            logToMoney,
+            note,
+            settled: false,
+            settledDate: "",
+            history: [],
+          };
+          ensureBills().push(item);
+          billFormOpen = false;
+          save();
+          R();
+        },
+        btoggle: (billId) => {
+          const active = document.activeElement;
+          if (
+            active instanceof HTMLElement &&
+            active.matches("input, textarea, select")
+          )
+            active.blur();
+          if (expandedBills.has(billId)) expandedBills.delete(billId);
+          else expandedBills.add(billId);
+          R();
+        },
+        bset: (billId, field, val) => {
+          const b = ensureBills().find((x) => x.id === billId);
+          if (!b) return;
+          if (field === "name") {
+            if (!String(val || "").trim()) return;
+            b.name = String(val).trim();
+          } else if (field === "kind") {
+            b.kind = val === "debt" ? "debt" : "bill";
+            if (b.kind === "debt" && !b.total && !b.remaining) {
+              b.total = b.amount;
+              b.remaining = b.amount;
+            }
+          } else if (field === "amount") {
+            b.amount = Math.max(0, +val || 0);
+          } else if (field === "remaining") {
+            b.remaining = Math.max(0, +val || 0);
+            if (b.total < b.paidTotal + b.remaining)
+              b.total = b.paidTotal + b.remaining;
+            if ((b.kind === "debt" || b.total > 0) && b.remaining <= 0) {
+              b.settled = true;
+              b.settledDate = td();
+            } else {
+              b.settled = false;
+              b.settledDate = "";
+            }
+          } else if (field === "total") {
+            b.total = Math.max(0, +val || 0);
+            b.remaining = Math.max(0, b.total - b.paidTotal);
+          } else if (field === "repeatVal") {
+            b.repeatVal = Math.max(
+              1,
+              Math.min(b.repeatType === "monthday" ? 31 : 3650, +val || 1),
+            );
+          } else if (field === "logToMoney") {
+            b.logToMoney = !!val;
+          } else {
+            b[field] = val;
+          }
+          save();
+          R();
+        },
+        bpay: (billId, customInputId) => {
+          const b = ensureBills().find((x) => x.id === billId);
+          if (!b) return;
+          const isDebt = b.kind === "debt" || b.total > 0;
+          let payAmt = b.amount;
+          if (customInputId) {
+            const customVal = +(
+              document.getElementById(customInputId)?.value || 0
+            );
+            if (!(customVal > 0)) return alert("Enter an amount to chip in.");
+            payAmt = customVal;
+          } else if (isDebt && b.remaining > 0) {
+            payAmt = Math.min(b.amount || b.remaining, b.remaining);
+          }
+          const today = td(),
+            prevDue = b.dueDate,
+            prevRemaining = b.remaining;
+          let moneyId = "";
+          if (b.logToMoney && payAmt > 0) {
+            moneyId = id();
+            S.money.push({
+              id: moneyId,
+              t: "out",
+              a: payAmt,
+              cat: b.category || "Bills",
+              title: b.name,
+              c: b.note
+                ? `${isDebt ? "Payoff payment" : "Bill payment"}\n${b.note}`
+                : isDebt
+                  ? "Payoff payment"
+                  : "Bill payment",
+              d: today,
+              billId: b.id,
+              billName: b.name,
+            });
+          }
+          b.paidTotal = Math.max(0, (b.paidTotal || 0) + payAmt);
+          b.history = b.history || [];
+          b.history.push({
+            id: id(),
+            d: today,
+            a: payAmt,
+            prevDue,
+            prevRemaining,
+            moneyId,
+          });
+          if (b.history.length > 20)
+            b.history.splice(0, b.history.length - 20);
+
+          if (isDebt) {
+            b.remaining = Math.max(0, +(b.remaining - payAmt).toFixed(2));
+            if (b.remaining <= 0) {
+              b.settled = true;
+              b.settledDate = today;
+              xp(15);
+            } else {
+              if (b.repeatType !== "none") b.dueDate = nextBillDue(b);
+              else if (b.dueDate && b.dueDate <= today) b.dueDate = "";
+              xp(5);
+            }
+          } else {
+            if (b.repeatType !== "none") b.dueDate = nextBillDue(b);
+            else {
+              b.settled = true;
+              b.settledDate = today;
+            }
+            xp(5);
+          }
+          save();
+          R();
+        },
+        bundo: (billId) => {
+          const b = ensureBills().find((x) => x.id === billId);
+          if (!b || !b.history?.length) return;
+          const lastPay = b.history.pop();
+          b.paidTotal = Math.max(0, +(b.paidTotal - lastPay.a).toFixed(2));
+          if (lastPay.prevRemaining != null) b.remaining = lastPay.prevRemaining;
+          if (lastPay.prevDue !== undefined) b.dueDate = lastPay.prevDue;
+          b.settled = false;
+          b.settledDate = "";
+          if (lastPay.moneyId)
+            S.money = (S.money || []).filter((x) => x.id !== lastPay.moneyId);
+          save();
+          R();
+        },
+        breopen: (billId) => {
+          const b = ensureBills().find((x) => x.id === billId);
+          if (!b) return;
+          b.settled = false;
+          b.settledDate = "";
+          if ((b.kind === "debt" || b.total > 0) && b.remaining <= 0) {
+            b.remaining = b.amount || b.total || 0;
+          }
+          save();
+          R();
+        },
+        bdel: (billId) => {
+          if (!sure("b:" + billId)) return;
+          S.bills = ensureBills().filter((x) => x.id !== billId);
+          expandedBills.delete(billId);
           save();
           R();
         },

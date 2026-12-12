@@ -2258,3 +2258,141 @@ input[type="range"] {
 .it-add .q-form-row {
   align-items: flex-end;
 }
+
+/* ---------- Safe box: clean entries, post-its & bills/settle ---------- */
+.mq-entry-head,
+.mq-entry-summary {
+  cursor: pointer;
+}
+.mq-headline {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 700 14px/1.35 Quicksand, Mali, sans-serif;
+  color: var(--k);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mq-amt {
+  flex: none;
+  font: 700 14px/1.2 Quicksand, Mali, sans-serif;
+  white-space: nowrap;
+}
+.mq-amt.in {
+  color: var(--ok);
+}
+.mq-amt.out {
+  color: var(--r);
+}
+.mq-bills-top {
+  border-color: #c8e6d4 !important;
+}
+.mq-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font: 700 10px/1.4 Quicksand, Mali, sans-serif;
+  white-space: nowrap;
+}
+.mq-pill.soft {
+  background: #f2effa;
+  color: #5a4a8f;
+}
+.mq-pill.today {
+  background: #fff3cc;
+  color: #8a6412;
+}
+.mq-pill.soon {
+  background: #f7edf1;
+  color: #8c415a;
+}
+.mq-pill.gentle {
+  background: #fbf3e4;
+  color: #8c6b32;
+}
+.mq-pill.overdue {
+  background: #fde0e3;
+  color: #a61e2b;
+}
+.mq-pill.paid {
+  background: #e5f6ec;
+  color: #246b47;
+}
+.tq-card.tq-task-card.mq-bill-card.is-overdue {
+  background: #fff1f1;
+  border-color: #e47b84;
+  border-left: 4px solid #d93848;
+  --qc: #d93848;
+}
+.tq-card.tq-task-card.mq-bill-card.is-overdue .mq-headline {
+  color: #8f1d28;
+}
+.mq-bill-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #756871;
+}
+.mq-payoff-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.mq-payoff-bar .g-bar {
+  flex: 1;
+}
+.mq-payoff-bar small {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2b7a57;
+  white-space: nowrap;
+}
+.mq-pay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+}
+.mq-chip-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.mq-chip-in input {
+  width: 74px !important;
+  padding: 4px 7px !important;
+  font-size: 12px !important;
+}
+.mq-check-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #5a4a55;
+  cursor: pointer;
+}
+.mq-check-row input {
+  width: auto;
+  margin: 0;
+}
+.mq-history {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+.mq-hist-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #6b5e67;
+  padding: 2px 0;
+}
+.mq-settled-card {
+  background: #f4faf6;
+  border-color: #c8e6d4;
+}
+

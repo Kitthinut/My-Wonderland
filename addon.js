@@ -642,24 +642,35 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   /* ================= JOURNAL (journal + manifest merged) ================= */
   let jd = td(),
     jt = "am";
-  const jf = (j, s, k, l, r) =>
-    `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k])}</textarea></div>`;
+  const FEELS = [
+    "Calm",
+    "Focused",
+    "Hopeful",
+    "Tired",
+    "Anxious",
+    "Irritable",
+    "Overwhelmed",
+    "Grateful",
+  ];
+  const jf = (j, s, k, l, r, fbKey) =>
+    `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
   const vJrn = () => {
     const j = S.jr[jd] || {},
-      af = pick([...S.affs, ...AF], jd, j.ao);
+      af = pick([...S.affs, ...AF], jd, j.ao),
+      feels = Array.isArray(j.feel) ? j.feel : [];
     return (
       `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button></div></div>` +
       `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
       `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
       (jt == "am"
         ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
+          `<div class="q-card" style="--qc:#3f9c72;display:block;cursor:default;margin-bottom:7px"><div class=q-title>🩺 Check-up</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.f('energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${j.energy === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.f('stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(j.stress) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.f('pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(j.pain) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="g-chips" style="margin-top:6px">${FEELS.map((f) => `<button class="g-btn sm ${feels.includes(f) ? "pri" : ""}" onclick="JN.feel('${f}')">${f}</button>`).join("")}</div></div>` +
           jf(j, "am", "int", "Today's intention") +
-          jf(j, "am", "gra", "Grateful for", 3) +
           jf(j, "am", "goal", "Top goal today")
-        : jf(j, "pm", "well", "What went well") +
-          jf(j, "pm", "les", "A lesson I learned") +
-          `<button class="g-btn sm" onclick="JN.tolog()">📚 Add lesson to my Logs</button>` +
+        : jf(j, "pm", "day", "How's your day?", 3, "well") +
           jf(j, "pm", "win", "A win I'm celebrating") +
+          jf(j, "pm", "les", "A lesson I learned") +
+          `<button class="g-btn sm" onclick="JN.tolog()" style="margin-bottom:7px">📚 Add lesson to my Logs</button>` +
           jf(j, "pm", "ref", "Reflection", 3))
     );
   };
@@ -679,6 +690,15 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     f: (k, x) => {
       (S.jr[jd] = S.jr[jd] || {})[k] = x;
       save();
+    },
+    feel: (tag) => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j.feel = Array.isArray(j.feel) ? j.feel : [];
+      const idx = j.feel.indexOf(tag);
+      if (idx >= 0) j.feel.splice(idx, 1);
+      else j.feel.push(tag);
+      save();
+      R();
     },
     wx: (i) => {
       const j = (S.jr[jd] = S.jr[jd] || {});
@@ -906,6 +926,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
             weather: j.wx != null ? WX[j.wx] : "",
             temp: j.temp ?? "",
             mood: j.mood != null ? MN[j.mood] : "",
+            energy: j.energy ?? "",
+            stress: j.stress ?? "",
+            pain: j.pain ?? "",
+            feelings: Array.isArray(j.feel) ? j.feel.join(", ") : "",
             ...flat(j.am, "am_"),
             ...flat(j.pm, "pm_"),
           })),
@@ -933,6 +957,13 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         (S.food || []).map(({ img, ...x }) => x),
       );
       add("Money", S.money || []);
+      add(
+        "Bills & Payoff",
+        (S.bills || []).map(({ history, ...b }) => ({
+          ...b,
+          payments: (history || []).length,
+        })),
+      );
       add(
         "Tasks",
         (S.tasks || []).map((task) => ({
