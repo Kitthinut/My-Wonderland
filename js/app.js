@@ -1373,15 +1373,17 @@
             const M = L.filter((x) => mi(x) == i);
             return M.length
               ? `<div class=row><b>${MI[i]} ${t}</b><small>${sm("k", M)} kcal</small></div>` +
-                  M.map(
-                    (x) =>
-                      `<div class=meal>${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}</small></span><button class=s onclick="A.fav('${x.id}')" aria-label="Save meal">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>`,
-                  ).join("")
+                  M.map((x) => {
+                    const linked = x.moneyId
+                      ? (S.money || []).find((m) => m.id === x.moneyId)
+                      : null;
+                    return `<div class=meal>${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>`;
+                  }).join("")
               : "";
           }).join("") || "<p>No meals logged for this day.</p>") +
-          `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
+          `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><div class=row><input id=fcost type=number min=0 step="any" placeholder="Cost (optional → Expense)"><select id=fcat style="max-width:145px">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === "Food & Drink" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
           (S.favs.length
-            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">✕</button></span>`).join("")}</div>`
+            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">✕</button></span>`).join("")}</div>`
             : "") +
           `<details><summary>Food calendar</summary><div class=row><button class=s onclick="A.fm(-1)">◀</button><b>${new Date(y, m - 1, 1).toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.fm(1)">▶</button></div><div class=grid>${g}</div></details>`
         );
@@ -1599,6 +1601,7 @@
         moneyCatScope = "period",
         expandedMoney = new Set(),
         expandedBills = new Set(),
+        linkingFoodId = null,
         billFormOpen = false,
         billFormKind = "debt",
         billFormRepeat = "monthday";
@@ -1657,8 +1660,15 @@
                 : noteText.length > 60 || noteText.includes("\n")
                   ? noteText
                   : "",
-            cats = ensureMoneyCategories();
-          return `<div class="tc tq-card tq-task-card mq-entry-card${open ? "" : " is-collapsed"}" data-money="${x.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head mq-entry-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.mtoggle('${x.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(headline)}</span><span class="mq-amt ${isIn ? "in" : "out"}">${isIn ? "+" : "−"}${fmtM(x.a)}</span></div><div class="tq-collapsed-summary mq-entry-summary" onclick="A.mtoggle('${x.id}')"><span>${esc(x.d)} · ${esc(catName)}${x.billName ? ` · 🌿 ${esc(x.billName)}` : ""}</span>${notePreview ? `<span class="tq-note-preview">📝 ${esc(notePreview.slice(0, 110))}${notePreview.length > 110 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="money-details-${x.id}"><div class="tq-field-grid"><label class="fl">Title / Item<input value="${esc(x.title || "")}" placeholder="What was this for?" onchange="A.mset('${x.id}','title',this.value)"></label><label class="fl">Amount<input type=number min="0" step="any" value="${x.a}" onchange="A.mset('${x.id}','a',this.value)"></label><label class="fl">Type<select onchange="A.mset('${x.id}','t',this.value)"><option value="out" ${!isIn ? "selected" : ""}>Expense</option><option value="in" ${isIn ? "selected" : ""}>Income</option></select></label><label class="fl">Category<select onchange="A.mset('${x.id}','cat',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === catName ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label><label class="fl">Date<input type=date value="${esc(x.d)}" onchange="A.mset('${x.id}','d',this.value)"></label></div><label class="tq-notes">Full note<textarea rows=3 oninput="this.style.height='auto';this.style.height=Math.max(84,this.scrollHeight)+'px'" onchange="A.mset('${x.id}','c',this.value)" placeholder="Write receipt details, payment method, who/where, or anything you want to remember…">${esc(x.c || "")}</textarea></label>${x.billName ? `<div class="g-sub" style="margin-top:6px">🌿 Linked payment from <b>${esc(x.billName)}</b></div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="money-details-${x.id}" onclick="A.mtoggle('${x.id}')">${open ? "Finish editing" : "View full"}</button><button class="q-ico del" onclick="A.mdel('${x.id}')" aria-label="Delete entry">${dc === "m:" + x.id ? "?" : "🗑"}</button></div></div>`;
+            cats = ensureMoneyCategories(),
+            linkedMeal = x.foodId
+              ? (S.food || []).find((f) => f.id === x.foodId)
+              : null,
+            recentFoods = (S.food || [])
+              .slice()
+              .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0))
+              .slice(0, 25);
+          return `<div class="tc tq-card tq-task-card mq-entry-card${open ? "" : " is-collapsed"}" data-money="${x.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head mq-entry-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.mtoggle('${x.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(headline)}</span><span class="mq-amt ${isIn ? "in" : "out"}">${isIn ? "+" : "−"}${fmtM(x.a)}</span></div><div class="tq-collapsed-summary mq-entry-summary" onclick="A.mtoggle('${x.id}')"><span>${esc(x.d.slice(5))} · ${esc(catName)}${x.billName ? ` · 🌿 ${esc(x.billName)}` : ""}${linkedMeal ? ` · 🍎 ${esc(linkedMeal.n)}` : x.foodName ? ` · 🍎 ${esc(x.foodName)}` : ""}</span>${notePreview ? `<span class="tq-note-preview">📝 ${esc(notePreview.slice(0, 95))}${notePreview.length > 95 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="money-details-${x.id}"><div class="tq-field-grid"><label class="fl">Title<input value="${esc(x.title || "")}" placeholder="What was this for?" onchange="A.mset('${x.id}','title',this.value)"></label><label class="fl">Amount<input type=number min="0" step="any" value="${x.a}" onchange="A.mset('${x.id}','a',this.value)"></label><label class="fl">Type<select onchange="A.mset('${x.id}','t',this.value)"><option value="out" ${!isIn ? "selected" : ""}>Expense</option><option value="in" ${isIn ? "selected" : ""}>Income</option></select></label><label class="fl">Category<select onchange="A.mset('${x.id}','cat',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === catName ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label><label class="fl">Date<input type=date value="${esc(x.d)}" onchange="A.mset('${x.id}','d',this.value)"></label>${!isIn && !linkedMeal && recentFoods.length ? `<label class="fl">Fridge meal<select onchange="if(this.value)A.mlinkfood('${x.id}',this.value)"><option value="">Link meal…</option>${recentFoods.map((f) => `<option value="${f.id}">${esc(f.d.slice(5))} · ${esc(f.n)}</option>`).join("")}</select></label>` : ""}</div><label class="tq-notes">Full note<textarea rows=3 oninput="this.style.height='auto';this.style.height=Math.max(76,this.scrollHeight)+'px'" onchange="A.mset('${x.id}','c',this.value)" placeholder="Receipt details, payment method, notes…">${esc(x.c || "")}</textarea></label>${x.billName ? `<div class="g-sub" style="margin-top:5px">🌿 Linked payment from <b>${esc(x.billName)}</b></div>` : ""}${linkedMeal ? `<div class="mq-linked-row"><span>🍎 Linked meal: <button type="button" class="mq-food-link" onclick="A.fjump('${esc(linkedMeal.d)}')">${esc(linkedMeal.n)} (${esc(linkedMeal.d)})</button></span><button type="button" class="bd-unlink" onclick="A.munlinkfood('${x.id}')" aria-label="Unlink meal">×</button></div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="money-details-${x.id}" onclick="A.mtoggle('${x.id}')">${open ? "Done" : "Full"}</button><button class="q-ico del" onclick="A.mdel('${x.id}')" aria-label="Delete entry">${dc === "m:" + x.id ? "?" : "🗑"}</button></div></div>`;
         },
         nextBillDue = (b) => {
           const today = td();
@@ -1729,16 +1739,23 @@
               .filter((x) => x.t === "out")
               .reduce((a, x) => a + (+x.a || 0), 0),
             net = totIn - totOut,
-            header = `<div class="g-seg">${[
-              ["w", "Week"],
-              ["m", "Month"],
-              ["y", "Year"],
+            recentFoods = (S.food || [])
+              .slice()
+              .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0))
+              .slice(0, 25),
+            fridgeSelect = recentFoods.length
+              ? `<select id="mfood" class="mq-food-sel" aria-label="Link meal from Fridge" onchange="A.mfromfood(this.value)"><option value="">🍎 From Fridge…</option>${recentFoods.map((f) => `<option value="${f.id}">${esc(f.d.slice(5))} · ${esc(f.n)}${f.moneyId && (S.money || []).some((m) => m.id === f.moneyId) ? " ✓" : ""}</option>`).join("")}</select>`
+              : "",
+            header = `<div class="q-top mq-top"><div class="mq-top-head"><div class="mq-pnav"><button type="button" class="g-btn sm" onclick="A.mnav(-1)" aria-label="Previous period">◀</button><b>${P.t}</b><button type="button" class="g-btn sm" onclick="A.mnav(1)" aria-label="Next period">▶</button></div><div class="mq-rseg">${[
+              ["w", "W"],
+              ["m", "M"],
+              ["y", "Y"],
             ]
               .map(
                 ([k, n]) =>
-                  `<button class="${mr == k ? "on" : ""}" onclick="A.mrange('${k}')">${n}</button>`,
+                  `<button type="button" class="${mr == k ? "on" : ""}" onclick="A.mrange('${k}')">${n}</button>`,
               )
-              .join("")}</div><div class="q-top" style="border-color:#ffc94d"><div class="q-top-row"><div class="row" style="margin:0;gap:6px"><button class="g-btn sm" onclick="A.mnav(-1)" aria-label="Previous period">◀</button><b style="font-family:inherit">${P.t}</b><button class="g-btn sm" onclick="A.mnav(1)" aria-label="Next period">▶</button></div><small>${mr == "y" ? "Yearly" : mr == "m" ? "Monthly" : "Weekly"}</small></div><div class="q-meta"><span>Income <b class="in">+${fmtM(totIn)}</b></span><span>Expense <b class="out">−${fmtM(totOut)}</b></span><span>Net <b class="${net >= 0 ? "in" : "out"}">${net >= 0 ? "+" : "−"}${fmtM(Math.abs(net))}</b></span></div><div class="g-bar lt" style="margin-top:7px"><i style="width:${Math.min(100, (totIn / Math.max(1, totIn + totOut)) * 100)}%;background:#3f9c72"></i></div></div>`;
+              .join("")}</div></div><div class="mq-top-stats"><span>In <b class="in">+${fmtM(totIn)}</b></span><span>Out <b class="out">−${fmtM(totOut)}</b></span><span>Net <b class="${net >= 0 ? "in" : "out"}">${net >= 0 ? "+" : "−"}${fmtM(Math.abs(net))}</b></span></div><div class="g-bar lt" style="margin-top:5px"><i style="width:${Math.min(100, (totIn / Math.max(1, totIn + totOut)) * 100)}%;background:#3f9c72"></i></div></div>`;
 
           if (moneyPage === "category") {
             const activeCat =
@@ -1759,12 +1776,12 @@
               catNet = catIn - catOut;
             return (
               header +
-              `<div class="tq-notebook-heading"><button class="s" onclick="A.mpage('overview')">← All post-its</button><h4>${esc(activeCat.name)} post-it</h4><span>${shown.length} entr${shown.length === 1 ? "y" : "ies"} · ${catNet >= 0 ? "+" : "−"}${fmtM(Math.abs(catNet))}</span></div><div class="g-seg tq-tabs"><button class="${moneyCatScope === "period" ? "on" : ""}" onclick="A.mcatscope('period')">This ${mr === "y" ? "year" : mr === "m" ? "month" : "week"} (${allCatEntries.filter((x) => inMoneyPeriod(x.d, P)).length})</button><button class="${moneyCatScope === "all" ? "on" : ""}" onclick="A.mcatscope('all')">All time (${allCatEntries.length})</button></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCat.name)}</div><div class="q-form-row"><select id="mt" style="max-width:110px"><option value="out">Expense</option><option value="in" ${activeCat.name.toLowerCase() === "income" ? "selected" : ""}>Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Short title (optional)"></div><textarea id="mc" rows="2" placeholder="Full note (receipt, details, who/where)…"></textarea><div class="q-form-acts"><button class="g-btn gold" style="width:100%" onclick="A.madd('${esc(activeCat.name)}')">＋ Add entry</button></div></div><div class="gal tq-task-list">${shown.map(moneyEntryCard).join("")}</div>${shown.length ? "" : `<div class="g-empty"><b>♥</b>No entries in ${esc(activeCat.name)}${moneyCatScope === "period" ? " for this period" : ""}.</div>`}`
+              `<div class="mq-cat-bar"><button class="s" onclick="A.mpage('overview')">← Post-its</button><b>${esc(activeCat.name)}</b><span>${shown.length} · ${catNet >= 0 ? "+" : "−"}${fmtM(Math.abs(catNet))}</span></div><div class="g-seg tq-tabs" style="margin:6px 0"><button class="${moneyCatScope === "period" ? "on" : ""}" onclick="A.mcatscope('period')">This ${mr === "y" ? "year" : mr === "m" ? "month" : "week"} (${allCatEntries.filter((x) => inMoneyPeriod(x.d, P)).length})</button><button class="${moneyCatScope === "all" ? "on" : ""}" onclick="A.mcatscope('all')">All time (${allCatEntries.length})</button></div><div class="q-form tq-add mq-add"><div class="q-form-row"><select id="mt" style="max-width:96px"><option value="out">Expense</option><option value="in" ${activeCat.name.toLowerCase() === "income" ? "selected" : ""}>Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Title (optional)">${fridgeSelect}</div><div class="mq-add-foot"><textarea id="mc" class="mq-note-inp" rows="1" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(32,this.scrollHeight))+'px'" placeholder="Note (receipt, details…)"></textarea><button class="g-btn gold sm" onclick="A.madd('${esc(activeCat.name)}')">＋ Add</button></div></div><div class="gal tq-task-list mq-list">${shown.map(moneyEntryCard).join("")}</div>${shown.length ? "" : `<div class="g-empty"><b>♥</b>No entries in ${esc(activeCat.name)}${moneyCatScope === "period" ? " for this period" : ""}.</div>`}`
             );
           }
 
-          const addCard = `<div class="q-form tq-add"><div class="q-form-title">＋ Add entry</div><div class="q-form-row"><select id="mt" style="max-width:105px"><option value="out">Expense</option><option value="in">Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><select id="mcat">${cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("")}</select><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Short title (optional)"></div><textarea id="mc" rows="2" placeholder="Full note (receipt, details, who/where)…"></textarea><div class="q-form-acts"><button class="g-btn pri" style="width:100%" onclick="A.madd()">＋ Add entry</button></div></div>`;
-          const stickies = `<div class="tq-category-board"><div class="tq-category-heading"><h4>Category post-its</h4><span>${periodEntries.length} entr${periodEntries.length === 1 ? "y" : "ies"} across ${cats.length} post-its</span></div><div class="tq-sticky-grid">${cats
+          const addCard = `<div class="q-form tq-add mq-add"><div class="q-form-row"><select id="mt" style="max-width:92px"><option value="out">Expense</option><option value="in">Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><select id="mcat">${cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("")}</select><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Title (optional)">${fridgeSelect}</div><div class="mq-add-foot"><textarea id="mc" class="mq-note-inp" rows="1" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(32,this.scrollHeight))+'px'" placeholder="Note (receipt, details…)"></textarea><button class="g-btn pri sm" onclick="A.madd()">＋ Add</button></div></div>`;
+          const stickies = `<div class="mq-postit-wrap"><div class="bd-sec-head"><span>📌 Category post-its</span><span>${periodEntries.length} in ${esc(P.t)}</span></div><div class="mq-sticky-grid">${cats
             .map((category, index) => {
               const items = periodEntries.filter(
                   (x) => ct(x) === category.name,
@@ -1778,11 +1795,11 @@
                 cNet = cIn - cOut,
                 statLine = items.length
                   ? `${items.length} · ${cNet >= 0 ? "+" : "−"}${fmtM(Math.abs(cNet))}`
-                  : "0 entries";
-              return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.mcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${statLine}</small>${items.length ? `<ul>${items.slice(0, 4).map((x) => `<li>${esc((x.title || firstLine(x.c) || x.d.slice(5)).slice(0, 24))} · ${x.t === "in" ? "+" : "−"}${fmtM(x.a)}</li>`).join("")}${items.length > 4 ? `<li>+${items.length - 4} more…</li>` : ""}</ul>` : "<p>Tap to open or add.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.mcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.mcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "mcat:" + category.id ? "?" : "×"}</button></div>${editingMoneyCategory === category.id ? `<div class="tq-cat-rename"><input id="mcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.mcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
+                  : "—";
+              return `<article class="tq-sticky mq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><div class="mq-sticky-top"><button type="button" class="mq-sticky-title" onclick="A.mcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${statLine}</small></button><span class="mq-sticky-acts"><button type="button" onclick="A.mcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button type="button" onclick="A.mcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "mcat:" + category.id ? "?" : "×"}</button></span></div><button type="button" class="mq-sticky-body" onclick="A.mcatopen('${category.id}')">${items.length ? `<ul>${items.slice(0, 3).map((x) => `<li><span>${esc((x.title || firstLine(x.c) || x.d.slice(5)).slice(0, 20))}</span><b>${x.t === "in" ? "+" : "−"}${fmtM(x.a)}</b></li>`).join("")}${items.length > 3 ? `<li class="mq-more">+${items.length - 3} more</li>` : ""}</ul>` : "<p>Empty</p>"}</button>${editingMoneyCategory === category.id ? `<div class="tq-cat-rename"><input id="mcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.mcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
             })
-            .join("")}</div><div class="tq-add-category"><input id="mcn" placeholder="New post-it category" onkeydown="event.key=='Enter'&&A.mcatadd()"><button class="g-btn gold" onclick="A.mcatadd()">＋ Add post-it</button></div></div>`;
-          const recentList = `<div class="tq-category-heading" style="margin:10px 0 6px"><h4>Entries in ${esc(P.t)}</h4><span>Tap View full for full note</span></div><div class="gal tq-task-list">${periodEntries.map(moneyEntryCard).join("")}</div>${periodEntries.length ? "" : '<div class="g-empty"><b>♥</b>No entries in this period yet.</div>'}`;
+            .join("")}</div><div class="mq-add-cat"><input id="mcn" placeholder="New post-it…" onkeydown="event.key=='Enter'&&A.mcatadd()"><button class="g-btn sm gold" onclick="A.mcatadd()">＋ Post-it</button></div></div>`;
+          const recentList = `<div class="bd-sec-head" style="margin:10px 0 5px"><span>Entries · ${esc(P.t)}</span><span>${periodEntries.length}</span></div><div class="gal tq-task-list mq-list">${periodEntries.map(moneyEntryCard).join("")}</div>${periodEntries.length ? "" : '<div class="g-empty"><b>♥</b>No entries in this period yet.</div>'}`;
           return header + addCard + stickies + recentList;
         },
         vBills = () => {
@@ -1818,12 +1835,12 @@
                 : 0,
             showAdd = billFormOpen || !bills.length;
 
-          const topCard = `<div class="q-top mq-bills-top"><div class="q-top-row"><div class="q-day">SETTLE <small>at your pace</small></div><small>${active.length} active · ${settled.length} settled</small></div><div class="g-bar lt" style="margin-top:7px"><i style="width:${progressPct}%;background:#3f9c72"></i></div><div class="tq-summary" style="margin-top:8px"><span>Cleared so far <b style="color:#2b7a57">${fmtM(clearedTotal)}</b></span><span>Remaining <b>${fmtM(toClear)}</b></span></div><div class="g-sub" style="margin-top:4px">${debtBase ? `${progressPct}% of tracked payoff balances cleared — every little payment counts.` : "Keep recurring bills and payoffs organized without the stress."}</div></div>`;
+          const topCard = `<div class="q-top mq-bills-top"><div class="q-top-row"><b style="font-family:inherit">🌿 Settle</b><small>${active.length} active · ${settled.length} settled</small></div><div class="g-bar lt" style="margin-top:5px"><i style="width:${progressPct}%;background:#3f9c72"></i></div><div class="mq-top-stats"><span>Cleared <b class="in">${fmtM(clearedTotal)}</b></span><span>Remaining <b>${fmtM(toClear)}</b></span>${debtBase ? `<span>${progressPct}%</span>` : ""}</div></div>`;
 
-          const toggleAddRow = `<div class="row" style="margin:8px 0"><button class="g-btn ${showAdd ? "" : "gold"}" style="width:100%" onclick="A.bformtoggle()">${showAdd ? "Hide form" : "＋ Add bill or payoff"}</button></div>`;
+          const toggleAddRow = `<div class="row" style="margin:6px 0"><button class="g-btn sm ${showAdd ? "" : "gold"}" style="width:100%" onclick="A.bformtoggle()">${showAdd ? "Hide form" : "＋ Add bill or payoff"}</button></div>`;
 
           const addForm = showAdd
-            ? `<div class="q-form tq-add"><div class="q-form-title">🌿 New bill or payoff</div><div class="g-seg tq-tabs" style="margin-bottom:4px"><button type="button" class="${billFormKind === "debt" ? "on" : ""}" onclick="A.bformkind('debt')">🌱 Payoff / Debt</button><button type="button" class="${billFormKind === "bill" ? "on" : ""}" onclick="A.bformkind('bill')">🧾 Recurring Bill</button></div><div class="q-form-row"><input id="bn" placeholder="${billFormKind === "debt" ? "What to clear (e.g. Card, Loan, Alex)" : "Bill name (e.g. Phone, Rent, Internet)"}"></div><div class="q-form-row"><label class="fl">${billFormKind === "debt" ? "Usual payment" : "Amount"}<input id="ba" type="number" min="0" step="any" placeholder="0"></label>${billFormKind === "debt" ? `<label class="fl">Total balance to clear<input id="btot" type="number" min="0" step="any" placeholder="Total owed"></label>` : ""}<label class="fl">Next due date<input id="bdue" type="date" value="${td()}"></label></div><div class="q-form-row"><label class="fl">Repeat<select id="brep" onchange="A.bformrep(this.value)"><option value="monthday" ${billFormRepeat === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${billFormRepeat === "days" ? "selected" : ""}>Every N days</option><option value="none" ${billFormRepeat === "none" ? "selected" : ""}>One-time</option></select></label>${billFormRepeat === "monthday" ? `<label class="fl">Day of month (1–31)<input id="bval" type="number" min="1" max="31" value="1"></label>` : billFormRepeat === "days" ? `<label class="fl">Every N days<input id="bval" type="number" min="1" max="3650" value="30"></label>` : ""}<label class="fl">Category<select id="bcat">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === "Bills" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row"><input id="blog" type="checkbox" checked><span>Also log payments into Expense / Income</span></label><textarea id="bnote" rows="2" placeholder="Optional note (account info, link, reminder)…"></textarea><div class="q-form-acts"><button class="g-btn pri" style="width:100%" onclick="A.badd()">Save</button></div></div>`
+            ? `<div class="q-form tq-add mq-add"><div class="g-seg tq-tabs" style="margin-bottom:4px"><button type="button" class="${billFormKind === "debt" ? "on" : ""}" onclick="A.bformkind('debt')">🌱 Payoff / Debt</button><button type="button" class="${billFormKind === "bill" ? "on" : ""}" onclick="A.bformkind('bill')">🧾 Recurring Bill</button></div><div class="q-form-row"><input id="bn" placeholder="${billFormKind === "debt" ? "What to clear (e.g. Card, Loan, Alex)" : "Bill name (e.g. Phone, Rent, Internet)"}"></div><div class="q-form-row"><label class="fl">${billFormKind === "debt" ? "Usual payment" : "Amount"}<input id="ba" type="number" min="0" step="any" placeholder="0"></label>${billFormKind === "debt" ? `<label class="fl">Total balance<input id="btot" type="number" min="0" step="any" placeholder="Total owed"></label>` : ""}<label class="fl">Due date<input id="bdue" type="date" value="${td()}"></label></div><div class="q-form-row"><label class="fl">Repeat<select id="brep" onchange="A.bformrep(this.value)"><option value="monthday" ${billFormRepeat === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${billFormRepeat === "days" ? "selected" : ""}>Every N days</option><option value="none" ${billFormRepeat === "none" ? "selected" : ""}>One-time</option></select></label>${billFormRepeat === "monthday" ? `<label class="fl">Day (1–31)<input id="bval" type="number" min="1" max="31" value="1"></label>` : billFormRepeat === "days" ? `<label class="fl">Every N days<input id="bval" type="number" min="1" max="3650" value="30"></label>` : ""}<label class="fl">Category<select id="bcat">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === "Bills" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row"><input id="blog" type="checkbox" checked><span>Log payments in Expense / Income</span></label><textarea id="bnote" rows="2" placeholder="Optional note…"></textarea><div class="q-form-acts"><button class="g-btn pri sm" style="width:100%" onclick="A.badd()">Save</button></div></div>`
             : "";
 
           const today = td();
@@ -1851,7 +1868,7 @@
                 isDebt && b.remaining > 0 && b.amount > 0
                   ? Math.ceil(b.remaining / b.amount)
                   : 0;
-            return `<div class="tc tq-card tq-task-card mq-bill-card${isOverdue ? " is-overdue" : ""}${open ? "" : " is-collapsed"}" data-bill="${b.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.btoggle('${b.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(b.name)}</span>${billDuePill(b)}</div><div class="mq-bill-meta">${b.dueDate ? `<span>${isOverdue ? "Was due" : "Next due"} <b>${esc(b.dueDate)}</b></span>` : ""}${lastPaid ? `<span>✓ Paid <b>${esc(lastPaid === today ? "today" : lastPaid)}</b></span>` : ""}<span>${esc(billRepeatLabel(b))}</span><span>${esc(b.category)}</span>${b.amount ? `<span>${isDebt ? "Step" : "Amount"} <b>${fmtM(b.amount)}</b></span>` : ""}${isDebt && b.remaining > 0 ? `<span><b>${fmtM(b.remaining)}</b> left${baseTotal ? ` of ${fmtM(baseTotal)}` : ""}${stepsLeft ? ` · ~${stepsLeft}×` : ""}</span>` : ""}</div>${isDebt && baseTotal > 0 ? `<div class="mq-payoff-bar"><div class="g-bar"><i style="width:${pct}%;background:#3f9c72"></i></div><small>${pct}% cleared</small></div>` : ""}${b.note && !open ? `<div class="tq-note-preview" style="margin-top:3px;font-size:11px;color:#8a7b83">📝 ${esc(firstLine(b.note).slice(0, 90))}</div>` : ""}<div class="mq-pay-row"><button class="g-btn sm ${finishes ? "gold" : "pri"}" onclick="A.bpay('${b.id}')">${finishes ? `✨ Settle ${fmtM(payAmt)}` : payAmt > 0 ? `✓ Pay ${fmtM(payAmt)}` : "✓ Mark paid"}</button>${isDebt && b.remaining > 0 ? `<div class="mq-chip-in"><input id="bchip_${b.id}" type="number" min="0.01" step="any" placeholder="Extra"><button class="g-btn sm" onclick="A.bpay('${b.id}','bchip_${b.id}')">Chip in</button></div>` : ""}</div><div class="tq-task-details" id="bill-details-${b.id}"><div class="tq-field-grid"><label class="fl">Name<input value="${esc(b.name)}" onchange="A.bset('${b.id}','name',this.value)"></label><label class="fl">Type<select onchange="A.bset('${b.id}','kind',this.value)"><option value="debt" ${b.kind === "debt" ? "selected" : ""}>Payoff / Debt</option><option value="bill" ${b.kind === "bill" ? "selected" : ""}>Recurring Bill</option></select></label><label class="fl">${isDebt ? "Usual payment" : "Amount"}<input type="number" min="0" step="any" value="${b.amount}" onchange="A.bset('${b.id}','amount',this.value)"></label>${b.kind === "debt" || b.total > 0 ? `<label class="fl">Remaining left<input type="number" min="0" step="any" value="${b.remaining}" onchange="A.bset('${b.id}','remaining',this.value)"></label><label class="fl">Starting total<input type="number" min="0" step="any" value="${b.total}" onchange="A.bset('${b.id}','total',this.value)"></label>` : ""}<label class="fl">Next due date<input type="date" value="${esc(b.dueDate)}" onchange="A.bset('${b.id}','dueDate',this.value)"></label><label class="fl">Repeat<select onchange="A.bset('${b.id}','repeatType',this.value)"><option value="monthday" ${b.repeatType === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${b.repeatType === "days" ? "selected" : ""}>Every N days</option><option value="none" ${b.repeatType === "none" ? "selected" : ""}>One-time</option></select></label>${b.repeatType !== "none" ? `<label class="fl">${b.repeatType === "monthday" ? "Day of month (1–31)" : "Every N days"}<input type="number" min="1" max="${b.repeatType === "monthday" ? 31 : 3650}" value="${b.repeatVal}" onchange="A.bset('${b.id}','repeatVal',this.value)"></label>` : ""}<label class="fl">Category<select onchange="A.bset('${b.id}','category',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === b.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row" style="margin-top:8px"><input type="checkbox" ${b.logToMoney ? "checked" : ""} onchange="A.bset('${b.id}','logToMoney',this.checked)"><span>Also log payments into Expense / Income</span></label><label class="tq-notes">Full note<textarea rows="3" oninput="this.style.height='auto';this.style.height=Math.max(84,this.scrollHeight)+'px'" onchange="A.bset('${b.id}','note',this.value)" placeholder="Account number, payment link, or notes…">${esc(b.note)}</textarea></label>${b.history.length ? `<div class="mq-history"><div class="row" style="margin:0 0 4px"><small><b>Recent payments</b></small><button class="g-btn sm" onclick="A.bundo('${b.id}')">↶ Undo last</button></div>${b.history.slice(-5).reverse().map((h) => `<div class="mq-hist-row"><span>${esc(h.d)}</span><b>−${fmtM(h.a)}</b></div>`).join("")}</div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="bill-details-${b.id}" onclick="A.btoggle('${b.id}')">${open ? "Finish editing" : "View full"}</button><button class="q-ico del" onclick="A.bdel('${b.id}')" aria-label="Delete">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`;
+            return `<div class="tc tq-card tq-task-card mq-bill-card${isOverdue ? " is-overdue" : ""}${open ? "" : " is-collapsed"}" data-bill="${b.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.btoggle('${b.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(b.name)}</span>${billDuePill(b)}</div><div class="mq-bill-meta">${b.dueDate ? `<span>${isOverdue ? "Was due" : "Next due"} <b>${esc(b.dueDate)}</b></span>` : ""}${lastPaid ? `<span>✓ Paid <b>${esc(lastPaid === today ? "today" : lastPaid)}</b></span>` : ""}<span>${esc(billRepeatLabel(b))}</span><span>${esc(b.category)}</span>${b.amount ? `<span>${isDebt ? "Step" : "Amount"} <b>${fmtM(b.amount)}</b></span>` : ""}${isDebt && b.remaining > 0 ? `<span><b>${fmtM(b.remaining)}</b> left${baseTotal ? ` of ${fmtM(baseTotal)}` : ""}${stepsLeft ? ` · ~${stepsLeft}×` : ""}</span>` : ""}</div>${isDebt && baseTotal > 0 ? `<div class="mq-payoff-bar"><div class="g-bar"><i style="width:${pct}%;background:#3f9c72"></i></div><small>${pct}%</small></div>` : ""}${b.note && !open ? `<div class="tq-note-preview" style="margin-top:2px;font-size:11px;color:#8a7b83">📝 ${esc(firstLine(b.note).slice(0, 80))}</div>` : ""}<div class="mq-pay-row"><button class="g-btn sm ${finishes ? "gold" : "pri"}" onclick="A.bpay('${b.id}')">${finishes ? `✨ Settle ${fmtM(payAmt)}` : payAmt > 0 ? `✓ Pay ${fmtM(payAmt)}` : "✓ Paid"}</button>${isDebt && b.remaining > 0 ? `<div class="mq-chip-in"><input id="bchip_${b.id}" type="number" min="0.01" step="any" placeholder="Extra"><button class="g-btn sm" onclick="A.bpay('${b.id}','bchip_${b.id}')">Chip in</button></div>` : ""}</div><div class="tq-task-details" id="bill-details-${b.id}"><div class="tq-field-grid"><label class="fl">Name<input value="${esc(b.name)}" onchange="A.bset('${b.id}','name',this.value)"></label><label class="fl">Type<select onchange="A.bset('${b.id}','kind',this.value)"><option value="debt" ${b.kind === "debt" ? "selected" : ""}>Payoff / Debt</option><option value="bill" ${b.kind === "bill" ? "selected" : ""}>Recurring Bill</option></select></label><label class="fl">${isDebt ? "Usual payment" : "Amount"}<input type="number" min="0" step="any" value="${b.amount}" onchange="A.bset('${b.id}','amount',this.value)"></label>${b.kind === "debt" || b.total > 0 ? `<label class="fl">Remaining<input type="number" min="0" step="any" value="${b.remaining}" onchange="A.bset('${b.id}','remaining',this.value)"></label><label class="fl">Starting total<input type="number" min="0" step="any" value="${b.total}" onchange="A.bset('${b.id}','total',this.value)"></label>` : ""}<label class="fl">Next due<input type="date" value="${esc(b.dueDate)}" onchange="A.bset('${b.id}','dueDate',this.value)"></label><label class="fl">Repeat<select onchange="A.bset('${b.id}','repeatType',this.value)"><option value="monthday" ${b.repeatType === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${b.repeatType === "days" ? "selected" : ""}>Every N days</option><option value="none" ${b.repeatType === "none" ? "selected" : ""}>One-time</option></select></label>${b.repeatType !== "none" ? `<label class="fl">${b.repeatType === "monthday" ? "Day (1–31)" : "Every N days"}<input type="number" min="1" max="${b.repeatType === "monthday" ? 31 : 3650}" value="${b.repeatVal}" onchange="A.bset('${b.id}','repeatVal',this.value)"></label>` : ""}<label class="fl">Category<select onchange="A.bset('${b.id}','category',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === b.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row" style="margin-top:6px"><input type="checkbox" ${b.logToMoney ? "checked" : ""} onchange="A.bset('${b.id}','logToMoney',this.checked)"><span>Log payments in Expense / Income</span></label><label class="tq-notes">Full note<textarea rows="2" oninput="this.style.height='auto';this.style.height=Math.max(72,this.scrollHeight)+'px'" onchange="A.bset('${b.id}','note',this.value)" placeholder="Account info, link, reminder…">${esc(b.note)}</textarea></label>${b.history.length ? `<div class="mq-history"><div class="row" style="margin:0 0 4px"><small><b>Recent payments</b></small><button class="g-btn sm" onclick="A.bundo('${b.id}')">↶ Undo last</button></div>${b.history.slice(-5).reverse().map((h) => `<div class="mq-hist-row"><span>${esc(h.d)}</span><b>−${fmtM(h.a)}</b></div>`).join("")}</div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="bill-details-${b.id}" onclick="A.btoggle('${b.id}')">${open ? "Done" : "Full"}</button><button class="q-ico del" onclick="A.bdel('${b.id}')" aria-label="Delete">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`;
           };
 
           const activeHtml = active.length
@@ -3066,38 +3083,151 @@
         fadd: () => {
           const n = v("fn").trim();
           if (!n) return;
-          const x = {
-            id: id(),
-            d: fd,
-            n,
-            mt: v("fmt"),
-            tm: v("ftm"),
-            k: +v("fk") || 0,
-            p: +v("fp") || 0,
-            c: +v("fc") || 0,
-            f: +v("ff") || 0,
-            img: fimg,
-          };
+          const cost = Math.max(
+              0,
+              +(document.getElementById("fcost")?.value || 0),
+            ),
+            costCat =
+              document.getElementById("fcat")?.value || "Food & Drink",
+            x = {
+              id: id(),
+              d: fd,
+              n,
+              mt: v("fmt"),
+              tm: v("ftm"),
+              k: +v("fk") || 0,
+              p: +v("fp") || 0,
+              c: +v("fc") || 0,
+              f: +v("ff") || 0,
+              img: fimg,
+            };
+          if (cost > 0) {
+            const mEntry = {
+              id: id(),
+              t: "out",
+              a: cost,
+              cat: costCat,
+              title: n,
+              c: `🍎 ${x.mt}${x.k ? ` · ${x.k} kcal` : ""}`,
+              d: fd,
+              foodId: x.id,
+              foodName: n,
+            };
+            S.money.push(mEntry);
+            x.cost = cost;
+            x.costCat = costCat;
+            x.moneyId = mEntry.id;
+          }
           S.food.push(x);
-          if ($("#fsv").checked) savefav(x);
+          if ($("#fsv").checked) {
+            const { moneyId: _mid, ...favSrc } = x;
+            savefav(favSrc);
+          }
           fimg = "";
           xp(3);
           save();
           R();
         },
         fdel: (i) => {
+          const removed = (S.food || []).find((x) => x.id == i);
+          if (removed?.moneyId) {
+            const m = (S.money || []).find((x) => x.id === removed.moneyId);
+            if (m) {
+              delete m.foodId;
+              m.foodName = m.foodName || removed.n;
+            }
+          }
           S.food = S.food.filter((x) => x.id != i);
+          if (linkingFoodId === i) linkingFoodId = null;
           save();
           R();
         },
+        flinktoggle: (i) => {
+          linkingFoodId = linkingFoodId === i ? null : i;
+          R();
+        },
+        flinkadd: (i) => {
+          const meal = (S.food || []).find((x) => x.id == i);
+          if (!meal) return;
+          const cost = Math.max(
+              0,
+              +(document.getElementById("flcost_" + i)?.value || 0),
+            ),
+            cat =
+              document.getElementById("flcat_" + i)?.value || "Food & Drink";
+          if (!(cost > 0)) return alert("Enter a cost amount.");
+          const mEntry = {
+            id: id(),
+            t: "out",
+            a: cost,
+            cat,
+            title: meal.n,
+            c: `🍎 ${meal.mt}${meal.k ? ` · ${meal.k} kcal` : ""}`,
+            d: meal.d || fd,
+            foodId: meal.id,
+            foodName: meal.n,
+          };
+          S.money.push(mEntry);
+          meal.cost = cost;
+          meal.costCat = cat;
+          meal.moneyId = mEntry.id;
+          linkingFoodId = null;
+          save();
+          R();
+        },
+        fjump: (dateStr) => {
+          fd = dateStr || td();
+          show("🍎 Fridge", vFood);
+        },
+        mopenfood: (moneyId) => {
+          const entry = (S.money || []).find((m) => m.id === moneyId);
+          moneyTab = "ledger";
+          if (entry) {
+            ma0 = entry.d || td();
+            expandedMoney.add(entry.id);
+          }
+          moneyPage = "overview";
+          show("🔐 Safe box", vMoney);
+        },
         fav: (i) => {
-          savefav(S.food.find((x) => x.id == i));
+          const item = S.food.find((x) => x.id == i);
+          if (item) {
+            const { moneyId: _mid, ...rest } = item;
+            savefav(rest);
+          }
           save();
           R();
         },
         fuse: (i) => {
           const x = S.favs.find((y) => y.id == i);
-          S.food.push({ ...x, id: id(), d: fd, mt: v("fmt"), tm: v("ftm") });
+          if (!x) return;
+          const { moneyId: _mid, ...rest } = x,
+            entry = { ...rest, id: id(), d: fd, mt: v("fmt"), tm: v("ftm") },
+            cost =
+              Math.max(0, +(document.getElementById("fcost")?.value || 0)) ||
+              Math.max(0, +x.cost || 0),
+            costCat =
+              document.getElementById("fcat")?.value ||
+              x.costCat ||
+              "Food & Drink";
+          if (cost > 0) {
+            const mEntry = {
+              id: id(),
+              t: "out",
+              a: cost,
+              cat: costCat,
+              title: entry.n,
+              c: `🍎 ${entry.mt}${entry.k ? ` · ${entry.k} kcal` : ""}`,
+              d: fd,
+              foodId: entry.id,
+              foodName: entry.n,
+            };
+            S.money.push(mEntry);
+            entry.cost = cost;
+            entry.costCat = costCat;
+            entry.moneyId = mEntry.id;
+          }
+          S.food.push(entry);
           xp(3);
           save();
           R();
@@ -3269,22 +3399,78 @@
           else expandedMoney.add(entryId);
           R();
         },
+        mfromfood: (foodId) => {
+          const meal = (S.food || []).find((f) => f.id === foodId);
+          if (!meal) return;
+          const tEl = document.getElementById("mt"),
+            cEl = document.getElementById("mcat"),
+            titleEl = document.getElementById("mtitle"),
+            aEl = document.getElementById("ma"),
+            dEl = document.getElementById("md"),
+            noteEl = document.getElementById("mc");
+          if (tEl) tEl.value = "out";
+          if (cEl) {
+            const pref = meal.costCat || "Food & Drink";
+            if ([...cEl.options].some((o) => o.value === pref))
+              cEl.value = pref;
+          }
+          if (titleEl && !titleEl.value.trim()) titleEl.value = meal.n;
+          if (dEl && meal.d) dEl.value = meal.d;
+          if (aEl && !aEl.value && meal.cost > 0) aEl.value = meal.cost;
+          if (noteEl && !noteEl.value.trim())
+            noteEl.value = `🍎 ${meal.mt}${meal.k ? ` · ${meal.k} kcal` : ""}`;
+        },
         madd: (presetCat) => {
           const a = Math.abs(+v("ma") || 0);
           if (!a) return alert("Enter an amount first.");
           const catEl = document.getElementById("mcat"),
             catName = presetCat || (catEl ? catEl.value : "Other"),
-            title = (document.getElementById("mtitle")?.value || "").trim();
-          S.money.push({
-            id: id(),
-            t: v("mt"),
-            a,
-            cat: catName,
-            title,
-            c: v("mc"),
-            d: v("md") || td(),
-          });
+            title = (document.getElementById("mtitle")?.value || "").trim(),
+            foodId = document.getElementById("mfood")?.value || "",
+            meal = foodId ? (S.food || []).find((f) => f.id === foodId) : null,
+            entry = {
+              id: id(),
+              t: v("mt"),
+              a,
+              cat: catName,
+              title: title || meal?.n || "",
+              c: v("mc"),
+              d: v("md") || td(),
+            };
+          if (meal) {
+            entry.foodId = meal.id;
+            entry.foodName = meal.n;
+            meal.moneyId = entry.id;
+            meal.cost = a;
+            meal.costCat = catName;
+          }
+          S.money.push(entry);
           xp(2);
+          save();
+          R();
+        },
+        mlinkfood: (entryId, foodId) => {
+          const entry = (S.money || []).find((x) => x.id === entryId),
+            meal = (S.food || []).find((f) => f.id === foodId);
+          if (!entry || !meal) return;
+          entry.foodId = meal.id;
+          entry.foodName = meal.n;
+          if (!entry.title) entry.title = meal.n;
+          meal.moneyId = entry.id;
+          meal.cost = entry.a;
+          meal.costCat = ct(entry);
+          save();
+          R();
+        },
+        munlinkfood: (entryId) => {
+          const entry = (S.money || []).find((x) => x.id === entryId);
+          if (!entry) return;
+          if (entry.foodId) {
+            const meal = (S.food || []).find((f) => f.id === entry.foodId);
+            if (meal && meal.moneyId === entry.id) delete meal.moneyId;
+          }
+          delete entry.foodId;
+          delete entry.foodName;
           save();
           R();
         },
@@ -3300,6 +3486,11 @@
         },
         mdel: (i) => {
           if (!sure("m:" + i)) return;
+          const removed = (S.money || []).find((x) => x.id == i);
+          if (removed?.foodId) {
+            const meal = (S.food || []).find((f) => f.id === removed.foodId);
+            if (meal && meal.moneyId === removed.id) delete meal.moneyId;
+          }
           S.money = S.money.filter((x) => x.id != i);
           expandedMoney.delete(i);
           save();
