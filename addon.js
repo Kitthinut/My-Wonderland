@@ -990,6 +990,30 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
         })),
       );
       add(
+        "Brain dump",
+        Object.entries(S.brainDump?.days || {})
+          .sort()
+          .map(([date, day]) => ({
+            date,
+            notes: day?.notes || "",
+            bullets: (day?.bullets || [])
+              .map((b) => `${b.done ? "[x]" : "[ ]"} ${b.text}`)
+              .join("\n"),
+          })),
+      );
+      add(
+        "Brain dump post-its",
+        Object.entries(S.brainDump?.postits || {}).flatMap(([bucket, items]) =>
+          (items || []).map((item) => ({
+            postit: bucket,
+            date: item.d || "",
+            text: item.text || "",
+            done: !!item.done,
+            taskId: item.taskId || "",
+          })),
+        ),
+      );
+      add(
         "Habit setup",
         (S.habits || []).map((habit) => ({ id: habit.id, name: habit.n })),
       );

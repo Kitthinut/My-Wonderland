@@ -47,6 +47,10 @@
         books: { j: [], m: [] },
         tasks: [],
         taskCategories: [{ id: "general", name: "General" }],
+        brainDump: {
+          days: {},
+          postits: { call: [], buy: [], message: [], check: [], other: [] },
+        },
         doneTasks: [],
         rewards: [],
         claimedRewards: [],
@@ -204,6 +208,8 @@
           syncMsg = m;
           const e = $("#syncst");
           if (e) e.textContent = m;
+          const b = $("#bd-sync");
+          if (b) b.textContent = m;
         },
         push = () => {
           if (!uid || !fb) return Promise.resolve(false);
@@ -379,6 +385,7 @@
           collectDict(S.tdn, "tdn");
           collectDict(S.plan, "plan");
           collectDict(S.mj, "mj");
+          collectDict(S.brainDump?.days, "brainDump.days");
           collectArr(S.food, "food", (x) => x.d);
           collectArr(S.money, "money", (x) => x.d);
           collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate, 50);
@@ -1895,10 +1902,45 @@
         taskSection = "tasks",
         timelineScale = "day",
         rewardPage = "board",
+        brainDumpDate = td(),
         tx = null,
         selectedTaskCategory = "general",
         editingTaskCategory = null,
         collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
+      const BRAIN_POSTITS = [
+          { key: "call", icon: "📞", label: "Need to call", color: "#fff0a8" },
+          { key: "buy", icon: "🛒", label: "Need to buy", color: "#ffd9df" },
+          { key: "message", icon: "💬", label: "Need to message", color: "#d9eff5" },
+          { key: "check", icon: "🔍", label: "Need to check", color: "#dff0d4" },
+          { key: "other", icon: "📌", label: "Other needs", color: "#e7dcf8" },
+        ],
+        ensureBrainDump = (state = S) => {
+          if (!state.brainDump || typeof state.brainDump !== "object")
+            state.brainDump = { days: {}, postits: {} };
+          if (!state.brainDump.days || typeof state.brainDump.days !== "object")
+            state.brainDump.days = {};
+          if (
+            !state.brainDump.postits ||
+            typeof state.brainDump.postits !== "object"
+          )
+            state.brainDump.postits = {};
+          BRAIN_POSTITS.forEach(({ key }) => {
+            if (!Array.isArray(state.brainDump.postits[key]))
+              state.brainDump.postits[key] = [];
+          });
+          return state.brainDump;
+        },
+        ensureBrainDay = (d = brainDumpDate) => {
+          const bd = ensureBrainDump();
+          const day = bd.days[d];
+          if (!day || typeof day !== "object") {
+            bd.days[d] = { notes: "", bullets: [] };
+          } else {
+            day.notes = String(day.notes || "");
+            if (!Array.isArray(day.bullets)) day.bullets = [];
+          }
+          return bd.days[d];
+        };
       const QC = ["#c9647f", "#c99a3f", "#7d7bb5", "#5a9b76"],
         QS = ["🔥 Do now", "📅 Plan", "⚡ Quick", "🍃 Later"],
         QT = ["♥", "♦", "♠", "♣"],
@@ -2079,8 +2121,82 @@
           const maxCount = Math.max(1, ...dayKeys.map(k => dayCounts[k]));
           const graphBars = dayKeys.map(k => `<div class="tq-done-bar" title="${esc(k)}: ${dayCounts[k]}"><div class="tq-done-bar-fill" style="height:${Math.round((dayCounts[k]/maxCount)*60)+8}px"></div><small>${esc(k.slice(5))}</small></div>`).join("");
           const doneSummary = `<div class="card" style="margin-bottom:10px"><div class="row" style="margin:0 0 6px"><b>Completed (last ${dayKeys.length || 0} days)</b><button class="g-btn sm" onclick="A.toggleDoneExpand()">${window.__doneExpand ? "Hide list" : "Expand list"}</button></div><div class="tq-done-chart">${graphBars || '<small class="g-sub">No completed tasks yet.</small>'}</div><div class="g-sub">Total shown: ${done.length} (most recent first)</div></div>`;
+          const vBrainDump = () => {
+            const bd = ensureBrainDump(),
+              day = ensureBrainDay(brainDumpDate),
+              today = td(),
+              doneAll = S.doneTasks || [],
+              findTask = (taskId) => {
+                if (!taskId) return null;
+                const active = (S.tasks || []).find((t) => t.id === taskId);
+                if (active) return { status: "active", task: active };
+                const completed = doneAll.find((d) => d.task?.id === taskId);
+                if (completed?.task)
+                  return { status: "done", task: completed.task };
+                return null;
+              },
+              pickedIds = new Set(
+                day.bullets.map((b) => b.taskId).filter(Boolean),
+              ),
+              pickableTasks = all.filter((t) => !pickedIds.has(t.id)),
+              bulletsHtml = day.bullets.length
+                ? `<ul class="bd-blist">${day.bullets
+                    .map((b) => {
+                      const hit = findTask(b.taskId),
+                        isDone = b.done || hit?.status === "done",
+                        label = hit ? hit.task.n : b.text,
+                        catLabel =
+                          hit?.status === "active"
+                            ? categoryName(hit.task)
+                            : hit?.status === "done"
+                              ? "done"
+                              : "";
+                      return `<li class="bd-brow${isDone ? " is-done" : ""}"><button type="button" class="bd-mini-chk${isDone ? " on" : ""}" onclick="A.bdbtog('${b.id}')" aria-label="Toggle bullet">${isDone ? "✓" : ""}</button>${hit?.status === "active" ? `<button type="button" class="bd-btitle is-link" onclick="A.tchip('${hit.task.id}')" title="Open in Tasks">${esc(label)}</button>` : `<span class="bd-btitle">${esc(label)}</span>`}${catLabel ? `<small class="bd-btag">${esc(catLabel)}</small>` : ""}<button type="button" class="bd-mini-del" onclick="A.bdbdel('${b.id}')" aria-label="Remove bullet">×</button></li>`;
+                    })
+                    .join("")}</ul>`
+                : `<div class="bd-empty">No task bullets linked yet.</div>`,
+              openPostitCount = BRAIN_POSTITS.reduce(
+                (sum, p) =>
+                  sum +
+                  (bd.postits[p.key] || []).filter((item) => !item.done).length,
+                0,
+              ),
+              hasTickedPostit = BRAIN_POSTITS.some((p) =>
+                (bd.postits[p.key] || []).some((item) => item.done),
+              ),
+              postitsHtml = `<div class="bd-postits-wrap"><div class="bd-sec-head"><span>📌 Needs post-its · ${openPostitCount}</span>${hasTickedPostit ? `<button type="button" class="bd-clear-btn" onclick="A.bdpclear()">Clear ticked</button>` : ""}</div><div class="bd-sticky-grid">${BRAIN_POSTITS.map(
+                (p) => {
+                  const items = bd.postits[p.key] || [],
+                    openCnt = items.filter((item) => !item.done).length;
+                  return `<article class="tq-sticky bd-sticky" style="--sticky:${p.color}"><div class="bd-sticky-head"><b>${p.icon} ${p.label}</b><small>${openCnt}</small></div><div class="bd-sticky-list">${
+                    items.length
+                      ? items
+                          .map(
+                            (item) =>
+                              `<div class="bd-sticky-item${item.done ? " is-done" : ""}"><button type="button" class="bd-mini-chk${item.done ? " on" : ""}" onclick="A.bdptog('${p.key}','${item.id}')" aria-label="Tick ${esc(item.text)}">${item.done ? "✓" : ""}</button><span class="bd-postit-text">${esc(item.text)}</span><button type="button" class="bd-mini-del" onclick="A.bdpdel('${p.key}','${item.id}')" aria-label="Remove ${esc(item.text)}">×</button></div>`,
+                          )
+                          .join("")
+                      : ""
+                  }</div><div class="bd-sticky-add"><input id="bdp_${p.key}" placeholder="+ add…" onkeydown="if(event.key==='Enter'){event.preventDefault();A.bdpadd('${p.key}')}"><button type="button" class="bd-add-btn" onclick="A.bdpadd('${p.key}')" aria-label="Add to ${p.label}">＋</button></div></article>`;
+                },
+              ).join("")}</div></div>`,
+              syncText = syncMsg || (uid ? "☁ Synced" : "💾 Local");
+            return (
+              `<div class="bd-bar"><div class="bd-date-nav"><button type="button" class="g-btn sm" onclick="A.bdday(-1)" aria-label="Previous day">◀</button><input type="date" value="${esc(brainDumpDate)}" onchange="A.bdsetday(this.value)"><button type="button" class="g-btn sm" onclick="A.bdday(1)" aria-label="Next day">▶</button>${brainDumpDate !== today ? `<button type="button" class="g-btn sm gold" onclick="A.bdsetday('${today}')">Today</button>` : ""}</div><small id="bd-sync" class="bd-sync">${esc(syncText)}</small></div>` +
+              `<div class="card bd-sheet"><textarea id="bd-notes" class="bd-notes" rows="4" oninput="this.style.height='auto';this.style.height=Math.max(88,this.scrollHeight)+'px';A.bdnote(this.value)" placeholder="End-of-shift brain dump…">${esc(day.notes)}</textarea><div class="bd-pick-row"><span>• Task bullets</span><select class="bd-pick" aria-label="Select task from Tasks" onchange="if(this.value){A.bdbpick(this.value);this.value=''}"><option value="">${pickableTasks.length ? "＋ Pick from Tasks…" : all.length ? "All tasks added" : "No tasks yet"}</option>${pickableTasks.map((t) => `<option value="${t.id}">${esc(categoryName(t))} · ${esc(t.n.slice(0, 40))}</option>`).join("")}</select></div>${bulletsHtml}</div>` +
+              postitsHtml
+            );
+          };
+          const bdState = ensureBrainDump(),
+            openNeedsCount = BRAIN_POSTITS.reduce(
+              (sum, p) =>
+                sum +
+                (bdState.postits[p.key] || []).filter((item) => !item.done)
+                  .length,
+              0,
+            );
           return (
-            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "brain" ? "BRAIN DUMP" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "brain" ? `${openNeedsCount} open needs` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "brain" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "brain" ? "on" : ""}" onclick="A.tsection('brain')">🧠 Brain Dump</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
             (taskSection == "rewards"
               ? `<div class="g-seg tq-tabs"><button class="${rewardPage == "board" ? "on" : ""}" onclick="A.rpage('board')">Reward board (${rewards.length})</button><button class="${rewardPage == "claimed" ? "on" : ""}" onclick="A.rpage('claimed')">✓ Claimed (${claimedRewards.length})</button></div>` +
                 (rewardPage == "claimed"
@@ -2095,14 +2211,16 @@
                   .join("") +
                 `</div>` +
                 (rewards.length ? "" : `<div class="g-empty"><b>♦</b>Add a reward you want to earn.</div>`))
-              : `<div class="g-seg tq-tabs tq-page-tabs"><button class="${taskPage === "overview" || taskPage === "category" ? "on" : ""}" onclick="A.tpage('overview')">📖 Overview</button><button class="${taskPage === "timeline" ? "on" : ""}" onclick="A.tpage('timeline')">🗓 Timeline</button><button class="${taskPage === "done" ? "on" : ""}" onclick="A.tpage('done')">✓ Completed (${done.length})</button></div>` +
-                (taskPage === "timeline"
-                  ? vTimeline()
-                  : taskPage === "done"
-                    ? doneSummary + (window.__doneExpand ? `<div class=gal>${done.map(doneCard).join("")}</div>` : `<div class="g-sub">Click "Expand list" to view all completed entries.</div>`) + (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
-                    : taskPage === "category"
-                      ? notebook
-                      : overview))
+              : taskSection == "brain"
+                ? vBrainDump()
+                : `<div class="g-seg tq-tabs tq-page-tabs"><button class="${taskPage === "overview" || taskPage === "category" ? "on" : ""}" onclick="A.tpage('overview')">📖 Overview</button><button class="${taskPage === "timeline" ? "on" : ""}" onclick="A.tpage('timeline')">🗓 Timeline</button><button class="${taskPage === "done" ? "on" : ""}" onclick="A.tpage('done')">✓ Completed (${done.length})</button></div>` +
+                  (taskPage === "timeline"
+                    ? vTimeline()
+                    : taskPage === "done"
+                      ? doneSummary + (window.__doneExpand ? `<div class=gal>${done.map(doneCard).join("")}</div>` : `<div class="g-sub">Click "Expand list" to view all completed entries.</div>`) + (done.length ? "" : `<div class="g-empty"><b>♥</b>No completed tasks to undo.</div>`)
+                      : taskPage === "category"
+                        ? notebook
+                        : overview))
           );
         };
       // ---------- timer / tv / radio
@@ -3498,6 +3616,7 @@
           selectedTaskCategory = task.cat;
           taskSection = "tasks";
           taskPage = "category";
+          collapsedTasks.delete(i);
           tx = i;
           R();
           setTimeout(
@@ -3507,6 +3626,205 @@
                 ?.scrollIntoView({ block: "center", behavior: "smooth" }),
             60,
           );
+        },
+        bdday: (n) => {
+          brainDumpDate = pShift(brainDumpDate, n);
+          R();
+        },
+        bdsetday: (d) => {
+          brainDumpDate = d || td();
+          R();
+        },
+        bdnote: (val) => {
+          ensureBrainDay(brainDumpDate).notes = val;
+          save();
+        },
+        bdbadd: () => {
+          const inp = document.getElementById("bdbin"),
+            text = (inp?.value || "").trim();
+          if (!text) return;
+          ensureBrainDay(brainDumpDate).bullets.push({
+            id: id(),
+            text,
+            done: false,
+            taskId: "",
+          });
+          save();
+          R();
+          setTimeout(() => document.getElementById("bdbin")?.focus(), 20);
+        },
+        bdbpick: (taskId) => {
+          const task = (S.tasks || []).find((t) => t.id === taskId);
+          if (!task) return;
+          const day = ensureBrainDay(brainDumpDate);
+          if (day.bullets.some((b) => b.taskId === taskId)) return;
+          day.bullets.push({
+            id: id(),
+            text: task.n,
+            done: false,
+            taskId: task.id,
+          });
+          save();
+          R();
+        },
+        bdlines2bullets: () => {
+          const day = ensureBrainDay(brainDumpDate),
+            lines = String(day.notes || "")
+              .split(/\r?\n/)
+              .map((l) => l.replace(/^\s*(?:[-*•]+|\d+[.)])\s*/, "").trim())
+              .filter(Boolean);
+          if (!lines.length) return;
+          const existing = new Set(
+            day.bullets.map((b) => b.text.trim().toLowerCase()),
+          );
+          let added = 0;
+          lines.forEach((text) => {
+            if (existing.has(text.toLowerCase())) return;
+            existing.add(text.toLowerCase());
+            day.bullets.push({ id: id(), text, done: false, taskId: "" });
+            added++;
+          });
+          if (!added) return;
+          save();
+          R();
+        },
+        bdbtog: (bid) => {
+          const b = ensureBrainDay(brainDumpDate).bullets.find(
+            (x) => x.id === bid,
+          );
+          if (!b) return;
+          b.done = !b.done;
+          save();
+          R();
+        },
+        bdbset: (bid, val) => {
+          const b = ensureBrainDay(brainDumpDate).bullets.find(
+            (x) => x.id === bid,
+          );
+          if (!b) return;
+          const next = String(val || "").trim();
+          if (!next) return;
+          b.text = next;
+          save();
+        },
+        bdbtotask: (bid) => {
+          const b = ensureBrainDay(brainDumpDate).bullets.find(
+            (x) => x.id === bid,
+          );
+          if (!b) return;
+          if (b.taskId && S.tasks.some((t) => t.id === b.taskId))
+            return A.tchip(b.taskId);
+          const t = {
+            id: id(),
+            n: b.text,
+            cat: ensureTaskCategories()[0].id,
+            pl: td(),
+            dl: "",
+            rp: "none",
+            rpi: 1,
+            ef: 2,
+            im: 3,
+            ur: 1,
+            no: `From Brain Dump (${brainDumpDate})`,
+          };
+          S.tasks.push(t);
+          collapsedTasks.add(t.id);
+          b.taskId = t.id;
+          save();
+          R();
+        },
+        bdblink: (bid, taskId) => {
+          const b = ensureBrainDay(brainDumpDate).bullets.find(
+            (x) => x.id === bid,
+          );
+          if (!b || !taskId) return;
+          b.taskId = taskId;
+          save();
+          R();
+        },
+        bdbunlink: (bid) => {
+          const b = ensureBrainDay(brainDumpDate).bullets.find(
+            (x) => x.id === bid,
+          );
+          if (!b) return;
+          b.taskId = "";
+          save();
+          R();
+        },
+        bdbdel: (bid) => {
+          const day = ensureBrainDay(brainDumpDate);
+          day.bullets = day.bullets.filter((x) => x.id !== bid);
+          save();
+          R();
+        },
+        bdpadd: (key) => {
+          const inp = document.getElementById("bdp_" + key),
+            text = (inp?.value || "").trim();
+          if (!text) return;
+          const postits = ensureBrainDump().postits;
+          if (!postits[key]) return;
+          postits[key].push({
+            id: id(),
+            text,
+            done: false,
+            taskId: "",
+            d: td(),
+          });
+          save();
+          R();
+          setTimeout(() => document.getElementById("bdp_" + key)?.focus(), 20);
+        },
+        bdptog: (key, iid) => {
+          const item = (ensureBrainDump().postits[key] || []).find(
+            (x) => x.id === iid,
+          );
+          if (!item) return;
+          item.done = !item.done;
+          save();
+          R();
+        },
+        bdptotask: (key, iid) => {
+          const postitMeta = BRAIN_POSTITS.find((p) => p.key === key),
+            item = (ensureBrainDump().postits[key] || []).find(
+              (x) => x.id === iid,
+            );
+          if (!item) return;
+          if (item.taskId && S.tasks.some((t) => t.id === item.taskId))
+            return A.tchip(item.taskId);
+          const prefix = postitMeta ? `${postitMeta.label}: ` : "";
+          const t = {
+            id: id(),
+            n: item.text,
+            cat: ensureTaskCategories()[0].id,
+            pl: td(),
+            dl: "",
+            rp: "none",
+            rpi: 1,
+            ef: 2,
+            im: 3,
+            ur: 1,
+            no: `${prefix}Added from Brain Dump post-it (${item.d || td()})`,
+          };
+          S.tasks.push(t);
+          collapsedTasks.add(t.id);
+          item.taskId = t.id;
+          save();
+          R();
+        },
+        bdpdel: (key, iid) => {
+          const postits = ensureBrainDump().postits;
+          if (!postits[key]) return;
+          postits[key] = postits[key].filter((x) => x.id !== iid);
+          save();
+          R();
+        },
+        bdpclear: () => {
+          const postits = ensureBrainDump().postits;
+          BRAIN_POSTITS.forEach(({ key }) => {
+            postits[key] = (postits[key] || []).filter((x) => !x.done);
+          });
+          save();
+          R();
         },
         tsection: (k) => {
           taskSection = k;
@@ -4463,6 +4781,7 @@
             collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
             visionBoardsDirty = boardsNeedSync;
             ensureHomePreferences();
+            ensureBrainDump(S);
             revision++;
             dirty = 0;
             try {
