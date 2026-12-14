@@ -214,7 +214,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       !!j &&
       (j.mood != null ||
         j.wx != null ||
-        Object.values({ ...j.am, ...j.pm }).some((x) => String(x || "").trim()))
+        (j.energy != null && j.energy !== "") ||
+        (j.stress != null && j.stress !== "") ||
+        (j.pain != null && j.pain !== "") ||
+        Object.values({ ...j.am, ...j.pm }).some((x) => String(x || "").trim() !== ""))
     );
   };
   const cond = (d) => {
@@ -500,7 +503,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 
   /* ================= PHONE DETOX (BROOM) ================= */
   let pe = 0,
-    prioritySort = "manual",
+    prioritySort = "high",
     de = null;
   const tcol = (t) =>
     ({
@@ -536,7 +539,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       return manualOrder;
     });
     return (
-      `<div class=row style="flex-wrap:wrap"><h4 style="margin:0">⭐ Priorities</h4><label class=fl style="display:flex;align-items:center;gap:6px">Sort<select style="width:auto;flex:none;margin:0;padding:5px" onchange="DX.psort(this.value)"><option value=manual ${prioritySort == "manual" ? "selected" : ""}>Manual order</option><option value=low ${prioritySort == "low" ? "selected" : ""}>Low to high</option><option value=high ${prioritySort == "high" ? "selected" : ""}>High to low</option></select></label><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></div><div class=sc><table class=pt><tr><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? `${prioritySort == "manual" ? "<th>Order</th>" : ""}<th></th>` : ""}</tr>` +
+      `<div class=row style="flex-wrap:wrap"><h4 style="margin:0">⭐ Priorities</h4><label class=fl style="display:flex;align-items:center;gap:6px">Sort<select style="width:auto;flex:none;margin:0;padding:5px" onchange="DX.psort(this.value)"><option value=high ${prioritySort == "high" ? "selected" : ""}>High to low</option><option value=low ${prioritySort == "low" ? "selected" : ""}>Low to high</option><option value=manual ${prioritySort == "manual" ? "selected" : ""}>Manual order</option></select></label><button class=s onclick="DX.pe()">${pe ? "✔ Done" : "✎ Edit"}</button></div><div class=sc><table class=pt><tr><th>Priority</th><th>Focus</th><th>Importance</th>${pe ? `${prioritySort == "manual" ? "<th>Order</th>" : ""}<th></th>` : ""}</tr>` +
       priorities
         .map((p) => {
           const i = S.pri.indexOf(p);
@@ -652,6 +655,102 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     "Overwhelmed",
     "Grateful",
   ];
+  const ENERGY_NUM = { low: 1, okay: 2, good: 3, high: 4 },
+    ENERGY_LBL = ["", "Low", "Steady", "Good", "High"];
+  const jCheckVal = (d, slot, key) => {
+    const j = (S.jr || {})[d] || {};
+    if (slot === "pm") {
+      const v = (j.pm || {})[key];
+      return v == null ? "" : v;
+    }
+    const amV = (j.am || {})[key];
+    if (amV != null && amV !== "") return amV;
+    return j[key] == null ? "" : j[key];
+  };
+  const jCheckNum = (d, slot, key) => {
+    const raw = jCheckVal(d, slot, key);
+    if (raw === "" || raw == null) return null;
+    if (key === "energy") return ENERGY_NUM[raw] || null;
+    const n = +raw;
+    return Number.isFinite(n) ? n : null;
+  };
+  const jWeekDays = (d) => {
+    if (typeof wk === "function") return wk(d);
+    const x = new Date(d + "T12:00:00"),
+      s = +x - ((x.getDay() + 6) % 7) * 864e5;
+    return [...Array(7)].map((_, i) => td(new Date(s + i * 864e5)));
+  };
+  const jCheckCard = (d, slot, feels) => {
+    const en = jCheckVal(d, slot, "energy"),
+      st = jCheckVal(d, slot, "stress"),
+      pn = jCheckVal(d, slot, "pain"),
+      title = slot === "am" ? "🩺 Morning Check-up" : "🩺 Night Check-up";
+    return `<div class="q-card" style="--qc:${slot === "am" ? "#3f9c72" : "#7d63d8"};display:block;cursor:default;margin-bottom:7px"><div class=q-title>${title}</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.chk('${slot}','energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${en === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.chk('${slot}','stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(st) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.chk('${slot}','pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(pn) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div>${slot === "am" ? `<div class="g-chips" style="margin-top:6px">${FEELS.map((f) => `<button class="g-btn sm ${feels.includes(f) ? "pri" : ""}" onclick="JN.feel('${f}')">${f}</button>`).join("")}</div>` : ""}</div>`;
+  };
+  const jLineSvg = (days, activeDay, key, minV, maxV, ticks, fmtVal) => {
+    const W = 280,
+      H = 98,
+      padL = 26,
+      padR = 10,
+      padT = 10,
+      padB = 20,
+      iw = W - padL - padR,
+      ih = H - padT - padB,
+      xAt = (i) => padL + (days.length > 1 ? (i / (days.length - 1)) * iw : iw / 2),
+      yAt = (val) => padT + ih - ((val - minV) / Math.max(1, maxV - minV)) * ih;
+    const amPts = days.map((d, i) => ({ d, i, v: jCheckNum(d, "am", key) })),
+      pmPts = days.map((d, i) => ({ d, i, v: jCheckNum(d, "pm", key) }));
+    const avg = (pts) => {
+      const valid = pts.filter((p) => p.v != null);
+      if (!valid.length) return null;
+      return valid.reduce((a, p) => a + p.v, 0) / valid.length;
+    };
+    const amAvg = avg(amPts),
+      pmAvg = avg(pmPts);
+    const poly = (pts, color, dashed) => {
+      const valid = pts.filter((p) => p.v != null);
+      if (!valid.length) return "";
+      const path = valid
+        .map((p, idx) => `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`)
+        .join(" ");
+      const dots = valid
+        .map((p) => {
+          const cx = xAt(p.i).toFixed(1),
+            cy = yAt(p.v).toFixed(1),
+            lbl = fmtVal ? fmtVal(p.v) : p.v;
+          return `<circle cx="${cx}" cy="${cy}" r="3.2" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.8"><title>${p.d} · ${dashed ? "Night" : "Morning"}: ${lbl}</title></circle>`;
+        })
+        .join("");
+      return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+    };
+    const grid = ticks
+      .map(
+        ([val, lbl]) =>
+          `<line x1="${padL}" y1="${yAt(val).toFixed(1)}" x2="${W - padR}" y2="${yAt(val).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(val) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${lbl}</text>`,
+      )
+      .join("");
+    const xLbls = days
+      .map((d, i) => {
+        const wday = new Date(d + "T12:00:00").toLocaleString("en", { weekday: "narrow" });
+        const on = d === activeDay;
+        return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" font-weight="${on ? "700" : "500"}" fill="${on ? "#8f6fe0" : "#7c6d84"}">${wday}</text>`;
+      })
+      .join("");
+    const fmtAvg = (v) =>
+      v == null ? "—" : key === "energy" ? `${v.toFixed(1)}/4` : v.toFixed(1);
+    return {
+      amAvg: fmtAvg(amAvg),
+      pmAvg: fmtAvg(pmAvg),
+      svg: `<svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, "#e5962c", false)}${poly(pmPts, "#7d63d8", true)}</svg>`,
+    };
+  };
+  const vJrnWeekGraph = (d) => {
+    const days = jWeekDays(d),
+      en = jLineSvg(days, d, "energy", 1, 4, [[1, "Lo"], [2, "St"], [3, "Gd"], [4, "Hi"]], (v) => ENERGY_LBL[v] || v),
+      st = jLineSvg(days, d, "stress", 0, 10, [[0, "0"], [5, "5"], [10, "10"]]),
+      pn = jLineSvg(days, d, "pain", 0, 10, [[0, "0"], [5, "5"], [10, "10"]]);
+    return `<div class="q-card jt-week-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-head"><b>📊 Weekly Morning vs Night</b><small>${days[0].slice(5)} → ${days[6].slice(5)}</small></div><div class="jt-legend"><span><i style="background:#e5962c"></i>☀️ Morning</span><span><i class="dash" style="border-color:#7d63d8"></i>🌙 Night</span></div><div class="jt-grid"><div class="jt-mini"><div class="jt-mini-h"><b>⚡ Energy</b><small>☀️ ${en.amAvg} · 🌙 ${en.pmAvg}</small></div>${en.svg}</div><div class="jt-mini"><div class="jt-mini-h"><b>😰 Stress</b><small>☀️ ${st.amAvg} · 🌙 ${st.pmAvg}</small></div>${st.svg}</div><div class="jt-mini"><div class="jt-mini-h"><b>🩹 Pain</b><small>☀️ ${pn.amAvg} · 🌙 ${pn.pmAvg}</small></div>${pn.svg}</div></div></div>`;
+  };
   const jf = (j, s, k, l, r, fbKey) =>
     `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
   const vJrn = () => {
@@ -664,14 +763,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
       (jt == "am"
         ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
-          `<div class="q-card" style="--qc:#3f9c72;display:block;cursor:default;margin-bottom:7px"><div class=q-title>🩺 Check-up</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.f('energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${j.energy === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.f('stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(j.stress) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.f('pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(j.pain) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="g-chips" style="margin-top:6px">${FEELS.map((f) => `<button class="g-btn sm ${feels.includes(f) ? "pri" : ""}" onclick="JN.feel('${f}')">${f}</button>`).join("")}</div></div>` +
+          jCheckCard(jd, "am", feels) +
           jf(j, "am", "int", "Today's intention") +
           jf(j, "am", "goal", "Top goal today")
-        : jf(j, "pm", "day", "How's your day?", 3, "well") +
+        : jCheckCard(jd, "pm", feels) +
+          jf(j, "pm", "day", "How's your day?", 3, "well") +
           jf(j, "pm", "win", "A win I'm celebrating") +
           jf(j, "pm", "les", "A lesson I learned") +
           `<button class="g-btn sm" onclick="JN.tolog()" style="margin-bottom:7px">📚 Add lesson to my Logs</button>` +
-          jf(j, "pm", "ref", "Reflection", 3))
+          jf(j, "pm", "ref", "Reflection", 3)) +
+      vJrnWeekGraph(jd)
     );
   };
   window.JN = {
@@ -690,6 +791,14 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     f: (k, x) => {
       (S.jr[jd] = S.jr[jd] || {})[k] = x;
       save();
+    },
+    chk: (slot, k, x) => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j[slot] = j[slot] || {};
+      j[slot][k] = x;
+      if (slot === "am") j[k] = x;
+      save();
+      R();
     },
     feel: (tag) => {
       const j = (S.jr[jd] = S.jr[jd] || {});

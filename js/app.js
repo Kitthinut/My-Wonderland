@@ -1140,6 +1140,12 @@
       // ---------- habits
       let hx = null,
         habitTab = "habits",
+        habitGraphRange = "w",
+        habitGraphAnchor = td(),
+        habitGraphScope = "all",
+        habitGraphFocus = "",
+        jrnTrackRange = "w",
+        jrnTrackAnchor = td(),
         dc = null,
         deleteConfirmTimer = null;
       const visionConfirmKey = (i) =>
@@ -1263,8 +1269,249 @@
                 "",
               )}</div><div class=g-bar style="margin:4px 0"><i style="width:${p}%;background:${c}"></i></div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
             })
-            .join("") || `<p style="grid-column:1/-1">${empty}</p>`,
-        vHab = () => {
+            .join("") || `<p style="grid-column:1/-1">${empty}</p>`;
+        const hbPeriod = (range, anchor) => {
+          const a = new Date((anchor || td()) + "T12:00:00"),
+            Y = a.getFullYear(),
+            M = a.getMonth();
+          if (range === "y") {
+            return {
+              range: "y",
+              title: String(Y),
+              buckets: MS.map((lbl, m) => {
+                const daysInM = new Date(Y, m + 1, 0).getDate();
+                return {
+                  key: `${Y}-${pad(m + 1)}`,
+                  label: lbl,
+                  short: lbl,
+                  dates: [...Array(daysInM)].map(
+                    (_, i) => `${Y}-${pad(m + 1)}-${pad(i + 1)}`,
+                  ),
+                };
+              }),
+            };
+          }
+          if (range === "m") {
+            const daysInM = new Date(Y, M + 1, 0).getDate();
+            return {
+              range: "m",
+              title: a.toLocaleString("en", { month: "long", year: "numeric" }),
+              buckets: [...Array(daysInM)].map((_, i) => {
+                const d = `${Y}-${pad(M + 1)}-${pad(i + 1)}`,
+                  wd = new Date(d + "T12:00:00").toLocaleString("en", {
+                    weekday: "short",
+                  });
+                return {
+                  key: d,
+                  label: `${pad(i + 1)} ${wd}`,
+                  short: String(i + 1),
+                  dates: [d],
+                };
+              }),
+            };
+          }
+          const w = wk(anchor || td());
+          return {
+            range: "w",
+            title: `${w[0].slice(5)} → ${w[6].slice(5)}`,
+            buckets: w.map((d) => {
+              const wd = new Date(d + "T12:00:00").toLocaleString("en", {
+                weekday: "short",
+              });
+              return {
+                key: d,
+                label: `${wd} ${d.slice(8)}`,
+                short: `${wd.slice(0, 1)}${d.slice(8)}`,
+                dates: [d],
+              };
+            }),
+          };
+        };
+        const shiftAnchor = (anchor, range, delta) => {
+          const a = new Date((anchor || td()) + "T12:00:00");
+          if (range === "y") a.setFullYear(a.getFullYear() + delta);
+          else if (range === "m") {
+            a.setDate(1);
+            a.setMonth(a.getMonth() + delta);
+          } else a.setDate(a.getDate() + 7 * delta);
+          return td(a);
+        };
+        const vHabitAnalytics = () => {
+          const today = td(),
+            P = hbPeriod(habitGraphRange, habitGraphAnchor),
+            allHabits = S.habits || [],
+            habits =
+              habitGraphScope === "manual"
+                ? allHabits.filter((h) => !isAuto(h))
+                : habitGraphScope === "auto"
+                  ? allHabits.filter(isAuto)
+                  : allHabits,
+            W = 360,
+            H = 148,
+            padL = 28,
+            padR = 12,
+            padT = 12,
+            padB = 22,
+            iw = W - padL - padR,
+            ih = H - padT - padB,
+            maxY = P.range === "y" ? 100 : Math.max(1, P.buckets.length),
+            xAt = (i) =>
+              padL +
+              (P.buckets.length > 1
+                ? (i / (P.buckets.length - 1)) * iw
+                : iw / 2),
+            yAt = (val) => padT + ih - (val / maxY) * ih,
+            yTicks =
+              P.range === "y"
+                ? [0, 25, 50, 75, 100]
+                : P.range === "w"
+                  ? [0, 2, 4, 7]
+                  : [0, Math.round(maxY / 2), maxY],
+            gridSvg = yTicks
+              .map(
+                (v) =>
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${P.range === "y" ? v + "%" : v}</text>`,
+              )
+              .join(""),
+            xLblStep = P.range === "m" ? 5 : 1,
+            xSvg = P.buckets
+              .map((b, i) => {
+                if (
+                  P.range === "m" &&
+                  i !== 0 &&
+                  i !== P.buckets.length - 1 &&
+                  (i + 1) % xLblStep !== 0
+                )
+                  return "";
+                const cur = b.dates.includes(today);
+                return `<text x="${xAt(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="8.5" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#7c6d84"}">${esc(b.short)}</text>`;
+              })
+              .join("");
+
+          const series = habits.map((h) => {
+            const c = hc(allHabits.indexOf(h), h);
+            let run = 0;
+            const pts = P.buckets.map((b, i) => {
+              if (P.range === "y") {
+                if (b.dates[0] > today) return { b, i, val: null, raw: 0 };
+                const denom =
+                    b.dates.filter((d) => d <= today).length || b.dates.length,
+                  done = b.dates.filter((d) => S.hl[d + h.id]).length;
+                return {
+                  b,
+                  i,
+                  val: Math.round((done / Math.max(1, denom)) * 100),
+                  raw: done,
+                };
+              }
+              if (b.key > today) return { b, i, val: null, raw: 0 };
+              const ticked = !!S.hl[b.key + h.id];
+              if (ticked) run++;
+              return { b, i, val: run, raw: ticked ? 1 : 0 };
+            });
+            const totalDone = P.buckets.reduce(
+              (acc, b) =>
+                acc + b.dates.filter((d) => d <= today && S.hl[d + h.id]).length,
+              0,
+            );
+            const denomDays = Math.max(
+              1,
+              P.buckets.reduce(
+                (acc, b) => acc + b.dates.filter((d) => d <= today).length,
+                0,
+              ),
+            );
+            return {
+              h,
+              c,
+              pts,
+              totalDone,
+              pct: Math.round((totalDone / denomDays) * 100),
+            };
+          });
+
+          const hasFocus =
+            !!habitGraphFocus &&
+            series.some((s) => s.h.id === habitGraphFocus);
+          const linesSvg = series
+            .map(({ h, c, pts }) => {
+              const valid = pts.filter((p) => p.val != null);
+              if (!valid.length) return "";
+              const focused = !hasFocus || habitGraphFocus === h.id,
+                op = focused ? "0.95" : "0.14",
+                sw = hasFocus && habitGraphFocus === h.id ? "2.8" : "2";
+              const path = valid
+                .map(
+                  (p, idx) =>
+                    `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.val).toFixed(1)}`,
+                )
+                .join(" ");
+              const dots = valid
+                .map(
+                  (p) =>
+                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.val).toFixed(1)}" r="${hasFocus && habitGraphFocus === h.id ? "3" : "2.2"}" fill="${c}" opacity="${op}"><title>${esc(h.n)} · ${esc(p.b.label)}: ${P.range === "y" ? p.val + "% (" + p.raw + "d)" : p.val + "/" + (p.i + 1) + (p.raw ? " ✓" : "")}</title></circle>`,
+                )
+                .join("");
+              return `<path d="${path}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>${dots}`;
+            })
+            .join("");
+
+          const legend = series.length
+            ? `<div class="hb-legend">${series
+                .map(({ h, c, totalDone, pct }) => {
+                  const active = habitGraphFocus === h.id;
+                  return `<button type="button" class="hb-leg-chip ${active ? "on" : ""} ${hasFocus && !active ? "dim" : ""}" onclick="A.hgfocus('${h.id}')"><i style="background:${c}"></i><span>${esc(h.n)}</span><b>${P.range === "y" ? pct + "%" : totalDone}</b></button>`;
+                })
+                .join("")}</div>`
+            : "";
+
+          const tableHtml = habits.length
+            ? `<div class="hb-matrix-wrap"><table class="hb-matrix"><thead><tr><th>${P.range === "y" ? "Month" : "Day"}</th>${series
+                .map(
+                  ({ h, c, totalDone, pct }) =>
+                    `<th title="${esc(h.n)}"><span class="hb-th-wrap"><i class="hb-dot" style="background:${c}"></i><span class="hb-th-name">${esc(h.n)}</span></span><small>${P.range === "y" ? pct + "%" : totalDone + "/" + P.buckets.length}</small></th>`,
+                )
+                .join("")}<th>Total</th></tr></thead><tbody>${P.buckets
+                .map((b) => {
+                  const isCur = b.dates.includes(today);
+                  let rowDone = 0,
+                    rowDenom = 0;
+                  const cells = series
+                    .map(({ h, c }) => {
+                      if (P.range === "y") {
+                        const done = b.dates.filter(
+                            (d) => d <= today && S.hl[d + h.id],
+                          ).length,
+                          denom = b.dates.filter((d) => d <= today).length,
+                          pct = denom ? Math.round((done / denom) * 100) : null;
+                        if (denom) {
+                          rowDone += done;
+                          rowDenom += denom;
+                        }
+                        return `<td><span class="hb-ycell" style="${pct ? `background:color-mix(in srgb,${c} ${Math.max(18, Math.round(pct * 0.48))}%,#fff);color:#2f2a5a` : ""}" title="${esc(h.n)} · ${esc(b.label)}: ${done}/${denom} (${pct ?? 0}%)">${pct == null ? "—" : done}</span></td>`;
+                      }
+                      const d = b.key,
+                        on = !!S.hl[d + h.id],
+                        locked = isAuto(h) && autoLock(d);
+                      if (on) rowDone++;
+                      rowDenom++;
+                      return `<td>${locked ? `<span class="hb-cell locked ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" title="${esc(h.n)} (auto)">${on ? "✓" : "·"}</span>` : `<button type="button" class="hb-cell ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" onclick="A.tick('${d}','${h.id}')" title="${esc(h.n)} · ${d}">${on ? "✓" : "·"}</button>`}</td>`;
+                    })
+                    .join("");
+                  const rowTotal =
+                    P.range === "y"
+                      ? rowDenom
+                        ? Math.round((rowDone / rowDenom) * 100) + "%"
+                        : "—"
+                      : `${rowDone}/${habits.length}`;
+                  return `<tr class="${isCur ? "is-today" : ""}"><td class="hb-row-day">${esc(b.label)}</td>${cells}<td class="hb-row-tot">${rowTotal}</td></tr>`;
+                })
+                .join("")}</tbody></table></div>`
+            : `<div class="g-empty"><b>✍️</b>No habits match this filter yet.</div>`;
+
+          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits Line Graph &amp; Daily Table</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg><div class="hb-graph-cap">${P.range === "y" ? "Monthly completion % across the year · tap a habit below to highlight" : "Cumulative days done in this period · tap a habit below to highlight"}</div>` : ""}${legend}${tableHtml}</div>`;
+        };
+        const vHab = () => {
           const au = S.habits.filter(isAuto),
             mn = S.habits.filter((h) => !isAuto(h));
           return (
@@ -1272,6 +1519,7 @@
             radial(mn) +
             `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
             `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div>` +
+            vHabitAnalytics() +
             `<div class=q-top style="border-color:#9a86e6"><div class=q-top-row><b style="font-family:inherit">🤖 Automatic habits</b><small>${au.length} linked</small></div><div class=g-sub style="color:#e4d9ff">Ticked from meals, water, focus, money, journal and routines. Today and yesterday are read-only — rules are in ⚙ → Habit links.</div></div>` +
             radial(au, 1) +
             `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
@@ -1310,9 +1558,190 @@
           }).join("") || '<div class="g-empty"><b>♣</b>No intentions yet. Add an “If… then…” plan.</div>'}</div>`
         );
       };
+      const vJournalTracker = () => {
+        const P = hbPeriod(jrnTrackRange, jrnTrackAnchor),
+          today = td(),
+          EN_MAP = { low: 1, okay: 2, good: 3, high: 4 },
+          EN_LBL = ["", "Low", "Steady", "Good", "High"],
+          MOOD_LBL = ["Very sad", "Sad", "Okay", "Happy", "Very happy"],
+          jRead = (d, slot, key) => {
+            const j = (S.jr || {})[d] || {};
+            if (key === "mood") return j.mood != null ? +j.mood : null;
+            let raw;
+            if (slot === "pm") raw = (j.pm || {})[key];
+            else {
+              raw = (j.am || {})[key];
+              if (raw == null || raw === "") raw = j[key];
+            }
+            if (raw == null || raw === "") return null;
+            if (key === "energy") return EN_MAP[raw] || null;
+            const n = +raw;
+            return Number.isFinite(n) ? n : null;
+          },
+          bucketAvg = (dates, slot, key) => {
+            const vals = dates
+              .map((d) => jRead(d, slot, key))
+              .filter((v) => v != null);
+            if (!vals.length) return null;
+            return vals.reduce((a, b) => a + b, 0) / vals.length;
+          },
+          chartCard = ({ title, key, minV, maxV, ticks, single, fmt }) => {
+            const W = 340,
+              H = 122,
+              padL = 32,
+              padR = 12,
+              padT = 12,
+              padB = 22,
+              iw = W - padL - padR,
+              ih = H - padT - padB,
+              xAt = (i) =>
+                padL +
+                (P.buckets.length > 1
+                  ? (i / (P.buckets.length - 1)) * iw
+                  : iw / 2),
+              yAt = (val) =>
+                padT + ih - ((val - minV) / Math.max(1, maxV - minV)) * ih;
+            const amPts = P.buckets.map((b, i) => ({
+                b,
+                i,
+                v: bucketAvg(b.dates, "am", key),
+              })),
+              pmPts = single
+                ? []
+                : P.buckets.map((b, i) => ({
+                    b,
+                    i,
+                    v: bucketAvg(b.dates, "pm", key),
+                  }));
+            const avg = (pts) => {
+              const valid = pts.filter((p) => p.v != null);
+              return valid.length
+                ? valid.reduce((a, p) => a + p.v, 0) / valid.length
+                : null;
+            };
+            const amAvg = avg(amPts),
+              pmAvg = avg(pmPts);
+            const poly = (pts, color, dashed, label) => {
+              const valid = pts.filter((p) => p.v != null);
+              if (!valid.length) return "";
+              const path = valid
+                .map(
+                  (p, idx) =>
+                    `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`,
+                )
+                .join(" ");
+              const dots = valid
+                .map(
+                  (p) =>
+                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="3.2" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.8"><title>${esc(p.b.label)} · ${label}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></circle>`,
+                )
+                .join("");
+              return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+            };
+            const grid = ticks
+              .map(
+                ([v, l]) =>
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${l}</text>`,
+              )
+              .join("");
+            const step = P.range === "m" ? 5 : 1,
+              xLbls = P.buckets
+                .map((b, i) => {
+                  if (
+                    P.range === "m" &&
+                    i !== 0 &&
+                    i !== P.buckets.length - 1 &&
+                    (i + 1) % step !== 0
+                  )
+                    return "";
+                  const cur = b.dates.includes(today);
+                  return `<text x="${xAt(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="8.5" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#7c6d84"}">${esc(b.short)}</text>`;
+                })
+                .join("");
+            const stat = single
+              ? `Avg: ${amAvg == null ? "—" : amAvg.toFixed(1) + "/4"}`
+              : `☀️ ${amAvg == null ? "—" : amAvg.toFixed(1)} · 🌙 ${pmAvg == null ? "—" : pmAvg.toFixed(1)}`;
+            return `<div class="q-card jt-chart-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-mini-h"><b>${title}</b><small>${stat}</small></div><svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, single ? "#c9647f" : "#e5962c", false, single ? "Mood" : "Morning")}${single ? "" : poly(pmPts, "#7d63d8", true, "Night")}</svg></div>`;
+          };
+
+        const loggedDays = new Set();
+        P.buckets.forEach((b) =>
+          b.dates.forEach((d) => {
+            if (
+              jRead(d, "am", "energy") != null ||
+              jRead(d, "pm", "energy") != null ||
+              jRead(d, "am", "stress") != null ||
+              jRead(d, "pm", "stress") != null ||
+              jRead(d, "am", "pain") != null ||
+              jRead(d, "pm", "pain") != null ||
+              jRead(d, "am", "mood") != null
+            )
+              loggedDays.add(d);
+          }),
+        );
+
+        return (
+          `<div class="q-top" style="border-color:#ff9ec7"><div class="q-top-row"><b style="font-family:inherit">📓 Journal Tracker</b><button type="button" class="g-btn sm gold" onclick="A.open('book')">Open Journal</button></div><div class="g-sub" style="color:#ffe3ef">Compare Morning vs Night check-ins across your week, month, or year.</div></div>` +
+          `<div class="g-seg hb-subtabs"><button type="button" class="${jrnTrackRange === "w" ? "on" : ""}" onclick="A.jtrrange('w')">Week</button><button type="button" class="${jrnTrackRange === "m" ? "on" : ""}" onclick="A.jtrrange('m')">Month</button><button type="button" class="${jrnTrackRange === "y" ? "on" : ""}" onclick="A.jtrrange('y')">Year</button></div>` +
+          `<div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.jtrnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)} · ${loggedDays.size} day${loggedDays.size === 1 ? "" : "s"} logged</b><button type="button" class="g-btn sm" onclick="A.jtrnav(1)" aria-label="Next period">▶</button></div>` +
+          `<div class="jt-legend" style="margin-bottom:8px"><span><i style="background:#e5962c"></i>☀️ Morning</span><span><i class="dash" style="border-color:#7d63d8"></i>🌙 Night</span><span><i style="background:#c9647f"></i>🐈 Daily Mood</span></div>` +
+          `<div class="jt-tracker-grid">${chartCard({
+            title: "⚡ Energy (1–4)",
+            key: "energy",
+            minV: 1,
+            maxV: 4,
+            ticks: [
+              [1, "Lo"],
+              [2, "St"],
+              [3, "Gd"],
+              [4, "Hi"],
+            ],
+            fmt: (v) => EN_LBL[Math.round(v)] || v.toFixed(1),
+          })}${chartCard({
+            title: "😰 Stress (0–10)",
+            key: "stress",
+            minV: 0,
+            maxV: 10,
+            ticks: [
+              [0, "0"],
+              [5, "5"],
+              [10, "10"],
+            ],
+          })}${chartCard({
+            title: "🩹 Pain (0–10)",
+            key: "pain",
+            minV: 0,
+            maxV: 10,
+            ticks: [
+              [0, "0"],
+              [5, "5"],
+              [10, "10"],
+            ],
+          })}${chartCard({
+            title: "🐈 Mood (0–4)",
+            key: "mood",
+            minV: 0,
+            maxV: 4,
+            single: true,
+            ticks: [
+              [0, "0"],
+              [2, "2"],
+              [4, "4"],
+            ],
+            fmt: (v) => MOOD_LBL[Math.round(v)] || v.toFixed(1),
+          })}</div>`
+        );
+      };
       const vHabitPage = () => {
-        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "ifthen" ? "on" : ""}" onclick="A.habtab('ifthen')">🔀 If–Then</button></div>`;
-        return tabs + (habitTab === "ifthen" ? vIfThen() : vHab());
+        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "ifthen" ? "on" : ""}" onclick="A.habtab('ifthen')">🔀 If–Then</button><button class="${habitTab === "journal" ? "on" : ""}" onclick="A.habtab('journal')">📓 Journal Tracker</button></div>`;
+        return (
+          tabs +
+          (habitTab === "ifthen"
+            ? vIfThen()
+            : habitTab === "journal"
+              ? vJournalTracker()
+              : vHab())
+        );
       };
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
@@ -2923,6 +3352,34 @@
         },
         habtab: (k) => {
           habitTab = k;
+          R();
+        },
+        hgrange: (r) => {
+          habitGraphRange = ["w", "m", "y"].includes(r) ? r : "w";
+          R();
+        },
+        hgnav: (delta) => {
+          habitGraphAnchor = shiftAnchor(
+            habitGraphAnchor,
+            habitGraphRange,
+            delta,
+          );
+          R();
+        },
+        hgscope: (s) => {
+          habitGraphScope = ["all", "manual", "auto"].includes(s) ? s : "all";
+          R();
+        },
+        hgfocus: (hid) => {
+          habitGraphFocus = habitGraphFocus === hid ? "" : hid;
+          R();
+        },
+        jtrrange: (r) => {
+          jrnTrackRange = ["w", "m", "y"].includes(r) ? r : "w";
+          R();
+        },
+        jtrnav: (delta) => {
+          jrnTrackAnchor = shiftAnchor(jrnTrackAnchor, jrnTrackRange, delta);
           R();
         },
         itadd: () => {
