@@ -1054,6 +1054,252 @@
   addEventListener("keydown", (e) => e.key === "Escape" && statClose());
 
   /* ================= 6. WALL TV ================= */
+  let tvRange = "7d"; // '7d' | '30d' | '12w'
+  let tvMetric = "quests"; // 'quests' | 'all' | 'xp'
+  let tvCumulative = false;
+  let tvOffset = 0; // 0 = ending today, negative shifts window back
+
+  const tvCountDay = (d, metric) => {
+    const qs = S.gym?.quests || [];
+    let gDone = 0,
+      gXp = 0;
+    for (let i = 0; i < qs.length; i++) {
+      const q = qs[i];
+      if (q.doneDates?.[d]) {
+        gDone++;
+        gXp += +q.xp || 0;
+      }
+    }
+    if (metric === "quests") return gDone;
+    const tDone = Math.max(
+      +(S.tdn || {})[d] || 0,
+      (S.doneTasks || []).filter((x) => x.completedDate === d).length,
+    );
+    const fDone = +(S.focus || {})[d] || 0;
+    if (metric === "all") return gDone + tDone + fDone;
+    const tXp = (S.doneTasks || [])
+      .filter((x) => x.completedDate === d)
+      .reduce((a, x) => a + (+x.points || 0), 0);
+    return gXp + tXp;
+  };
+
+  const tvSeries = (range, metric, offset, cumulative) => {
+    const today = td();
+    if (range === "12w") {
+      // 8-week current window vs preceding 8-week window (mon-sun aligned ending this week)
+      const dow = (new Date(today + "T12:00:00").getDay() + 6) % 7;
+      const curMon = shift(today, -dow + offset * 7);
+      const weeks = 8;
+      const nowPts = [],
+        prevPts = [];
+      let accNow = 0,
+        accPrev = 0;
+      for (let w = weeks - 1; w >= 0; w--) {
+        const wStart = shift(curMon, -w * 7);
+        const pStart = shift(wStart, -weeks * 7);
+        let vNow = 0,
+          vPrev = 0;
+        for (let i = 0; i < 7; i++) {
+          const dNow = shift(wStart, i);
+          if (dNow <= today) vNow += tvCountDay(dNow, metric);
+          vPrev += tvCountDay(shift(pStart, i), metric);
+        }
+        accNow += vNow;
+        accPrev += vPrev;
+        nowPts.push({
+          d: wStart,
+          lbl: wStart.slice(5),
+          raw: vNow,
+          v: cumulative ? accNow : vNow,
+        });
+        prevPts.push({
+          d: pStart,
+          lbl: pStart.slice(5),
+          raw: vPrev,
+          v: cumulative ? accPrev : vPrev,
+        });
+      }
+      return {
+        nowPts,
+        prevPts,
+        unit: "wk",
+        spanLbl: `${nowPts[0].lbl} → ${shift(curMon, 6).slice(5)}`,
+        prevLbl: `${prevPts[0].lbl} → ${shift(curMon, -1).slice(5)}`,
+        activeNow: nowPts.filter((p) => p.raw > 0).length,
+        activePrev: prevPts.filter((p) => p.raw > 0).length,
+        slots: weeks,
+      };
+    }
+
+    const len = range === "30d" ? 30 : 7;
+    const endDay = shift(today, offset * len);
+    const nowPts = [],
+      prevPts = [];
+    const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let accNow = 0,
+      accPrev = 0;
+    for (let i = len - 1; i >= 0; i--) {
+      const dNow = shift(endDay, -i);
+      const dPrev = shift(dNow, -len);
+      const vNow = dNow <= today ? tvCountDay(dNow, metric) : 0;
+      const vPrev = dPrev <= today ? tvCountDay(dPrev, metric) : 0;
+      accNow += vNow;
+      accPrev += vPrev;
+      const wd = dowNames[new Date(dNow + "T12:00:00").getDay()];
+      nowPts.push({
+        d: dNow,
+        lbl: len === 7 ? wd : dNow.slice(5),
+        raw: vNow,
+        v: cumulative ? accNow : vNow,
+      });
+      prevPts.push({
+        d: dPrev,
+        lbl: dPrev.slice(5),
+        raw: vPrev,
+        v: cumulative ? accPrev : vPrev,
+      });
+    }
+    return {
+      nowPts,
+      prevPts,
+      unit: "d",
+      spanLbl: `${nowPts[0].d.slice(5)} → ${nowPts[nowPts.length - 1].d.slice(5)}`,
+      prevLbl: `${prevPts[0].d.slice(5)} → ${prevPts[prevPts.length - 1].d.slice(5)}`,
+      activeNow: nowPts.filter((p) => p.raw > 0).length,
+      activePrev: prevPts.filter((p) => p.raw > 0).length,
+      slots: len,
+    };
+  };
+
+  const tvLineSvg = (ser, metricLbl) => {
+    const W = 440,
+      H = 148,
+      padL = 28,
+      padR = 10,
+      padT = 12,
+      padB = 22;
+    const pw = W - padL - padR,
+      ph = H - padT - padB;
+    const n = ser.nowPts.length;
+    const maxRaw = Math.max(
+      1,
+      ...ser.nowPts.map((p) => p.v),
+      ...ser.prevPts.map((p) => p.v),
+    );
+    // Round up nicely for clean Y gridlines
+    const step =
+      maxRaw <= 4 ? 1 : maxRaw <= 10 ? 2 : maxRaw <= 30 ? 5 : Math.ceil(maxRaw / 4 / 10) * 10;
+    const yMax = Math.ceil(maxRaw / step) * step || step;
+    const xAt = (i) => (n <= 1 ? padL + pw / 2 : padL + (i / (n - 1)) * pw);
+    const yAt = (v) => padT + ph - (v / yMax) * ph;
+
+    const gridYs = [0, yMax / 2, yMax];
+    const grid = gridYs
+      .map((gv) => {
+        const y = yAt(gv).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#ece4f6" stroke-width="1" stroke-dasharray="3 3"/><text x="${padL - 5}" y="${+y + 3}" text-anchor="end" font-size="9.5" fill="#8d7e94" font-weight="600">${Math.round(gv)}</text>`;
+      })
+      .join("");
+
+    const pathOf = (pts) =>
+      pts
+        .map((p, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)} ${yAt(p.v).toFixed(1)}`)
+        .join(" ");
+    const nowPath = pathOf(ser.nowPts);
+    const prevPath = pathOf(ser.prevPts);
+    const areaPath = `${nowPath} L${xAt(n - 1).toFixed(1)} ${(padT + ph).toFixed(1)} L${xAt(0).toFixed(1)} ${(padT + ph).toFixed(1)} Z`;
+
+    const xTickEvery = n <= 8 ? 1 : n <= 16 ? 2 : 5;
+    const xLabels = ser.nowPts
+      .map((p, i) => {
+        if (i !== n - 1 && i % xTickEvery !== 0) return "";
+        return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="#8d7e94" font-weight="600">${esc(p.lbl)}</text>`;
+      })
+      .join("");
+
+    const rDot = n > 14 ? 2.6 : 3.4;
+    const dots = ser.nowPts
+      .map((p, i) => {
+        const prev = ser.prevPts[i];
+        const x = xAt(i).toFixed(1),
+          y = yAt(p.v).toFixed(1),
+          yp = yAt(prev.v).toFixed(1);
+        const diff = p.v - prev.v;
+        const diffTxt = diff > 0 ? `+${diff} vs before` : diff < 0 ? `${diff} vs before` : "same as before";
+        return `<circle cx="${x}" cy="${yp}" r="${Math.max(2, rDot - 0.8)}" fill="#b6a6d8" opacity="0.65"><title>Before (${prev.d}): ${prev.v} ${metricLbl}</title></circle><circle cx="${x}" cy="${y}" r="${rDot}" fill="#7c5cd6" stroke="#fff" stroke-width="1.2"><title>${p.d}: ${p.v} ${metricLbl} (${diffTxt})</title></circle>`;
+      })
+      .join("");
+
+    return `<svg class="gtv-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress comparison line graph">
+      <defs>
+        <linearGradient id="gtv-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#8f6fe0" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#8f6fe0" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <path d="${areaPath}" fill="url(#gtv-fill)"/>
+      <path d="${prevPath}" fill="none" stroke="#b6a6d8" stroke-width="1.7" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${nowPath}" fill="none" stroke="#7c5cd6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      ${dots}
+      ${xLabels}
+    </svg>`;
+  };
+
+  const tvInsights = (st) => {
+    const qs = S.gym?.quests || [];
+    const today = td();
+    const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const dowSums = [0, 0, 0, 0, 0, 0, 0];
+    const dayCounts = {};
+    qs.forEach((q) => {
+      Object.entries(q.doneDates || {}).forEach(([d, on]) => {
+        if (!on || d > today) return;
+        dayCounts[d] = (dayCounts[d] || 0) + 1;
+        const w = new Date(d + "T12:00:00").getDay();
+        dowSums[w]++;
+      });
+    });
+    // Include room tasks in peak-day rhythm if present
+    Object.entries(S.tdn || {}).forEach(([d, c]) => {
+      if (d <= today && +c > 0) {
+        dayCounts[d] = (dayCounts[d] || 0) + (+c || 0);
+        const w = new Date(d + "T12:00:00").getDay();
+        dowSums[w] += +c || 0;
+      }
+    });
+
+    const maxDowIdx = dowSums.reduce((bi, v, i, arr) => (v > arr[bi] ? i : bi), 0);
+    const hasDow = dowSums[maxDowIdx] > 0;
+    const bestDayEntry = Object.entries(dayCounts).sort((a, b) => b[1] - a[1])[0];
+    const topQuest = [...qs]
+      .map((q) => ({ q, s: streakOf(q), tot: Object.values(q.doneDates || {}).filter(Boolean).length }))
+      .sort((a, b) => b.s - a.s || b.tot - a.tot)[0];
+
+    const byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
+    qs.forEach((q) => {
+      const c = Object.values(q.doneDates || {}).filter(Boolean).length;
+      if (byAttr[q.attr] != null) byAttr[q.attr] += c;
+    });
+    const maxAttr = Math.max(1, ...Object.values(byAttr));
+    const pred = predict66(st);
+    const habPct = Math.round(habitRate() * 100);
+    const ratePct = Math.round((st.rate || 0) * 100);
+
+    return {
+      peakDow: hasDow ? `${dowNames[maxDowIdx]} (${dowSums[maxDowIdx]})` : "Log more days",
+      bestDay: bestDayEntry ? `${bestDayEntry[1]} wins (${bestDayEntry[0].slice(5)})` : "None yet",
+      topQuest: topQuest
+        ? `${topQuest.q.title} · ${topQuest.s > 0 ? `🔥 ${topQuest.s}d` : `${topQuest.tot} total`}`
+        : "No quests yet",
+      byAttr,
+      maxAttr,
+      pred,
+      habPct,
+      ratePct,
+    };
+  };
+
   const vGymTv = () => {
     const first = firstDay(),
       horizon = S.gym.challengeDays || 66,
@@ -1062,6 +1308,25 @@
       doneToday = S.gym.quests.filter((q) => q.doneDates?.[td()]).map((q) => q.title),
       skippedToday = S.gym.quests.filter((q) => q.skippedDates?.[td()]).map((q) => q.title),
       recent = (S.gym.recentLogs || []).slice(0, 5);
+
+    const ser = tvSeries(tvRange, tvMetric, tvOffset, tvCumulative);
+    const sumNow = ser.nowPts.reduce((a, p) => a + p.raw, 0);
+    const sumPrev = ser.prevPts.reduce((a, p) => a + p.raw, 0);
+    const delta = sumNow - sumPrev;
+    const pct = sumPrev > 0 ? Math.round((delta / sumPrev) * 100) : sumNow > 0 ? 100 : 0;
+    const metricLbl =
+      tvMetric === "quests" ? "quests" : tvMetric === "all" ? "wins" : "XP";
+    const badgeCls = delta > 0 ? "up" : delta < 0 ? "dn" : "eq";
+    const badgeTxt =
+      delta > 0
+        ? `↗ +${delta} (+${pct}%) vs before`
+        : delta < 0
+          ? `↘ ${delta} (${pct}%) vs before`
+          : `= Same as before`;
+    const avgNow = (sumNow / ser.slots).toFixed(1);
+    const avgPrev = (sumPrev / ser.slots).toFixed(1);
+    const ins = tvInsights(st);
+
     return `
         <div class="g-hero">
           <div class="g-hero-top">
@@ -1082,6 +1347,49 @@
           </div>
           ${weekStrip()}
         </div>
+
+        <div class="card gtv-card">
+          <div class="gtv-head">
+            <div>
+              <b>📈 Progress vs Before</b>
+              <small>${esc(ser.spanLbl)} vs ${esc(ser.prevLbl)}</small>
+            </div>
+            <div class="hb-scope" role="tablist" aria-label="Time range">
+              <button class="${tvRange === "7d" ? "on" : ""}" onclick="GTV.range('7d')">Week</button>
+              <button class="${tvRange === "30d" ? "on" : ""}" onclick="GTV.range('30d')">Month</button>
+              <button class="${tvRange === "12w" ? "on" : ""}" onclick="GTV.range('12w')">8 Wks</button>
+            </div>
+          </div>
+
+          <div class="gtv-controls">
+            <div class="hb-scope" role="tablist" aria-label="Metric">
+              <button class="${tvMetric === "quests" ? "on" : ""}" onclick="GTV.metric('quests')">Quests</button>
+              <button class="${tvMetric === "all" ? "on" : ""}" onclick="GTV.metric('all')">All wins</button>
+              <button class="${tvMetric === "xp" ? "on" : ""}" onclick="GTV.metric('xp')">XP</button>
+            </div>
+            <div class="gtv-ctrl-r">
+              <button class="g-btn sm ${tvCumulative ? "pri" : ""}" onclick="GTV.cum()" title="Switch between daily values and cumulative climb">${tvCumulative ? "Cumulative" : "Daily"}</button>
+              <button class="g-btn sm" onclick="GTV.nav(-1)" title="Previous period">◀</button>
+              <button class="g-btn sm" onclick="GTV.nav(1)" ${tvOffset >= 0 ? "disabled" : ""} title="Next period">▶</button>
+            </div>
+          </div>
+
+          <div class="gtv-delta">
+            <div class="gtv-big">
+              <b>${sumNow}</b>
+              <span>vs ${sumPrev} ${metricLbl}</span>
+            </div>
+            <span class="gtv-pill ${badgeCls}">${badgeTxt}</span>
+          </div>
+
+          ${tvLineSvg(ser, metricLbl)}
+
+          <div class="gtv-legend">
+            <span><i class="sol"></i> Now (${avgNow}/${ser.unit}) · ${ser.activeNow}/${ser.slots} active</span>
+            <span><i class="dsh"></i> Before (${avgPrev}/${ser.unit}) · ${ser.activePrev}/${ser.slots} active</span>
+          </div>
+        </div>
+
         <div class="g-tiles">
           <div class="g-tile"><b>${st.questsDone}</b><small>✅ Quests done</small></div>
           <div class="g-tile"><b>${st.bestStreak}d</b><small>🔥 Best streak</small></div>
@@ -1090,12 +1398,47 @@
           <div class="g-tile"><b>${st.protToday}g</b><small>🥩 / ${S.goals?.p || 120}g protein</small></div>
           <div class="g-tile"><b>${st.waterLiters}L</b><small>💧 Water</small></div>
         </div>
-        <div class="card">
-          <div class="row" style="justify-content:space-between"><b style="font-family:Georgia,serif">${horizon}-day challenge</b><small>${chPct}%</small></div>
+
+        <div class="card gtv-ins-card">
+          <div class="gtv-head">
+            <b>🔮 Momentum &amp; Insights</b>
+            <small>Day ${st.dayNum} / ${horizon} (${chPct}%)</small>
+          </div>
           <div class="g-bar" style="margin:6px 0"><i style="width:${chPct}%"></i></div>
-          <small>Started ${first} · today ${td()}. Numbers come from your real logs. <b>Tap a stat</b> to see how to raise it.</small>
+          <div class="gtv-ins-grid">
+            <div class="gtv-ins-item">
+              <small>Day-${horizon} pace</small>
+              <b>LVL ${ins.pred.level} · +${ins.pred.xpPerDay} XP/d</b>
+              <span>${ins.pred.questsPerDay} quests/day · ${ins.pred.remain}d left</span>
+            </div>
+            <div class="gtv-ins-item">
+              <small>Peak weekday</small>
+              <b>${esc(ins.peakDow)}</b>
+              <span>Best day: ${esc(ins.bestDay)}</span>
+            </div>
+            <div class="gtv-ins-item">
+              <small>Top quest</small>
+              <b>${esc(ins.topQuest)}</b>
+              <span>Quest follow-through: ${ins.ratePct}%</span>
+            </div>
+            <div class="gtv-ins-item">
+              <small>Weekly habits</small>
+              <b>${ins.habPct}% ticked</b>
+              <span>${st.tasks} tasks · ${st.focus} focus total</span>
+            </div>
+          </div>
+          <div class="gtv-mix">
+            ${Object.entries(ATTR_STYLE)
+              .map(([k, m]) => {
+                const c = ins.byAttr[k] || 0;
+                const w = Math.round((c / ins.maxAttr) * 100);
+                return `<div class="gtv-mix-row" title="${m.name}: ${c} quests"><span>${m.suit} ${k}</span><div class="gtv-mix-bar"><i style="width:${w}%;background:${m.color}"></i></div><b>${c}</b></div>`;
+              })
+              .join("")}
+          </div>
         </div>
-        <div class="q-top" style="border-color:#8f6fe0"><div class=q-top-row><b style="font-family:inherit">✅ What you've done</b><small>today &amp; recently</small></div>
+
+        <div class="q-top" style="border-color:#8f6fe0"><div class=q-top-row><b style="font-family:inherit">✅ What you've done</b><small>Started ${first} · today ${td()}</small></div>
           <div class="g-sub" style="color:#e4d9ff;margin-top:5px"><b>Today</b> · done: ${doneToday.length ? doneToday.map(esc).join(", ") : "none yet"}${skippedToday.length ? ` · skipped: ${skippedToday.map(esc).join(", ")}` : ""}</div>
           <div class="g-sub" style="color:#e4d9ff"><b>Recent finishes</b> · ${recent.length ? recent.map((r) => `${esc(r.title)} (${r.d})`).join(" · ") : "none yet"}</div>
           <div class="g-sub" style="color:#e4d9ff"><b>All logs</b> · ${st.questsDone} gym quests · ${st.tasks} room tasks · ${st.focus} focus sessions · ${st.gymDays} active days</div>
@@ -1103,6 +1446,23 @@
   };
 
   window.GTV = {
+    range: (r) => {
+      tvRange = r;
+      tvOffset = 0;
+      R();
+    },
+    metric: (m) => {
+      tvMetric = m;
+      R();
+    },
+    cum: () => {
+      tvCumulative = !tvCumulative;
+      R();
+    },
+    nav: (d) => {
+      tvOffset = Math.min(0, tvOffset + d);
+      R();
+    },
     settings: () => {
       const sd = document.getElementById("gy-start")?.value;
       const dn = +document.getElementById("gy-days")?.value;
