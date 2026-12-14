@@ -1760,7 +1760,7 @@
                       pctOf = (val, goal) =>
                         goal > 0 ? Math.round(((+val || 0) / goal) * 100) : 0;
                     return `<div class="fl-item ${isOpen ? "is-open" : ""}">
-                      <div class="meal fl-head" onclick="if(!event.target.closest('button,input,select,textarea'))A.fopen('${x.id}')">${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1;min-width:0"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${x.note ? `<div class="fl-note-prev">${esc(x.note)}</div>` : ""}${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span><button class=s onclick="A.fopen('${x.id}')" aria-label="${isOpen ? "Close" : "View"} ${esc(x.n)}" title="${isOpen ? "Close" : "View details"}">${isOpen ? "▾" : "👁"}</button><button class=s onclick="A.fedit('${x.id}')" aria-label="Edit ${esc(x.n)}" title="Edit entry">✎</button>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal" title="Save to my meals">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>
+                      <div class="meal fl-head" onclick="if(!event.target.closest('button,input,select,textarea'))A.fopen('${x.id}')">${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1;min-width:0"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${x.note ? `<div class="fl-note-prev">${esc(x.note)}</div>` : ""}${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span><button class=s onclick="A.fopen('${x.id}')" aria-label="${isOpen ? "Close" : "View"} ${esc(x.n)}" title="${isOpen ? "Close" : "View details"}">${isOpen ? "▾" : "👁"}</button><button class=s onclick="A.fedit('${x.id}')" aria-label="Edit ${esc(x.n)}" title="Edit entry">✎</button>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal" title="Save to my meals">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">${dc === "f:" + x.id ? "?" : "✕"}</button></div>
                       ${
                         isEdit
                           ? `<div class="fl-panel fl-edit">
@@ -1818,7 +1818,7 @@
           }).join("") || "<p>No meals logged for this day.</p>") +
           `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><div class=row><input id=fcost type=number min=0 step="any" placeholder="Cost (optional → Expense)"><select id=fcat style="max-width:145px">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === "Food & Drink" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
           (S.favs.length
-            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">✕</button></span>`).join("")}</div>`
+            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">${dc === "fv:" + x.id ? "?" : "✕"}</button></span>`).join("")}</div>`
             : "") +
           `<details><summary>Food calendar</summary><div class=row><button class=s onclick="A.fm(-1)">◀</button><b>${new Date(y, m - 1, 1).toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.fm(1)">▶</button></div><div class=grid>${g}</div></details>`
         );
@@ -3596,6 +3596,7 @@
           R();
         },
         fdel: (i) => {
+          if (!sure("f:" + i)) return;
           const removed = (S.food || []).find((x) => x.id == i);
           if (removed?.moneyId) {
             const m = (S.money || []).find((x) => x.id === removed.moneyId);
@@ -3830,6 +3831,7 @@
           R();
         },
         fvdel: (i) => {
+          if (!sure("fv:" + i)) return;
           S.favs = S.favs.filter((x) => x.id != i);
           save();
           R();

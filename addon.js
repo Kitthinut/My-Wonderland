@@ -19,16 +19,19 @@
 /* Everything that is not cursive now uses Athiti for English and Thai. */
 body{font-family:'Athiti',ui-rounded,sans-serif!important}
 .f text{font-family:'Athiti',ui-rounded,sans-serif!important}
-.page input,.ed input,.ed textarea{font-family:'Athiti',Mali,sans-serif!important}
-.pl h5{font-family:'Athiti',Mali,sans-serif!important}
-h1,h3,h4,.fl,details summary{font-family:'AthitiThai',"Dancing Script",Mali,"Brush Script MT",cursive!important}
+.page input,.page textarea,.page .fl,.page h4,.book,.book h4,.ed input,.ed textarea,.fl,.fl-edit,.fl-edit .fl,.fl-edit textarea{font-family:'Athiti',ui-rounded,sans-serif!important}
+.pl h5{font-family:'Athiti',ui-rounded,sans-serif!important}
+h1,h3,h4,details summary{font-family:'AthitiThai',"Dancing Script",Mali,"Brush Script MT",cursive!important}
+.book h4,.page h4{font-family:'Athiti',ui-rounded,sans-serif!important;font-size:17px!important;font-weight:700}
+.page textarea{font-size:15px!important;line-height:28px!important;font-weight:500}
 .f text.lb{font-family:'AthitiThai',"Dancing Script",Mali,"Brush Script MT",cursive!important}
-.page textarea{font-family:'AthitiThai',"Dancing Script",Mali,"Brush Script MT",cursive!important}
 [style*="Dancing Script"]{font-family:'AthitiThai',"Dancing Script",Mali,cursive!important}
 :root{--r:#8f6fe0;--c:#f6f1ff;--g:#ffc94d;--ok:#3f9c72;--k:#2f2a5a;--p:#ffd9ec}
 body{background:#241d4f;font-size:15px}
 h1{color:#ffe38f;font-size:34px!important}
-h3{font-size:26px!important}h4{font-size:19px!important}.fl,details summary{font-size:16px!important}
+h3{font-size:26px!important}h4{font-size:19px!important}details summary{font-size:16px!important}
+.fl{font-size:13.5px!important;font-weight:700}
+.tq-field-grid .fl,.fl-edit .fl{font-size:10.5px!important;font-weight:700}
 .sheet{border-radius:22px;border-color:#d8cdf1;box-shadow:0 16px 40px rgba(24,18,55,.24)}
 button{border-radius:999px}button.s{border-radius:12px}
 input,select,textarea{border-color:#c9b6ff}
