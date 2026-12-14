@@ -3614,3 +3614,124 @@ input[type="range"] {
   font-size: 11px;
   color: #3a2f7a;
 }
+
+/* ---------- Food entry view & edit panel ---------- */
+.fl-item {
+  border-radius: 12px;
+  margin: 5px 0;
+  transition: background 0.15s;
+}
+.fl-item.is-open {
+  background: #fdf9ff;
+  border: 1px solid #eadcf4;
+  padding: 6px 8px;
+}
+.fl-item .meal.fl-head {
+  margin: 0;
+  gap: 7px;
+  cursor: pointer;
+}
+.fl-item .meal.fl-head > button.s {
+  flex: none;
+  padding: 4px 7px;
+}
+.fl-note-prev {
+  font-size: 11px;
+  color: #7c6d84;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fl-panel {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed #e6d8f2;
+}
+.fl-view-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.fl-view-img {
+  width: 68px;
+  height: 68px;
+  border-radius: 12px;
+  object-fit: cover;
+  border: 1px solid #eadcf4;
+  flex: none;
+}
+.fl-view-meta {
+  flex: 1;
+  min-width: 0;
+}
+.fl-view-meta b {
+  display: block;
+  font-size: 14.5px;
+  color: var(--k);
+}
+.fl-view-meta small {
+  display: block;
+  font-size: 11.5px;
+  color: #7c6d84;
+}
+.fl-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-top: 7px;
+}
+.fl-macro-grid > div {
+  background: #fff;
+  border: 1px solid #efe7f7;
+  border-radius: 9px;
+  padding: 5px 4px;
+  text-align: center;
+}
+.fl-macro-grid small {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #8a7b90;
+  text-transform: uppercase;
+}
+.fl-macro-grid b {
+  display: block;
+  font-size: 14px;
+  color: #3a2f7a;
+  line-height: 1.15;
+}
+.fl-macro-grid span {
+  display: block;
+  font-size: 9.5px;
+  color: #7c6d84;
+}
+.fl-view-note {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #fff;
+  border: 1px solid #f0e8f7;
+  font-size: 12px;
+  color: var(--k);
+  white-space: pre-wrap;
+}
+.fl-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 3px;
+}
+.fl-pic-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+  flex-wrap: wrap;
+}
+.fl-edit-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid #e6d8f2;
+}

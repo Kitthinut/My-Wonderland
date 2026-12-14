@@ -1697,7 +1697,10 @@
           return i < 0 ? 4 : i;
         };
       let fd = td(),
-        fimg = "";
+        fimg = "",
+        openFoodId = null,
+        foodEditing = false,
+        feditImg;
       const wk = (d) => {
         const x = new Date(d + "T12:00:00"),
           s = +x - x.getDay() * 864e5;
@@ -1750,9 +1753,66 @@
               ? `<div class=row><b>${MI[i]} ${t}</b><small>${sm("k", M)} kcal</small></div>` +
                   M.map((x) => {
                     const linked = x.moneyId
-                      ? (S.money || []).find((m) => m.id === x.moneyId)
-                      : null;
-                    return `<div class=meal>${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>`;
+                        ? (S.money || []).find((m) => m.id === x.moneyId)
+                        : null,
+                      isOpen = openFoodId === x.id,
+                      isEdit = isOpen && foodEditing,
+                      pctOf = (val, goal) =>
+                        goal > 0 ? Math.round(((+val || 0) / goal) * 100) : 0;
+                    return `<div class="fl-item ${isOpen ? "is-open" : ""}">
+                      <div class="meal fl-head" onclick="if(!event.target.closest('button,input,select,textarea'))A.fopen('${x.id}')">${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1;min-width:0"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${x.note ? `<div class="fl-note-prev">${esc(x.note)}</div>` : ""}${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span><button class=s onclick="A.fopen('${x.id}')" aria-label="${isOpen ? "Close" : "View"} ${esc(x.n)}" title="${isOpen ? "Close" : "View details"}">${isOpen ? "▾" : "👁"}</button><button class=s onclick="A.fedit('${x.id}')" aria-label="Edit ${esc(x.n)}" title="Edit entry">✎</button>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal" title="Save to my meals">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">✕</button></div>
+                      ${
+                        isEdit
+                          ? `<div class="fl-panel fl-edit">
+                              <div class="tq-field-grid">
+                                <label class="fl" style="grid-column:1 / -1">Meal name<input id="fe_n" value="${esc(x.n)}"></label>
+                                <label class="fl">Type<select id="fe_mt">${MT.map((mOpt) => `<option value="${esc(mOpt)}" ${x.mt === mOpt ? "selected" : ""}>${esc(mOpt)}</option>`).join("")}</select></label>
+                                <label class="fl">Date<input id="fe_d" type="date" value="${esc(x.d || fd)}"></label>
+                                <label class="fl">Time<input id="fe_tm" type="time" value="${esc(x.tm || "")}"></label>
+                                <label class="fl">Calories (kcal)<input id="fe_k" type="number" min="0" value="${+x.k || 0}"></label>
+                                <label class="fl">Carbs (g)<input id="fe_c" type="number" min="0" value="${+x.c || 0}"></label>
+                                <label class="fl">Protein (g)<input id="fe_p" type="number" min="0" value="${+x.p || 0}"></label>
+                                <label class="fl">Fats (g)<input id="fe_f" type="number" min="0" value="${+x.f || 0}"></label>
+                                <label class="fl">Cost (${linked ? "linked to Safe box" : "optional"})<input id="fe_cost" type="number" min="0" step="any" placeholder="0" value="${linked ? linked.a : x.cost || ""}"></label>
+                                <label class="fl">Expense category<select id="fe_cat">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (linked?.cat || x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+                              </div>
+                              <label class="fl" style="margin-top:6px">Notes / ingredients<textarea id="fe_note" rows="2" placeholder="Portion size, ingredients, how it felt…">${esc(x.note || "")}</textarea></label>
+                              <div class="fl-pic-row" id="fe_img_wrap">
+                                ${x.img ? `<img src="${x.img}" alt="" class="fl-edit-thumb">` : ""}
+                                <label class="g-btn sm" style="cursor:pointer">📷 ${x.img ? "Change photo" : "Add photo"}<input type="file" accept="image/*" hidden onchange="A.fepic(this)"></label>
+                                ${x.img ? `<button type="button" class="g-btn sm" onclick="A.fepicclr()">Remove photo</button>` : ""}
+                              </div>
+                              <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px">
+                                <button type="button" class="g-btn sm" onclick="A.fcancel()">Cancel</button>
+                                <button type="button" class="g-btn sm pri" onclick="A.fsave('${x.id}')">Save changes</button>
+                              </div>
+                            </div>`
+                          : isOpen
+                            ? `<div class="fl-panel fl-view">
+                                <div class="fl-view-top">
+                                  ${x.img ? `<img src="${x.img}" alt="${esc(x.n)}" class="fl-view-img">` : ""}
+                                  <div class="fl-view-meta">
+                                    <b>${MI[i]} ${esc(x.n)}</b>
+                                    <small>${esc(x.mt)} · ${esc(x.d || fd)}${x.tm ? ` at ${esc(x.tm)}` : ""}</small>
+                                    ${linked ? `<div style="margin-top:4px"><button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')">💸 Linked expense: −${fmtM(linked.a)} (${esc(linked.cat)})</button></div>` : ""}
+                                  </div>
+                                </div>
+                                <div class="fl-macro-grid">
+                                  <div><small>Calories</small><b>${x.k || 0}</b><span>${pctOf(x.k, G.k)}% goal</span></div>
+                                  <div><small>Carbs</small><b>${x.c || 0}g</b><span>${pctOf(x.c, G.c)}% goal</span></div>
+                                  <div><small>Protein</small><b>${x.p || 0}g</b><span>${pctOf(x.p, G.p)}% goal</span></div>
+                                  <div><small>Fats</small><b>${x.f || 0}g</b><span>${pctOf(x.f, G.f)}% goal</span></div>
+                                </div>
+                                ${x.note ? `<div class="fl-view-note">${esc(x.note)}</div>` : ""}
+                                <div class="row" style="justify-content:flex-end;gap:6px;margin-top:6px">
+                                  <button type="button" class="g-btn sm" onclick="A.fopen('${x.id}')">Close</button>
+                                  <button type="button" class="g-btn sm" onclick="A.fav('${x.id}')">★ Save meal</button>
+                                  <button type="button" class="g-btn sm pri" onclick="A.fedit('${x.id}')">✎ Edit</button>
+                                </div>
+                              </div>`
+                            : ""
+                      }
+                    </div>`;
                   }).join("")
               : "";
           }).join("") || "<p>No meals logged for this day.</p>") +
@@ -3546,6 +3606,136 @@
           }
           S.food = S.food.filter((x) => x.id != i);
           if (linkingFoodId === i) linkingFoodId = null;
+          if (openFoodId === i) {
+            openFoodId = null;
+            foodEditing = false;
+            feditImg = undefined;
+          }
+          save();
+          R();
+        },
+        fopen: (i) => {
+          if (openFoodId === i && !foodEditing) openFoodId = null;
+          else {
+            openFoodId = i;
+            foodEditing = false;
+          }
+          feditImg = undefined;
+          R();
+        },
+        fedit: (i) => {
+          openFoodId = i;
+          foodEditing = true;
+          feditImg = undefined;
+          R();
+        },
+        fcancel: () => {
+          foodEditing = false;
+          feditImg = undefined;
+          R();
+        },
+        fepic: (inp) => {
+          const f = inp?.files?.[0];
+          if (!f) return;
+          const im = new Image();
+          im.onload = () => {
+            const c = document.createElement("canvas");
+            c.width = c.height = 128;
+            const s = Math.min(im.width, im.height);
+            c.getContext("2d").drawImage(
+              im,
+              (im.width - s) / 2,
+              (im.height - s) / 2,
+              s,
+              s,
+              0,
+              0,
+              128,
+              128,
+            );
+            feditImg = c.toDataURL("image/jpeg", 0.68);
+            const wrap = document.getElementById("fe_img_wrap");
+            if (wrap) {
+              wrap.innerHTML = `<img src="${feditImg}" alt="" class="fl-edit-thumb"><label class="g-btn sm" style="cursor:pointer">📷 Change photo<input type="file" accept="image/*" hidden onchange="A.fepic(this)"></label><button type="button" class="g-btn sm" onclick="A.fepicclr()">Remove photo</button>`;
+            }
+          };
+          im.src = URL.createObjectURL(f);
+        },
+        fepicclr: () => {
+          feditImg = "";
+          const wrap = document.getElementById("fe_img_wrap");
+          if (wrap) {
+            wrap.innerHTML = `<label class="g-btn sm" style="cursor:pointer">📷 Add photo<input type="file" accept="image/*" hidden onchange="A.fepic(this)"></label>`;
+          }
+        },
+        fsave: (i) => {
+          const meal = (S.food || []).find((x) => x.id == i);
+          if (!meal) return;
+          const n = v("fe_n").trim();
+          if (!n) return alert("Enter a meal name.");
+          const nextD = v("fe_d") || meal.d || fd,
+            nextMt = v("fe_mt") || meal.mt || "Other",
+            nextTm = v("fe_tm"),
+            nextK = Math.max(0, +v("fe_k") || 0),
+            nextC = Math.max(0, +v("fe_c") || 0),
+            nextP = Math.max(0, +v("fe_p") || 0),
+            nextF = Math.max(0, +v("fe_f") || 0),
+            nextNote = (document.getElementById("fe_note")?.value || "").trim(),
+            cost = Math.max(0, +(document.getElementById("fe_cost")?.value || 0)),
+            costCat = document.getElementById("fe_cat")?.value || "Food & Drink";
+
+          meal.n = n;
+          meal.d = nextD;
+          meal.mt = nextMt;
+          meal.tm = nextTm;
+          meal.k = nextK;
+          meal.c = nextC;
+          meal.p = nextP;
+          meal.f = nextF;
+          if (nextNote) meal.note = nextNote;
+          else delete meal.note;
+          if (feditImg !== undefined) meal.img = feditImg;
+
+          const linked = meal.moneyId
+            ? (S.money || []).find((m) => m.id === meal.moneyId)
+            : null;
+          if (linked) {
+            if (cost > 0) {
+              linked.a = cost;
+              linked.cat = costCat;
+              linked.title = meal.n;
+              linked.foodName = meal.n;
+              linked.d = meal.d;
+              linked.c = `🍎 ${meal.mt}${meal.k ? ` · ${meal.k} kcal` : ""}`;
+              meal.cost = cost;
+              meal.costCat = costCat;
+            } else {
+              delete linked.foodId;
+              delete meal.moneyId;
+              delete meal.cost;
+              delete meal.costCat;
+            }
+          } else if (cost > 0) {
+            const mEntry = {
+              id: id(),
+              t: "out",
+              a: cost,
+              cat: costCat,
+              title: meal.n,
+              c: `🍎 ${meal.mt}${meal.k ? ` · ${meal.k} kcal` : ""}`,
+              d: meal.d,
+              foodId: meal.id,
+              foodName: meal.n,
+            };
+            S.money.push(mEntry);
+            meal.cost = cost;
+            meal.costCat = costCat;
+            meal.moneyId = mEntry.id;
+          }
+
+          fd = nextD;
+          foodEditing = false;
+          feditImg = undefined;
           save();
           R();
         },
