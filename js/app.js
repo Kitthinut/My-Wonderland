@@ -1208,68 +1208,8 @@
         }
         return n;
       };
-      const ring = (p, c) =>
-        `<svg width="34" height="34" viewBox="0 0 36 36" style="flex:none"><circle cx="18" cy="18" r="15" fill="none" stroke="#f1e3e5" stroke-width="4"/><circle cx="18" cy="18" r="15" fill="none" stroke="${c}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${p * 0.9425} 94.25" transform="rotate(-90 18 18)"/><text x="18" y="21" text-anchor="middle" font-size="9" font-weight="700" fill="#2b1a22">${p}%</text></svg>`;
       const isAuto = (h) => String(h.id).startsWith("h_"),
         autoLock = (d) => d >= ago(1); // the add-on recalculates today and yesterday itself
-      const radial = (H = S.habits, auto = 0) => {
-        if (!H.length) return "";
-        const t = new Date(),
-          y = t.getFullYear(),
-          m = t.getMonth(),
-          n = new Date(y, m + 1, 0).getDate(),
-          sp = Math.min(12, 120 / H.length),
-          r0 = 34,
-          Rm = r0 + H.length * sp + 11,
-          W = Math.round(Math.min(230, Math.max(150, Rm * 1.5))),
-          s = W / (2 * Rm),
-          fs = f1(9 / s);
-        let dn = 0,
-          tt = 0,
-          o = "";
-        H.forEach((h, i) => {
-          const r = r0 + i * sp;
-          for (let d = 1; d <= n; d++) {
-            const k = `${y}-${pad(m + 1)}-${pad(d)}`,
-              a = ((d - 1) / n) * 6.2832 - 1.5708,
-              on = S.hl[k + h.id];
-            if (k <= td()) {
-              tt++;
-              if (on) dn++;
-            }
-            o += `<circle cx="${f1(200 + r * Math.cos(a))}" cy="${f1(200 + r * Math.sin(a))}" r="${f1(Math.min(sp * 0.32, 2.5))}" fill="${on ? hc(S.habits.indexOf(h), h) : "#f1e3e5"}" stroke="${k == td() ? "#2b1a22" : "none"}" ${auto && autoLock(k) ? "" : `onclick="A.tick('${k}','${h.id}')"`}/>`;
-          }
-        });
-        const R2 = r0 + H.length * sp + 4;
-        for (let d = 1; d <= n; d++)
-          if (d == 1 || d % 5 == 0) {
-            const a = ((d - 1) / n) * 6.2832 - 1.5708;
-            o += `<text x="${f1(200 + R2 * Math.cos(a))}" y="${f1(200 + R2 * Math.sin(a) + fs / 3)}" text-anchor="middle" font-size="${fs}" fill="#7a6a6f">${d}</text>`;
-          }
-        return `<svg viewBox="${200 - Rm} ${200 - Rm} ${2 * Rm} ${2 * Rm}" style="width:100%;max-width:${W}px;display:block;margin:6px auto"><circle cx="200" cy="200" r="${Rm - 1}" fill="#fff" stroke="#d9a93b" stroke-width="2"/><circle cx="200" cy="200" r="${r0 - 8}" fill="#fff3e0" stroke="#d9a93b" stroke-width="1.5"/><text x="200" y="${f1(200 - 1 / s)}" text-anchor="middle" style="font:700 ${f1(15 / s)}px 'Dancing Script',Mali,cursive" fill="#a8203a">${t.toLocaleString("en", { month: "short" })}</text><text x="200" y="${f1(200 + 11 / s)}" text-anchor="middle" font-size="${f1(10 / s)}" font-weight="700" fill="#2b1a22">${tt ? Math.round((dn / tt) * 100) : 0}%</text>${o}</svg><small style="display:block;text-align:center">Tap a dot to tick that day</small>`;
-      };
-      const habCards = (list, empty) =>
-          list
-            .map((h) => {
-            const i = S.habits.indexOf(h),
-              auto = isAuto(h),
-              c = hc(i, h),
-              p = Math.round(
-                (last(30).filter((d) => S.hl[d + h.id]).length / 30) * 100,
-              ),
-              o = hx == h.id;
-            return `<div class="q-card ${o ? "wide" : ""}" style="--qc:${c};display:block;cursor:default"><div class=hh>${ring(p, c)}<b>${esc(h.n)}</b></div><div class=dots>${last(
-              7,
-            )
-              .map(
-                (d) =>
-                  `<a class="${S.hl[d + h.id] ? "on" : ""}" style="${S.hl[d + h.id] ? "background:" + c : ""}" ${auto && autoLock(d) ? "" : `onclick="A.tick('${d}','${h.id}')"`}>${d.slice(8)}</a>`,
-              )
-              .join(
-                "",
-              )}</div><div class=g-bar style="margin:4px 0"><i style="width:${p}%;background:${c}"></i></div><div class=row><small>🔥 ${streak(h.id)} day streak</small><span><button class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "Delete?" : "✕"}</button></span></div>${o ? `<div class=ed><input value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><label>Tracker color<input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Tracker color for ${esc(h.n)}"></label></div>` : ""}</div>`;
-            })
-            .join("") || `<p style="grid-column:1/-1">${empty}</p>`;
         const hbPeriod = (range, anchor) => {
           const a = new Date((anchor || td()) + "T12:00:00"),
             Y = a.getFullYear(),
@@ -1347,11 +1287,11 @@
                   ? allHabits.filter(isAuto)
                   : allHabits,
             W = 360,
-            H = 148,
-            padL = 28,
-            padR = 12,
-            padT = 12,
-            padB = 22,
+            H = 124,
+            padL = 24,
+            padR = 10,
+            padT = 8,
+            padB = 18,
             iw = W - padL - padR,
             ih = H - padT - padB,
             maxY = P.range === "y" ? 100 : Math.max(1, P.buckets.length),
@@ -1363,14 +1303,12 @@
             yAt = (val) => padT + ih - (val / maxY) * ih,
             yTicks =
               P.range === "y"
-                ? [0, 25, 50, 75, 100]
-                : P.range === "w"
-                  ? [0, 2, 4, 7]
-                  : [0, Math.round(maxY / 2), maxY],
+                ? [0, 50, 100]
+                : [0, Math.round(maxY / 2), maxY],
             gridSvg = yTicks
               .map(
                 (v) =>
-                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${P.range === "y" ? v + "%" : v}</text>`,
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${P.range === "y" ? v + "%" : v}</text>`,
               )
               .join(""),
             xLblStep = P.range === "m" ? 5 : 1,
@@ -1384,7 +1322,7 @@
                 )
                   return "";
                 const cur = b.dates.includes(today);
-                return `<text x="${xAt(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="8.5" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#7c6d84"}">${esc(b.short)}</text>`;
+                return `<text x="${xAt(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="8" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#9b8ea6"}">${esc(b.short)}</text>`;
               })
               .join("");
 
@@ -1437,19 +1375,21 @@
             .map(({ h, c, pts }) => {
               const valid = pts.filter((p) => p.val != null);
               if (!valid.length) return "";
-              const focused = !hasFocus || habitGraphFocus === h.id,
-                op = focused ? "0.95" : "0.14",
-                sw = hasFocus && habitGraphFocus === h.id ? "2.8" : "2";
+              const isSolo = hasFocus && habitGraphFocus === h.id,
+                focused = !hasFocus || isSolo,
+                op = focused ? "0.92" : "0.12",
+                sw = isSolo ? "2.4" : "1.75";
               const path = valid
                 .map(
                   (p, idx) =>
                     `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.val).toFixed(1)}`,
                 )
                 .join(" ");
-              const dots = valid
+              const dotList = isSolo ? valid : [valid[valid.length - 1]];
+              const dots = dotList
                 .map(
                   (p) =>
-                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.val).toFixed(1)}" r="${hasFocus && habitGraphFocus === h.id ? "3" : "2.2"}" fill="${c}" opacity="${op}"><title>${esc(h.n)} · ${esc(p.b.label)}: ${P.range === "y" ? p.val + "% (" + p.raw + "d)" : p.val + "/" + (p.i + 1) + (p.raw ? " ✓" : "")}</title></circle>`,
+                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.val).toFixed(1)}" r="${isSolo ? "2.4" : "2.6"}" fill="${c}" opacity="${op}"><title>${esc(h.n)} · ${esc(p.b.label)}: ${P.range === "y" ? p.val + "% (" + p.raw + "d)" : p.val + "/" + (p.i + 1) + (p.raw ? " ✓" : "")}</title></circle>`,
                 )
                 .join("");
               return `<path d="${path}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>${dots}`;
@@ -1509,21 +1449,26 @@
                 .join("")}</tbody></table></div>`
             : `<div class="g-empty"><b>✍️</b>No habits match this filter yet.</div>`;
 
-          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits Line Graph &amp; Daily Table</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg><div class="hb-graph-cap">${P.range === "y" ? "Monthly completion % across the year · tap a habit below to highlight" : "Cumulative days done in this period · tap a habit below to highlight"}</div>` : ""}${legend}${tableHtml}</div>`;
+          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg>` : ""}${legend}${tableHtml}</div>`;
         };
         const vHab = () => {
-          const au = S.habits.filter(isAuto),
-            mn = S.habits.filter((h) => !isAuto(h));
+          const all = S.habits || [],
+            au = all.filter(isAuto),
+            mn = all.filter((h) => !isAuto(h)),
+            manageRows = all
+              .map((h) => {
+                const c = hc(all.indexOf(h), h),
+                  auto = isAuto(h),
+                  o = hx == h.id;
+                return `<div class="hb-mgr-row"><span class="hb-dot" style="background:${c}"></span>${o ? `<input class="hb-mgr-in" value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Color for ${esc(h.n)}">` : `<span class="hb-mgr-name">${esc(h.n)}${auto ? " <small>(auto)</small>" : ""}</span><small class="hb-mgr-st">🔥 ${streak(h.id)}d</small>`}<button type="button" class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button type="button" class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></div>`;
+              })
+              .join("");
           return (
-            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ My habits</b><small>${mn.length} manual · ${au.length} automatic</small></div><div class=g-sub style="color:#ffe3ef">Tap a day to tick it yourself.</div></div>` +
-            radial(mn) +
-            `<div class=hgrid>${habCards(mn, "Add your first habit.")}</div>` +
-            `<div class=row><input id=hn placeholder="New habit"><button onclick="A.hadd()">Add</button></div>` +
+            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class=g-sub style="color:#ffe3ef">Tap any cell in the table to tick it. Auto habits update from your meals, water, focus, journal &amp; routines.</div></div>` +
             vHabitAnalytics() +
-            `<div class=q-top style="border-color:#9a86e6"><div class=q-top-row><b style="font-family:inherit">🤖 Automatic habits</b><small>${au.length} linked</small></div><div class=g-sub style="color:#e4d9ff">Ticked from meals, water, focus, money, journal and routines. Today and yesterday are read-only — rules are in ⚙ → Habit links.</div></div>` +
-            radial(au, 1) +
-            `<div class=hgrid>${habCards(au, "No automatic habits.")}</div>` +
-            `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default"><div class=q-title>📝 Note for today</div><textarea id=nt rows=3 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
+            `<div class=row style="margin:6px 0"><input id=hn placeholder="New habit"><button onclick="A.hadd()">＋ Add</button></div>` +
+            `<details class="g-more" ${hx ? "open" : ""}><summary>✎ Manage habits (${all.length}) · edit, color &amp; streaks</summary><div class="hb-mgr-list">${manageRows || "<small>No habits yet.</small>"}</div></details>` +
+            `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default;margin-top:8px"><div class=q-title>📝 Note for today</div><textarea id=nt rows=2 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
           );
         };
       const IT_SUITS = [
@@ -1587,11 +1532,11 @@
           },
           chartCard = ({ title, key, minV, maxV, ticks, single, fmt }) => {
             const W = 340,
-              H = 122,
-              padL = 32,
-              padR = 12,
-              padT = 12,
-              padB = 22,
+              H = 112,
+              padL = 28,
+              padR = 10,
+              padT = 10,
+              padB = 20,
               iw = W - padL - padR,
               ih = H - padT - padB,
               xAt = (i) =>
@@ -1633,15 +1578,15 @@
               const dots = valid
                 .map(
                   (p) =>
-                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="3.2" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.8"><title>${esc(p.b.label)} · ${label}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></circle>`,
+                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="2.4" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.6"><title>${esc(p.b.label)} · ${label}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></circle>`,
                 )
                 .join("");
-              return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+              return `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
             };
             const grid = ticks
               .map(
                 ([v, l]) =>
-                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${l}</text>`,
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${l}</text>`,
               )
               .join("");
             const step = P.range === "m" ? 5 : 1,
@@ -1655,7 +1600,7 @@
                   )
                     return "";
                   const cur = b.dates.includes(today);
-                  return `<text x="${xAt(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="8.5" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#7c6d84"}">${esc(b.short)}</text>`;
+                  return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#9b8ea6"}">${esc(b.short)}</text>`;
                 })
                 .join("");
             const stat = single

@@ -718,22 +718,22 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
           const cx = xAt(p.i).toFixed(1),
             cy = yAt(p.v).toFixed(1),
             lbl = fmtVal ? fmtVal(p.v) : p.v;
-          return `<circle cx="${cx}" cy="${cy}" r="3.2" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.8"><title>${p.d} · ${dashed ? "Night" : "Morning"}: ${lbl}</title></circle>`;
+          return `<circle cx="${cx}" cy="${cy}" r="2.4" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.6"><title>${p.d} · ${dashed ? "Night" : "Morning"}: ${lbl}</title></circle>`;
         })
         .join("");
-      return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+      return `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
     };
     const grid = ticks
       .map(
         ([val, lbl]) =>
-          `<line x1="${padL}" y1="${yAt(val).toFixed(1)}" x2="${W - padR}" y2="${yAt(val).toFixed(1)}" stroke="#efe8f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(val) + 3).toFixed(1)}" text-anchor="end" font-size="8.5" fill="#8d7e94">${lbl}</text>`,
+          `<line x1="${padL}" y1="${yAt(val).toFixed(1)}" x2="${W - padR}" y2="${yAt(val).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(val) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${lbl}</text>`,
       )
       .join("");
     const xLbls = days
       .map((d, i) => {
         const wday = new Date(d + "T12:00:00").toLocaleString("en", { weekday: "narrow" });
         const on = d === activeDay;
-        return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" font-weight="${on ? "700" : "500"}" fill="${on ? "#8f6fe0" : "#7c6d84"}">${wday}</text>`;
+        return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" font-weight="${on ? "700" : "500"}" fill="${on ? "#8f6fe0" : "#9b8ea6"}">${wday}</text>`;
       })
       .join("");
     const fmtAvg = (v) =>
