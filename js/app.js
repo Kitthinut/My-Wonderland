@@ -1496,10 +1496,11 @@
           `<div class="it-grid">${list.map((it, i) => {
             const s = IT_SUITS[i % IT_SUITS.length],
               link = habits.find((h) => h.id === it.hid),
+              w = wk(td()),
               p = Math.round(
-                (last(7).filter((d) => itMark(it, d)).length / 7) * 100,
+                (w.filter((d) => itMark(it, d)).length / 7) * 100,
               );
-            return `<div class="it-card" style="--qc:${s.c}"><div class="it-head"><span class="q-suit">${s.g}</span><b>Intention ${i + 1}</b><button class="q-ico del" onclick="A.itdel('${it.id}')" aria-label="Delete intention">🗑</button></div><div class="it-sentence"><label class="it-line"><span class="it-k">If</span><input value="${esc(it.cue)}" onchange="A.itset('${it.id}','cue',this.value)" placeholder="A cue or situation"></label><label class="it-line"><span class="it-k">Then</span><input value="${esc(it.act)}" onchange="A.itset('${it.id}','act',this.value)" placeholder="Your response"></label></div><label class="it-link">Linked habit<select onchange="A.itset('${it.id}','hid',this.value)"><option value="">None</option>${habits.map((h) => `<option value="${h.id}" ${it.hid === h.id ? "selected" : ""}>${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><div class="it-dots">${last(7).map((d) => `<a class="${itMark(it, d) ? "on" : ""}" onclick="A.ittick('${d}','${it.id}')" aria-label="Tick ${d}">${d.slice(8)}</a>`).join("")}</div><div class="it-foot"><small>🔥 ${itStreak(it)} day streak · ${p}% this week</small><small>${link ? `→ ${esc(link.n)}` : "Not linked"}</small></div></div>`;
+            return `<div class="it-card" style="--qc:${s.c}"><div class="it-head"><span class="q-suit">${s.g}</span><b>Intention ${i + 1}</b><button class="q-ico del" onclick="A.itdel('${it.id}')" aria-label="Delete intention">🗑</button></div><div class="it-sentence"><label class="it-line"><span class="it-k">If</span><input value="${esc(it.cue)}" onchange="A.itset('${it.id}','cue',this.value)" placeholder="A cue or situation"></label><label class="it-line"><span class="it-k">Then</span><input value="${esc(it.act)}" onchange="A.itset('${it.id}','act',this.value)" placeholder="Your response"></label></div><label class="it-link">Linked habit<select onchange="A.itset('${it.id}','hid',this.value)"><option value="">None</option>${habits.map((h) => `<option value="${h.id}" ${it.hid === h.id ? "selected" : ""}>${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><div class="it-dots">${w.map((d, di) => `<a class="${itMark(it, d) ? "on" : ""}" onclick="A.ittick('${d}','${it.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`).join("")}</div><div class="it-foot"><small>🔥 ${itStreak(it)} day streak · ${p}% this week</small><small>${link ? `→ ${esc(link.n)}` : "Not linked"}</small></div></div>`;
           }).join("") || '<div class="g-empty"><b>♣</b>No intentions yet. Add an “If… then…” plan.</div>'}</div>`
         );
       };
@@ -1699,7 +1700,7 @@
         fimg = "";
       const wk = (d) => {
         const x = new Date(d + "T12:00:00"),
-          s = +x - ((x.getDay() + 6) % 7) * 864e5;
+          s = +x - x.getDay() * 864e5;
         return [...Array(7)].map((_, i) => td(new Date(s + i * 864e5)));
       };
       const savefav = (x) => {
@@ -2908,13 +2909,14 @@
               "<p>Dream big. Add your first long-term vision.</p>");
         } else {
           const t = td(),
+            tw = wk(t),
             L = S.wins.filter(
               (w) =>
                 wf == "all" ||
                 (wf == "t"
                   ? w.d == t
                   : wf == "w"
-                    ? w.d >= ago(6)
+                    ? w.d >= tw[0] && w.d <= tw[6]
                     : w.d.startsWith(t.slice(0, 7))),
             );
           b +=

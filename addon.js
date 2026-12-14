@@ -677,7 +677,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
   const jWeekDays = (d) => {
     if (typeof wk === "function") return wk(d);
     const x = new Date(d + "T12:00:00"),
-      s = +x - ((x.getDay() + 6) % 7) * 864e5;
+      s = +x - x.getDay() * 864e5;
     return [...Array(7)].map((_, i) => td(new Date(s + i * 864e5)));
   };
   const jCheckCard = (d, slot, feels) => {

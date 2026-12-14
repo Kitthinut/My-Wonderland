@@ -718,24 +718,27 @@
   };
   const dayHasDone = (d) => (S.gym?.quests || []).some((q) => q.doneDates?.[d]);
 
-  // Weekly goal for "3x/week"-style quests (week runs Mon → Sun).
+  // Weekly goal for "3x/week"-style quests (week runs Sun → Sat).
   const weekInfo = (q, d = td()) => {
     const need = q.freq === "Daily" ? 7 : q.freq === "Weekly" ? 1 : Math.max(1, parseInt(q.freq, 10) || 7);
-    const dow = (new Date(d + "T12:00:00").getDay() + 6) % 7;
+    const dow = new Date(d + "T12:00:00").getDay();
     const ws = shift(d, -dow);
-    const n = Object.keys(q.doneDates || {}).filter((k) => q.doneDates[k] && k >= ws && k <= d).length;
+    const we = shift(ws, 6);
+    const n = Object.keys(q.doneDates || {}).filter((k) => q.doneDates[k] && k >= ws && k <= we).length;
     return { n, need, daily: q.freq === "Daily", hit: n >= need };
   };
 
-  // Last 7 days as gems (gold = at least one quest finished that day).
+  // Current week (Sun → Sat) as gems (gold = at least one quest finished that day).
   const weekStrip = () => {
     const names = ["S", "M", "T", "W", "T", "F", "S"];
-    return `<div class="g-week" aria-label="Last 7 days">${[6, 5, 4, 3, 2, 1, 0]
+    const today = td();
+    const dow = new Date(today + "T12:00:00").getDay();
+    const sun = shift(today, -dow);
+    return `<div class="g-week" aria-label="This week (Sun–Sat)">${[0, 1, 2, 3, 4, 5, 6]
       .map((i) => {
-        const d = shift(td(), -i);
+        const d = shift(sun, i);
         const on = dayHasDone(d);
-        const lbl = names[new Date(d + "T12:00:00").getDay()];
-        return `<div class="g-wd ${on ? "on" : ""} ${i === 0 ? "today" : ""}" title="${d}"><span>${lbl}</span><i><b>✓</b></i></div>`;
+        return `<div class="g-wd ${on ? "on" : ""} ${d === today ? "today" : ""}" title="${d}"><span>${names[i]}</span><i><b>✓</b></i></div>`;
       })
       .join("")}</div>`;
   };
@@ -1054,10 +1057,10 @@
   addEventListener("keydown", (e) => e.key === "Escape" && statClose());
 
   /* ================= 6. WALL TV ================= */
-  let tvRange = "7d"; // '7d' | '30d' | '12w'
+  let tvRange = "w"; // 'w' (Sun–Sat) | 'm' (1st–last) | 'y' (Jan–Dec)
   let tvMetric = "quests"; // 'quests' | 'all' | 'xp'
   let tvCumulative = false;
-  let tvOffset = 0; // 0 = ending today, negative shifts window back
+  let tvOffset = 0; // 0 = current week/month/year, negative shifts back
 
   const tvCountDay = (d, metric) => {
     const qs = S.gym?.quests || [];
@@ -1085,89 +1088,161 @@
 
   const tvSeries = (range, metric, offset, cumulative) => {
     const today = td();
-    if (range === "12w") {
-      // 8-week current window vs preceding 8-week window (mon-sun aligned ending this week)
-      const dow = (new Date(today + "T12:00:00").getDay() + 6) % 7;
-      const curMon = shift(today, -dow + offset * 7);
-      const weeks = 8;
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const monNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    if (range === "y") {
+      const Y = +today.slice(0, 4) + offset;
+      const pY = Y - 1;
       const nowPts = [],
         prevPts = [];
       let accNow = 0,
         accPrev = 0;
-      for (let w = weeks - 1; w >= 0; w--) {
-        const wStart = shift(curMon, -w * 7);
-        const pStart = shift(wStart, -weeks * 7);
+      for (let m = 0; m < 12; m++) {
+        const mKey = `${Y}-${pad2(m + 1)}`;
+        const pKey = `${pY}-${pad2(m + 1)}`;
+        const daysN = new Date(Y, m + 1, 0).getDate();
+        const daysP = new Date(pY, m + 1, 0).getDate();
+        const firstDayOfM = `${mKey}-01`;
+        const isFuture = firstDayOfM > today;
         let vNow = 0,
           vPrev = 0;
-        for (let i = 0; i < 7; i++) {
-          const dNow = shift(wStart, i);
-          if (dNow <= today) vNow += tvCountDay(dNow, metric);
-          vPrev += tvCountDay(shift(pStart, i), metric);
+        if (!isFuture) {
+          for (let d = 1; d <= daysN; d++) {
+            const ds = `${mKey}-${pad2(d)}`;
+            if (ds <= today) vNow += tvCountDay(ds, metric);
+          }
         }
-        accNow += vNow;
+        for (let d = 1; d <= daysP; d++) {
+          const ps = `${pKey}-${pad2(d)}`;
+          if (ps <= today) vPrev += tvCountDay(ps, metric);
+        }
+        if (!isFuture) accNow += vNow;
         accPrev += vPrev;
         nowPts.push({
-          d: wStart,
-          lbl: wStart.slice(5),
+          d: mKey,
+          lbl: monNames[m],
           raw: vNow,
           v: cumulative ? accNow : vNow,
+          future: isFuture,
         });
         prevPts.push({
-          d: pStart,
-          lbl: pStart.slice(5),
+          d: pKey,
+          lbl: monNames[m],
           raw: vPrev,
           v: cumulative ? accPrev : vPrev,
+          future: false,
         });
       }
       return {
         nowPts,
         prevPts,
-        unit: "wk",
-        spanLbl: `${nowPts[0].lbl} → ${shift(curMon, 6).slice(5)}`,
-        prevLbl: `${prevPts[0].lbl} → ${shift(curMon, -1).slice(5)}`,
-        activeNow: nowPts.filter((p) => p.raw > 0).length,
+        unit: "mo",
+        spanLbl: `${Y} (Jan–Dec)`,
+        prevLbl: `${pY} (Jan–Dec)`,
+        activeNow: nowPts.filter((p) => !p.future && p.raw > 0).length,
         activePrev: prevPts.filter((p) => p.raw > 0).length,
-        slots: weeks,
+        slots: Math.max(1, nowPts.filter((p) => !p.future).length),
+        prevSlots: 12,
       };
     }
 
-    const len = range === "30d" ? 30 : 7;
-    const endDay = shift(today, offset * len);
+    if (range === "m") {
+      const ref = new Date(today.slice(0, 7) + "-01T12:00:00");
+      ref.setMonth(ref.getMonth() + offset);
+      const Y = ref.getFullYear(),
+        M = ref.getMonth();
+      const prevRef = new Date(Y, M - 1, 1, 12, 0, 0);
+      const pY = prevRef.getFullYear(),
+        pM = prevRef.getMonth();
+      const daysN = new Date(Y, M + 1, 0).getDate();
+      const daysP = new Date(pY, pM + 1, 0).getDate();
+      const slots = Math.max(daysN, daysP);
+      const nowPts = [],
+        prevPts = [];
+      let accNow = 0,
+        accPrev = 0;
+      for (let d = 1; d <= daysN; d++) {
+        const ds = `${Y}-${pad2(M + 1)}-${pad2(d)}`;
+        const isFuture = ds > today;
+        const vNow = !isFuture ? tvCountDay(ds, metric) : 0;
+        if (!isFuture) accNow += vNow;
+        nowPts.push({
+          d: ds,
+          lbl: String(d),
+          raw: vNow,
+          v: cumulative ? accNow : vNow,
+          future: isFuture,
+        });
+      }
+      for (let d = 1; d <= daysN; d++) {
+        const hasPrevDay = d <= daysP;
+        const ps = hasPrevDay ? `${pY}-${pad2(pM + 1)}-${pad2(d)}` : `${pY}-${pad2(pM + 1)}-${pad2(daysP)}`;
+        const vPrev = hasPrevDay && ps <= today ? tvCountDay(ps, metric) : 0;
+        accPrev += vPrev;
+        prevPts.push({
+          d: ps,
+          lbl: String(d),
+          raw: vPrev,
+          v: cumulative ? accPrev : vPrev,
+          future: !hasPrevDay,
+        });
+      }
+      return {
+        nowPts,
+        prevPts,
+        unit: "d",
+        spanLbl: ref.toLocaleString("en", { month: "short", year: "numeric" }) + ` (1–${daysN})`,
+        prevLbl: prevRef.toLocaleString("en", { month: "short", year: "numeric" }) + ` (1–${daysP})`,
+        activeNow: nowPts.filter((p) => !p.future && p.raw > 0).length,
+        activePrev: prevPts.filter((p) => !p.future && p.raw > 0).length,
+        slots: Math.max(1, nowPts.filter((p) => !p.future).length),
+        prevSlots: daysP,
+      };
+    }
+
+    // Weekly: strictly Sunday → Saturday
+    const dow = new Date(today + "T12:00:00").getDay(); // 0=Sun..6=Sat
+    const curSun = shift(today, -dow + offset * 7);
+    const prevSun = shift(curSun, -7);
     const nowPts = [],
       prevPts = [];
-    const dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let accNow = 0,
       accPrev = 0;
-    for (let i = len - 1; i >= 0; i--) {
-      const dNow = shift(endDay, -i);
-      const dPrev = shift(dNow, -len);
-      const vNow = dNow <= today ? tvCountDay(dNow, metric) : 0;
+    for (let i = 0; i < 7; i++) {
+      const dNow = shift(curSun, i);
+      const dPrev = shift(prevSun, i);
+      const isFuture = dNow > today;
+      const vNow = !isFuture ? tvCountDay(dNow, metric) : 0;
       const vPrev = dPrev <= today ? tvCountDay(dPrev, metric) : 0;
-      accNow += vNow;
+      if (!isFuture) accNow += vNow;
       accPrev += vPrev;
-      const wd = dowNames[new Date(dNow + "T12:00:00").getDay()];
       nowPts.push({
         d: dNow,
-        lbl: len === 7 ? wd : dNow.slice(5),
+        lbl: dowNames[i],
         raw: vNow,
         v: cumulative ? accNow : vNow,
+        future: isFuture,
       });
       prevPts.push({
         d: dPrev,
-        lbl: dPrev.slice(5),
+        lbl: dowNames[i],
         raw: vPrev,
         v: cumulative ? accPrev : vPrev,
+        future: false,
       });
     }
     return {
       nowPts,
       prevPts,
       unit: "d",
-      spanLbl: `${nowPts[0].d.slice(5)} → ${nowPts[nowPts.length - 1].d.slice(5)}`,
-      prevLbl: `${prevPts[0].d.slice(5)} → ${prevPts[prevPts.length - 1].d.slice(5)}`,
-      activeNow: nowPts.filter((p) => p.raw > 0).length,
+      spanLbl: `${curSun.slice(5)} → ${shift(curSun, 6).slice(5)}`,
+      prevLbl: `${prevSun.slice(5)} → ${shift(prevSun, 6).slice(5)}`,
+      activeNow: nowPts.filter((p) => !p.future && p.raw > 0).length,
       activePrev: prevPts.filter((p) => p.raw > 0).length,
-      slots: len,
+      slots: Math.max(1, nowPts.filter((p) => !p.future).length),
+      prevSlots: 7,
     };
   };
 
@@ -1181,10 +1256,16 @@
     const pw = W - padL - padR,
       ph = H - padT - padB;
     const n = ser.nowPts.length;
+    const nowVis = ser.nowPts
+      .map((p, idx) => ({ ...p, idx }))
+      .filter((p) => !p.future);
+    const prevVis = ser.prevPts
+      .map((p, idx) => ({ ...p, idx }))
+      .filter((p) => !p.future);
     const maxRaw = Math.max(
       1,
-      ...ser.nowPts.map((p) => p.v),
-      ...ser.prevPts.map((p) => p.v),
+      ...nowVis.map((p) => p.v),
+      ...prevVis.map((p) => p.v),
     );
     // Round up nicely for clean Y gridlines
     const step =
@@ -1203,13 +1284,16 @@
 
     const pathOf = (pts) =>
       pts
-        .map((p, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)} ${yAt(p.v).toFixed(1)}`)
+        .map((p, i) => `${i === 0 ? "M" : "L"}${xAt(p.idx).toFixed(1)} ${yAt(p.v).toFixed(1)}`)
         .join(" ");
-    const nowPath = pathOf(ser.nowPts);
-    const prevPath = pathOf(ser.prevPts);
-    const areaPath = `${nowPath} L${xAt(n - 1).toFixed(1)} ${(padT + ph).toFixed(1)} L${xAt(0).toFixed(1)} ${(padT + ph).toFixed(1)} Z`;
+    const nowPath = nowVis.length ? pathOf(nowVis) : "";
+    const prevPath = prevVis.length ? pathOf(prevVis) : "";
+    const areaPath =
+      nowVis.length > 1
+        ? `${nowPath} L${xAt(nowVis[nowVis.length - 1].idx).toFixed(1)} ${(padT + ph).toFixed(1)} L${xAt(nowVis[0].idx).toFixed(1)} ${(padT + ph).toFixed(1)} Z`
+        : "";
 
-    const xTickEvery = n <= 8 ? 1 : n <= 16 ? 2 : 5;
+    const xTickEvery = n <= 12 ? 1 : 5;
     const xLabels = ser.nowPts
       .map((p, i) => {
         if (i !== n - 1 && i % xTickEvery !== 0) return "";
@@ -1218,15 +1302,21 @@
       .join("");
 
     const rDot = n > 14 ? 2.6 : 3.4;
-    const dots = ser.nowPts
-      .map((p, i) => {
-        const prev = ser.prevPts[i];
-        const x = xAt(i).toFixed(1),
-          y = yAt(p.v).toFixed(1),
+    const prevDots = prevVis
+      .map((prev) => {
+        const x = xAt(prev.idx).toFixed(1),
           yp = yAt(prev.v).toFixed(1);
+        return `<circle cx="${x}" cy="${yp}" r="${Math.max(2, rDot - 0.8)}" fill="#b6a6d8" opacity="0.65"><title>Before (${prev.d}): ${prev.v} ${metricLbl}</title></circle>`;
+      })
+      .join("");
+    const nowDots = nowVis
+      .map((p) => {
+        const prev = ser.prevPts[p.idx] || { v: 0, d: "" };
+        const x = xAt(p.idx).toFixed(1),
+          y = yAt(p.v).toFixed(1);
         const diff = p.v - prev.v;
         const diffTxt = diff > 0 ? `+${diff} vs before` : diff < 0 ? `${diff} vs before` : "same as before";
-        return `<circle cx="${x}" cy="${yp}" r="${Math.max(2, rDot - 0.8)}" fill="#b6a6d8" opacity="0.65"><title>Before (${prev.d}): ${prev.v} ${metricLbl}</title></circle><circle cx="${x}" cy="${y}" r="${rDot}" fill="#7c5cd6" stroke="#fff" stroke-width="1.2"><title>${p.d}: ${p.v} ${metricLbl} (${diffTxt})</title></circle>`;
+        return `<circle cx="${x}" cy="${y}" r="${rDot}" fill="#7c5cd6" stroke="#fff" stroke-width="1.2"><title>${p.d}: ${p.v} ${metricLbl} (${diffTxt})</title></circle>`;
       })
       .join("");
 
@@ -1238,10 +1328,11 @@
         </linearGradient>
       </defs>
       ${grid}
-      <path d="${areaPath}" fill="url(#gtv-fill)"/>
-      <path d="${prevPath}" fill="none" stroke="#b6a6d8" stroke-width="1.7" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${nowPath}" fill="none" stroke="#7c5cd6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      ${dots}
+      ${areaPath ? `<path d="${areaPath}" fill="url(#gtv-fill)"/>` : ""}
+      ${prevPath ? `<path d="${prevPath}" fill="none" stroke="#b6a6d8" stroke-width="1.7" stroke-dasharray="4 3" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+      ${nowPath ? `<path d="${nowPath}" fill="none" stroke="#7c5cd6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+      ${prevDots}
+      ${nowDots}
       ${xLabels}
     </svg>`;
   };
@@ -1310,8 +1401,8 @@
       recent = (S.gym.recentLogs || []).slice(0, 5);
 
     const ser = tvSeries(tvRange, tvMetric, tvOffset, tvCumulative);
-    const sumNow = ser.nowPts.reduce((a, p) => a + p.raw, 0);
-    const sumPrev = ser.prevPts.reduce((a, p) => a + p.raw, 0);
+    const sumNow = ser.nowPts.filter((p) => !p.future).reduce((a, p) => a + p.raw, 0);
+    const sumPrev = ser.prevPts.filter((p) => !p.future).reduce((a, p) => a + p.raw, 0);
     const delta = sumNow - sumPrev;
     const pct = sumPrev > 0 ? Math.round((delta / sumPrev) * 100) : sumNow > 0 ? 100 : 0;
     const metricLbl =
@@ -1324,7 +1415,7 @@
           ? `↘ ${delta} (${pct}%) vs before`
           : `= Same as before`;
     const avgNow = (sumNow / ser.slots).toFixed(1);
-    const avgPrev = (sumPrev / ser.slots).toFixed(1);
+    const avgPrev = (sumPrev / (ser.prevSlots || ser.slots)).toFixed(1);
     const ins = tvInsights(st);
 
     return `
@@ -1355,9 +1446,9 @@
               <small>${esc(ser.spanLbl)} vs ${esc(ser.prevLbl)}</small>
             </div>
             <div class="hb-scope" role="tablist" aria-label="Time range">
-              <button class="${tvRange === "7d" ? "on" : ""}" onclick="GTV.range('7d')">Week</button>
-              <button class="${tvRange === "30d" ? "on" : ""}" onclick="GTV.range('30d')">Month</button>
-              <button class="${tvRange === "12w" ? "on" : ""}" onclick="GTV.range('12w')">8 Wks</button>
+              <button class="${tvRange === "w" ? "on" : ""}" onclick="GTV.range('w')">Week</button>
+              <button class="${tvRange === "m" ? "on" : ""}" onclick="GTV.range('m')">Month</button>
+              <button class="${tvRange === "y" ? "on" : ""}" onclick="GTV.range('y')">Year</button>
             </div>
           </div>
 
@@ -1386,7 +1477,7 @@
 
           <div class="gtv-legend">
             <span><i class="sol"></i> Now (${avgNow}/${ser.unit}) · ${ser.activeNow}/${ser.slots} active</span>
-            <span><i class="dsh"></i> Before (${avgPrev}/${ser.unit}) · ${ser.activePrev}/${ser.slots} active</span>
+            <span><i class="dsh"></i> Before (${avgPrev}/${ser.unit}) · ${ser.activePrev}/${ser.prevSlots || ser.slots} active</span>
           </div>
         </div>
 
