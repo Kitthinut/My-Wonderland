@@ -82,6 +82,7 @@
         visionBoards: { monthly: {}, yearly: {} },
         visionBoardsPending: false,
         ifThen: [],
+        manifestations: [],
         statFix: null,
         period: { cycles: [], len: 28, plen: 5, daily: {} },
         presets: [],
@@ -412,51 +413,126 @@
           S.lastClean = Date.now();
           return n;
         };
+      const guideGreeting = () => {
+        const h = new Date().getHours();
+        return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+      };
       const guideSuggestion = () => {
         const today = td(),
-          hour = new Date().getHours(),
-          tasks = (S.tasks || [])
-            .filter(
-              (task) =>
-                !(task.pl && task.pl > today) &&
-                !(task.dl && task.dl > today && !task.pl),
-            )
-            .sort((a, b) => {
-              const date = (task) => task.pl || task.dl || "9999-99-99";
-              return date(a).localeCompare(date(b));
-            });
-        if (tasks.length) {
+          soon = dayoff(today, 2),
+          hour = new Date().getHours();
+
+        // 1. Priority 1: Unfinished tasks due today or nearly due (overdue -> today -> next 2 days)
+        const dueTasks = (S.tasks || [])
+          .filter((task) => {
+            const d = task.pl || task.dl;
+            return d && d <= soon;
+          })
+          .sort((a, b) => (a.pl || a.dl || "9").localeCompare(b.pl || b.dl || "9"));
+        if (dueTasks.length) {
+          const top = dueTasks[0],
+            due = top.pl || top.dl,
+            tag = due < today ? "Overdue task" : due === today ? "Due today" : `Due ${due.slice(5)}`;
           return {
-            title: tasks[0].n || "One of your open tasks",
-            detail: "A task you already added is ready whenever you are.",
+            place: "💻 Desk",
+            kicker: `Priority · ${tag}`,
+            title: top.n || "Unfinished task",
+            detail: dueTasks.length > 1
+              ? `You have ${dueTasks.length} unfinished tasks due soon. Knock out this first one.`
+              : "This task is waiting on your desk today.",
             action: "task",
-            actionLabel: "Open tasks",
+            actionLabel: "Open Desk",
           };
         }
 
-        const plan = S.plan?.[today] || {},
-          plannedTime = Object.entries(plan.s || {})
-            .filter(([, text]) => String(text || "").trim())
-            .sort(([a], [b]) => Number(a) - Number(b))
-            .find(([time]) => Number(time) >= hour);
-        if (plannedTime) {
+        // 2. Priority 2: Food tracker logged today or not
+        const mealsToday = (S.food || []).filter((x) => x.d === today);
+        if (!mealsToday.length) {
           return {
-            title: plannedTime[1],
-            detail: `Already on your schedule for ${String(plannedTime[0]).padStart(2, "0")}:00.`,
-            action: "cal",
-            actionLabel: "Open calendar",
+            place: "🍎 Fridge",
+            kicker: "Priority · Food Tracker",
+            title: "Log your first meal today",
+            detail: "Nothing entered in your food tracker today yet — add a meal or check your water glass.",
+            action: "food",
+            actionLabel: "Open Fridge",
           };
         }
-        const planItem = [
-          ...(plan.apt || []),
-          ...(plan.pri || []),
-        ].find((item) => String(item?.t || "").trim());
-        if (planItem) {
+
+        // 3. Priority 3: Income or Expense logged today at all
+        const moneyToday = (S.money || []).filter((x) => x.d === today);
+        if (!moneyToday.length) {
           return {
-            title: planItem.t,
-            detail: "One of the things you already planned for today.",
-            action: "cal",
-            actionLabel: "Open calendar",
+            place: "🔐 Safe box",
+            kicker: "Priority · Money Check",
+            title: "Record today's income or expense",
+            detail: "No income or expense logged in your Safe box today yet — stay on top of your balance.",
+            action: "safe",
+            actionLabel: "Open Safe box",
+          };
+        }
+
+        // 4. Priority 4: Any Move me quest done today
+        const gymQuests = S.gym?.quests || [],
+          gymDoneToday = gymQuests.some((q) => q.doneDates?.[today]);
+        if (gymQuests.length && !gymDoneToday) {
+          const nextQ = gymQuests.find((q) => !q.skippedDates?.[today]) || gymQuests[0];
+          return {
+            place: "🏃 Move me",
+            kicker: "Priority · Daily Movement",
+            title: nextQ ? `Do "${nextQ.title}"` : "Complete a Move me quest",
+            detail: "No Move me quest completed today yet — even sliding partial progress gets momentum going.",
+            action: "walk",
+            actionLabel: "Open Move me",
+          };
+        }
+
+        // 5. Priority 5: Habits with room for improvement or neglected longest
+        const habits = S.habits || [];
+        if (habits.length) {
+          const scoreHabit = (h) => {
+            const untickedToday = !S.hl?.[today + h.id];
+            let done7 = 0, lastSeen = -1;
+            for (let i = 0; i < 30; i++) {
+              const d = dayoff(today, -i);
+              if (S.hl?.[d + h.id]) {
+                if (i < 7) done7++;
+                if (lastSeen < 0) lastSeen = i;
+              }
+            }
+            const missedDays = lastSeen < 0 ? 30 : lastSeen;
+            return { h, untickedToday, done7, missedDays };
+          };
+          const needHabits = habits
+            .map(scoreHabit)
+            .filter((x) => x.untickedToday && (x.missedDays >= 2 || x.done7 < 5))
+            .sort((a, b) => b.missedDays - a.missedDays || a.done7 - b.done7);
+          if (needHabits.length) {
+            const pickH = needHabits[0];
+            return {
+              place: "📌 Habit board",
+              kicker: pickH.missedDays >= 3 ? "Priority · Neglected Habit" : "Priority · Room to Grow",
+              title: pickH.h.n,
+              detail: pickH.missedDays >= 30
+                ? "This habit hasn't been ticked recently — give it a fresh start today."
+                : pickH.missedDays >= 2
+                  ? `Last ticked ${pickH.missedDays} days ago (${pickH.done7}/7 this week).`
+                  : `Ticked ${pickH.done7}/7 days recently — room to strengthen this streak.`,
+              action: "hab",
+              actionLabel: "Open Habit board",
+            };
+          }
+        }
+
+        // Fallback: open backlog task, routine, or journal
+        const anyTask = (S.tasks || [])[0];
+        if (anyTask) {
+          return {
+            place: "💻 Desk",
+            kicker: "Next up · Desk",
+            title: anyTask.n || "Pick a saved task",
+            detail: "All urgent priorities are covered! Here is an open task ready whenever you want.",
+            action: "task",
+            actionLabel: "Open Desk",
           };
         }
 
@@ -467,57 +543,80 @@
           );
           if (item) {
             return {
+              place: "🌳 Routine",
+              kicker: "Gentle nudge · Routine",
               title: item.t,
-              detail: "A small step from one of your saved routines.",
+              detail: "A small step from your routine timeline is ready to check off.",
               action: "tree",
-              actionLabel: "Open routine",
+              actionLabel: "Open Routine",
             };
           }
         }
         return {
-          title: "No task needs your attention right now.",
-          detail: "Take a breath. You can rest, or choose one small thing when you feel ready.",
-          action: "task",
-          actionLabel: "Browse tasks",
+          place: "✨ Wonderland",
+          kicker: "All caught up",
+          title: "Everything essential is handled today!",
+          detail: "You have logged meals, money, movement, and key tasks. Take a calm breath or write a quick reflection.",
+          action: "book",
+          actionLabel: "Open Journal",
         };
       };
-      const vGuide = () => {
-        const suggestion = guideSuggestion(),
-          places = {
-            task: { icon: "💻", label: "Tasks desk" },
-            cal: { icon: "🗓", label: "Calendar" },
-            tree: { icon: "🌳", label: "Routine tree" },
-          },
-          place = places[suggestion.action] || places.task;
-        return `<div class="card"><small class="g-sub">A gentle recommendation based on what you have saved</small><h4 style="margin:6px 0">${place.icon} Open the ${place.label}</h4><b>${esc(suggestion.title)}</b><p class="g-sub">${esc(suggestion.detail)}</p><button style="width:100%" onclick="A.open('${suggestion.action}')">${esc(suggestion.actionLabel)}</button></div>`;
+
+      let guidePopSessionDismissed = false;
+      const closeGuidePop = () => {
+        guidePopSessionDismissed = true;
+        const panel = $("#guide");
+        if (panel) panel.hidden = true;
       };
-      function renderGuide() {
+      const openGuidePop = (isInitialOpen = false) => {
         const panel = $("#guide");
         if (!panel) return;
-        const today = td();
-        if (S.guide.dismissedDate === today) {
-          panel.hidden = true;
-          panel.replaceChildren();
-          return;
-        }
-        const suggestion = guideSuggestion(),
-          reminderDue =
-            S.reminder.enabled && S.reminder.lastDate === today;
-        panel.innerHTML = `${reminderDue ? '<div class="guide-reminder" role="status">⏰ Your scheduled check-in is due. Take one small step, or leave it for later.</div>' : ""}<div class="guide-top"><div class="guide-copy"><p class="guide-kicker">A gentle nudge</p><h2 id="guide-title">${esc(suggestion.title)}</h2><p class="guide-detail">${esc(suggestion.detail)}</p></div><button class="s guide-dismiss" type="button" data-guide-dismiss aria-label="Dismiss today's suggestion">✕</button></div><div class="guide-actions"><button type="button" data-guide-action="${suggestion.action}">${esc(suggestion.actionLabel)}</button></div>`;
+        if (isInitialOpen && guidePopSessionDismissed) return;
+        const today = td(),
+          s = guideSuggestion(),
+          reminderDue = S.reminder?.enabled && S.reminder?.lastDate === today;
+        panel.innerHTML = `<div class="guide-pop">
+          <div class="guide-pop-head">
+            <span class="guide-pop-greet">✦ ${guideGreeting()}</span>
+            <button type="button" class="s" data-guide-dismiss aria-label="Close suggestion">✕</button>
+          </div>
+          ${reminderDue ? '<div class="guide-reminder" role="status">⏰ Your scheduled check-in is due.</div>' : ""}
+          <div class="guide-pop-card">
+            <div class="guide-pop-kicker">${esc(s.place)} · ${esc(s.kicker)}</div>
+            <h2 id="guide-title" class="guide-pop-title">${esc(s.title)}</h2>
+            <p class="guide-pop-detail">${esc(s.detail)}</p>
+          </div>
+          <div class="guide-pop-foot">
+            <button type="button" class="g-btn pri" data-guide-action="${s.action}">${esc(s.actionLabel)}</button>
+            <button type="button" class="g-btn" data-guide-dismiss>Later</button>
+          </div>
+        </div>`;
         panel.hidden = false;
         if (panel.dataset.bound) return;
         panel.dataset.bound = "true";
         panel.addEventListener("click", (event) => {
+          if (event.target === panel) {
+            closeGuidePop();
+            return;
+          }
           if (!(event.target instanceof Element)) return;
           const button = event.target.closest("button");
           if (!button) return;
           if (button.hasAttribute("data-guide-dismiss")) {
-            S.guide.dismissedDate = td();
-            save();
+            closeGuidePop();
           } else if (button.dataset.guideAction) {
-            A.open(button.dataset.guideAction);
+            const act = button.dataset.guideAction;
+            closeGuidePop();
+            A.open(act);
           }
         });
+      };
+      const vGuide = () => {
+        const s = guideSuggestion();
+        return `<div class="card"><small class="g-sub">${esc(s.place)} · ${esc(s.kicker)}</small><h4 style="margin:6px 0">${esc(s.title)}</h4><p class="g-sub">${esc(s.detail)}</p><button style="width:100%" onclick="A.open('${s.action}')">${esc(s.actionLabel)}</button></div>`;
+      };
+      function renderGuide() {
+        openGuidePop(true);
       }
       const checkReminder = () => {
         const reminder = S.reminder,
@@ -751,22 +850,22 @@
       const ST_GUIDE = {
         WISDOM: (s) => [
           ["Finish tasks in the main room", "+4 each", `${s.tasks} tasks done`, "Tasks desk → complete a task."],
-          ["Finish a gym quest", "+4 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout."],
-          ["Finish a ♦ Wisdom gym quest", "+2 extra", `${s.gymByAttr?.WIS || 0} wisdom quests`, "Give a gym quest the WIS attribute for an extra boost."],
+          ["Finish a Move me quest", "+4 each", `${s.questsDone} Move me quests done`, "Gym Room → Move me → complete a workout."],
+          ["Finish a ♦ Wisdom gym quest", "+2 extra", `${s.gymByAttr?.WIS || 0} wisdom quests`, "Give a Move me quest the WIS attribute for an extra boost."],
           ["Finish a focus session", "+1 each", `${s.focus} sessions`, "Timer → run and finish a focus session."],
           ["Finish a book or log a lesson", "+12 / +4", `${s.books} books · ${s.lessons} lessons`, "Journal shelf or Logs → mark finished / add a lesson."],
         ],
         CONFIDENCE: (s) => [
-          ["Finish tasks (either room)", "+2 each", `${s.tasks} tasks · ${s.questsDone} gym quests`, "Every completed task counts here."],
-          ["Finish a ♥ Confidence gym quest", "+3 extra", `${s.gymByAttr?.CON || 0} confidence quests`, "Give a gym quest the CON attribute for an extra boost."],
+          ["Finish tasks (either room)", "+2 each", `${s.tasks} tasks · ${s.questsDone} Move me quests`, "Every completed task counts here."],
+          ["Finish a ♥ Confidence gym quest", "+3 extra", `${s.gymByAttr?.CON || 0} confidence quests`, "Give a Move me quest the CON attribute for an extra boost."],
           ["Rate your mood Happy or Very happy", "+5 per day", `${s.moodGood} good-mood days`, "Journal → tap a happy cat face on today's page."],
           ["Write a real journal entry", "+4 per day", `${s.journalGood} good journal days`, "Journal → write at least a line in Morning or Night."],
           ["Good mood + journal on the same day", "+3 bonus", "both together", "Do both on one day for an extra boost."],
         ],
         STRENGTH: (s) => [
-          ["Finish gym quests only", "+4 each", `${s.questsDone} gym quests done`, "Gym Room → Walk Machine → complete a workout or tick its moves."],
-          ["Finish a ♠ Strength gym quest", "+6 extra", `${s.gymByAttr?.STR || 0} strength quests`, "Give a gym quest the STR attribute for the biggest boost."],
-          ["Keep a gym streak", "+2 per streak day", `best ${s.bestStreak}d`, "Complete a gym quest on consecutive days."],
+          ["Finish Move me quests only", "+4 each", `${s.questsDone} Move me quests done`, "Gym Room → Move me → complete a workout or tick its moves."],
+          ["Finish a ♠ Strength quest", "+6 extra", `${s.gymByAttr?.STR || 0} strength quests`, "Give a Move me quest the STR attribute for the biggest boost."],
+          ["Keep a Move me streak", "+2 per streak day", `best ${s.bestStreak}d`, "Complete a Move me quest on consecutive days."],
         ],
         DISCIPLINE: (s) => [
           ["Do something every day", "+4 per streak day", `${s.streak}d current streak`, "Any task, workout, meal, focus session or habit tick keeps the chain alive."],
@@ -794,7 +893,94 @@
           <small class="g-sub">Numbers update automatically from your logs in both rooms. Tap another stat from the 📊 button to switch.</small>`;
       };
       let statTab = "all",
+        statScope = "d",
         statChecked = 0;
+      const statPeriodData = (scope) => {
+        const today = td();
+        let days = [today],
+          lbl = `Today · ${today}`;
+        if (scope === "w") {
+          days = wk(today);
+          lbl = `This week (Sun–Sat) · ${days[0].slice(5)} → ${days[6].slice(5)}`;
+        } else if (scope === "m") {
+          const y = +today.slice(0, 4),
+            m = +today.slice(5, 7),
+            dim = new Date(y, m, 0).getDate();
+          days = [...Array(dim)].map((_, i) => `${today.slice(0, 8)}${pad(i + 1)}`);
+          lbl = `${new Date(today + "T12:00:00").toLocaleString("en", { month: "long", year: "numeric" })} (1–${dim})`;
+        }
+        const daySet = new Set(days);
+        const quests = S.gym?.quests || [];
+        const tasksN = (S.doneTasks || []).filter((x) => daySet.has(x.completedDate)).length;
+        const gymByAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
+        let gymTotal = 0;
+        quests.forEach((q) => {
+          const n = Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d] && daySet.has(d)).length;
+          gymTotal += n;
+          if (gymByAttr[q.attr] != null) gymByAttr[q.attr] += n;
+        });
+        const focusN = days.reduce((a, d) => a + (+(S.focus || {})[d] || 0), 0);
+        const booksN = (S.lg?.books || []).filter((b) => b.s === 1 && daySet.has(b.d)).length;
+        const lessonsN = (S.lg?.lessons || []).filter((l) => daySet.has(l.d)).length;
+        const moodGoodN = days.filter((d) => stMood(d) >= 3).length;
+        const journalN = days.filter((d) => stJournal(d)).length;
+        const habTicks = Object.keys(S.hl || {}).filter((k) => daySet.has(k.slice(0, 10)) && S.hl[k]).length;
+        const rtTicks = Object.keys(S.rtl || {}).filter((k) => daySet.has(k.slice(0, 10)) && S.rtl[k]).length;
+        const gymDays = new Set(
+          quests.flatMap((q) => Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d] && daySet.has(d))),
+        ).size;
+        const raw = [
+          { k: "WISDOM", pts: tasksN * 4 + gymTotal * 4 + gymByAttr.WIS * 2 + focusN + booksN * 12 + lessonsN * 4 },
+          { k: "CONFIDENCE", pts: tasksN * 2 + gymTotal * 2 + gymByAttr.CON * 3 + moodGoodN * 5 + journalN * 4 },
+          { k: "STRENGTH", pts: gymTotal * 4 + gymByAttr.STR * 6 + gymDays * 2 },
+          { k: "DISCIPLINE", pts: habTicks * 2 + rtTicks + gymByAttr.DIS * 3 },
+          { k: "FOCUS", pts: focusN * 4 + tasksN + gymByAttr.FOC * 3 },
+        ];
+        const totalPts = raw.reduce((a, x) => a + x.pts, 0);
+        return {
+          lbl,
+          totalPts,
+          slices: raw.map((x) => {
+            const [short, icon, color] = ST_META[x.k];
+            return {
+              k: x.k,
+              short,
+              icon,
+              color,
+              pts: x.pts,
+              pct: totalPts > 0 ? Math.round((x.pts / totalPts) * 100) : 0,
+            };
+          }),
+        };
+      };
+      const statPieSvg = (slices, totalPts) => {
+        if (!totalPts) {
+          return `<svg class="wl-pie-svg" viewBox="0 0 180 180" role="img" aria-label="No activity logged yet in this period">
+            <circle cx="90" cy="90" r="68" fill="rgba(255,255,255,0.45)" stroke="rgba(168,144,232,0.35)" stroke-width="18"/>
+            <text x="90" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="#7c6d84">0 pts</text>
+            <text x="90" y="104" text-anchor="middle" font-size="10" fill="#9a8ba6">Log actions</text>
+          </svg>`;
+        }
+        const cx = 90, cy = 90, R = 74;
+        let angle = -Math.PI / 2;
+        const active = slices.filter((s) => s.pts > 0);
+        const paths = active.map((s) => {
+          const frac = s.pts / totalPts;
+          if (frac >= 0.999) {
+            return `<circle class="wl-pie-slice" cx="${cx}" cy="${cy}" r="${R}" fill="${s.color}" onclick="A.stat('${s.k}')"><title>${s.short}: ${s.pts} pts (100%)</title></circle>`;
+          }
+          const a0 = angle,
+            a1 = angle + frac * Math.PI * 2;
+          angle = a1;
+          const x0 = cx + R * Math.cos(a0),
+            y0 = cy + R * Math.sin(a0),
+            x1 = cx + R * Math.cos(a1),
+            y1 = cy + R * Math.sin(a1),
+            large = frac > 0.5 ? 1 : 0;
+          return `<path class="wl-pie-slice" d="M${cx},${cy} L${x0.toFixed(2)},${y0.toFixed(2)} A${R},${R} 0 ${large} 1 ${x1.toFixed(2)},${y1.toFixed(2)} Z" fill="${s.color}" stroke="rgba(255,255,255,0.85)" stroke-width="2" onclick="A.stat('${s.k}')"><title>${s.short}: ${s.pts} pts (${s.pct}%)</title></path>`;
+        }).join("");
+        return `<svg class="wl-pie-svg" viewBox="0 0 180 180" role="img" aria-label="Overall stats pie chart">${paths}<circle cx="${cx}" cy="${cy}" r="26" fill="rgba(255,252,255,0.88)" stroke="rgba(255,255,255,0.9)" stroke-width="1.5"/><text x="${cx}" y="${cy + 2}" text-anchor="middle" font-size="13" font-weight="800" fill="#2f2a5a">${totalPts}</text><text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#7c6d84">PTS</text></svg>`;
+      };
       const ST_FORMULA = {
         WISDOM: "10 + tasks×4 + gym×4 + ♦quest×2 + focus×1 + books×12 + lessons×4",
         CONFIDENCE: "10 + tasks×2 + gym×2 + ♥quest×3 + goodMood×5 + goodJournal×4 + both×3",
@@ -863,18 +1049,26 @@
           <small class="g-sub">Tap any row for the full guide. All values are capped at ${ST_CAP}.</small>`;
       };
       const vStats = () => {
-        const s = calcStats();
-        return `<div class="g-seg"><button class="${statTab === "all" ? "on" : ""}" onclick="A.statTab('all')">📊 Overview</button><button class="${statTab === "check" ? "on" : ""}" onclick="A.statTab('check')">🔍 Insights check</button></div>` +
+        const s = calcStats(),
+          pd = statPeriodData(statScope);
+        return `<div class="g-seg"><button class="${statTab === "all" ? "on" : ""}" onclick="A.statTab('all')">🥧 Overview</button><button class="${statTab === "check" ? "on" : ""}" onclick="A.statTab('check')">🔍 Insights check</button></div>` +
           (statTab === "check"
             ? vStatInsights()
-            : `<small class="g-sub">Your shared stats from both rooms. Tap one for a guide.</small>
+            : `<div class="g-seg" role="tablist" aria-label="Stats timeframe"><button class="${statScope === "d" ? "on" : ""}" onclick="A.statScope('d')">Daily</button><button class="${statScope === "w" ? "on" : ""}" onclick="A.statScope('w')">Weekly</button><button class="${statScope === "m" ? "on" : ""}" onclick="A.statScope('m')">Monthly</button></div>
+          <div class="card wl-pie-card">
+            <div class="row" style="width:100%;margin:0"><b>Activity Share</b><small class="g-sub">${esc(pd.lbl)}</small></div>
+            <div class="wl-pie-wrap">
+              ${statPieSvg(pd.slices, pd.totalPts)}
+              <div class="wl-pie-legend">${pd.slices.map((sl) => `<button type="button" class="wl-pie-row" onclick="A.stat('${sl.k}')"><span class="wl-pie-sw" style="background:${sl.color}"></span><span>${sl.icon} ${sl.short}</span><span class="wl-pie-val">${sl.pct}% · ${sl.pts}pt</span></button>`).join("")}</div>
+            </div>
+          </div>
           <div class="g-tiles">${s.attrs
             .map(
               (a) =>
                 `<div class="g-tile" style="cursor:pointer" role="button" tabindex="0" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><b style="color:${a.color}">${a.v}</b><small>${a.icon} ${a.short}</small></div>`,
             )
             .join("")}</div>
-          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Gym quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`);
+          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Move me quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`);
       };
       window.WLSTAT = { calc: calcStats, guide: vStatGuide, all: vStats, meta: ST_META, base: ST_BASE, cap: ST_CAP };
       // ---------- calendar
@@ -1132,11 +1326,14 @@
         if (JSON.stringify(slots) !== JSON.stringify(current)) shelf[period] = slots;
         return shelf[period];
       };
-      const ensureIfThen = () => {
-        if (!Array.isArray(S.ifThen)) S.ifThen = [];
-        else if (S.ifThen === D.ifThen) S.ifThen = [];
-        return S.ifThen;
+      const ensureManifestations = () => {
+        if (!Array.isArray(S.manifestations)) S.manifestations = [];
+        else if (S.manifestations === D.manifestations) S.manifestations = [];
+        return S.manifestations;
       };
+      let manifestFilter = "all",
+        manifestFormOpen = false;
+      const expandedManifest = new Set();
       // ---------- habits
       let hx = null,
         habitTab = "habits",
@@ -1471,37 +1668,150 @@
             `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default;margin-top:8px"><div class=q-title>📝 Note for today</div><textarea id=nt rows=2 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
           );
         };
-      const IT_SUITS = [
-        { g: "♥", c: "#c9647f" },
-        { g: "♦", c: "#c99a3f" },
-        { g: "♠", c: "#7d7bb5" },
-        { g: "♣", c: "#5a9b76" },
+      const MN_PILLARS = [
+        { k: "Mindset", e: "🌿", c: "#7d7bb5" },
+        { k: "Abundance", e: "✨", c: "#c99a3f" },
+        { k: "Health", e: "💧", c: "#5a9b76" },
+        { k: "Career", e: "💼", c: "#8f6fe0" },
+        { k: "Love", e: "💝", c: "#c9647f" },
+        { k: "Lifestyle", e: "🏡", c: "#4b8bb3" },
       ];
-      const itMark = (it, d) =>
-        it.hid ? !!S.hl[d + it.hid] : !!(it.on && it.on[d]);
-      const itStreak = (it) => {
+      const MN_TEMPLATES = {
+        calm: {
+          cat: "Health",
+          desire: "I wake up energized, healthy, and at peace in my body",
+          feeling: "Grateful, rested, light, and deeply safe",
+          action: "Drink water first thing and move gently for 15 minutes",
+          affirmation: "My body feels strong, calm, and supported every day.",
+        },
+        abundance: {
+          cat: "Abundance",
+          desire: "Money and aligned opportunities flow to me steadily and easily",
+          feeling: "Secure, generous, calm, and worthy of abundance",
+          action: "Track my Safe Box mindfully and invest 20 mins in my craft",
+          affirmation: "Everything I need comes to me at the perfect time.",
+        },
+        career: {
+          cat: "Career",
+          desire: "I thrive in meaningful work that values my creativity and peace",
+          feeling: "Capable, focused, confident, and appreciated",
+          action: "Complete my top priority task before checking distractions",
+          affirmation: "My skills open the right doors effortlessly.",
+        },
+        love: {
+          cat: "Love",
+          desire: "I attract warm, respectful, and joyful relationships",
+          feeling: "Loved, understood, relaxed, and glowing",
+          action: "Speak kindly to myself and share warmth with someone today",
+          affirmation: "I am worthy of deep love, ease, and genuine joy.",
+        },
+      };
+      const mnPillar = (cat) =>
+        MN_PILLARS.find((p) => p.k === cat) || MN_PILLARS[0];
+      const mnMark = (m, d) => !!(m.on && m.on[d]);
+      const mnStreak = (m) => {
         let n = 0;
         for (let i = 0; ; i++) {
-          if (itMark(it, ago(i))) n++;
+          if (mnMark(m, ago(i))) n++;
           else if (i > 0) break;
         }
         return n;
       };
-      const vIfThen = () => {
-        const list = ensureIfThen(),
-          habits = S.habits || [];
+      const vManifestation = () => {
+        const list = ensureManifestations(),
+          today = td(),
+          w = wk(today),
+          activeList = list.filter((m) => m.status !== "manifested"),
+          doneList = list.filter((m) => m.status === "manifested"),
+          practicedToday = activeList.filter((m) => mnMark(m, today)).length,
+          filtered = list.filter((m) =>
+            manifestFilter === "active"
+              ? m.status !== "manifested"
+              : manifestFilter === "manifested"
+                ? m.status === "manifested"
+                : true,
+          );
         return (
-          `<div class="q-top" style="border-color:#e3c3cd"><div class=q-top-row><b style="font-family:inherit">🔀 If–Then intentions</b><small>${list.length} intention${list.length === 1 ? "" : "s"}</small></div><div class=g-sub>“If [cue], then I will [action].” Link one to a habit and its ticks feed your tracker.</div></div>` +
-          `<div class="q-form it-add"><div class="q-form-title">＋ New intention</div><div class="q-form-row"><label class=fl>If (cue)<input id=itc placeholder="I feel overwhelmed"></label></div><div class="q-form-row"><label class=fl>Then (action)<input id=ita placeholder="I write the next small step"></label></div><div class="q-form-row"><label class=fl>Linked habit<select id=ith><option value="">No linked habit</option>${habits.map((h) => `<option value="${h.id}">${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><button class="g-btn gold" onclick="A.itadd()">＋ Add</button></div></div>` +
-          `<div class="it-grid">${list.map((it, i) => {
-            const s = IT_SUITS[i % IT_SUITS.length],
-              link = habits.find((h) => h.id === it.hid),
-              w = wk(td()),
-              p = Math.round(
-                (w.filter((d) => itMark(it, d)).length / 7) * 100,
-              );
-            return `<div class="it-card" style="--qc:${s.c}"><div class="it-head"><span class="q-suit">${s.g}</span><b>Intention ${i + 1}</b><button class="q-ico del" onclick="A.itdel('${it.id}')" aria-label="Delete intention">🗑</button></div><div class="it-sentence"><label class="it-line"><span class="it-k">If</span><input value="${esc(it.cue)}" onchange="A.itset('${it.id}','cue',this.value)" placeholder="A cue or situation"></label><label class="it-line"><span class="it-k">Then</span><input value="${esc(it.act)}" onchange="A.itset('${it.id}','act',this.value)" placeholder="Your response"></label></div><label class="it-link">Linked habit<select onchange="A.itset('${it.id}','hid',this.value)"><option value="">None</option>${habits.map((h) => `<option value="${h.id}" ${it.hid === h.id ? "selected" : ""}>${esc(h.n)}${isAuto(h) ? " (auto)" : ""}</option>`).join("")}</select></label><div class="it-dots">${w.map((d, di) => `<a class="${itMark(it, d) ? "on" : ""}" onclick="A.ittick('${d}','${it.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`).join("")}</div><div class="it-foot"><small>🔥 ${itStreak(it)} day streak · ${p}% this week</small><small>${link ? `→ ${esc(link.n)}` : "Not linked"}</small></div></div>`;
-          }).join("") || '<div class="g-empty"><b>♣</b>No intentions yet. Add an “If… then…” plan.</div>'}</div>`
+          `<div class="q-top" style="border-color:#e9c9ff"><div class="q-top-row"><b style="font-family:inherit">✨ Manifestation</b><small>${activeList.length} manifesting · ${doneList.length} manifested</small></div><div class="g-sub" style="color:#f5eaff">Set clear intentions using the simple template and check them in daily.</div></div>` +
+          `<div class="mn-summary">` +
+          `<div class="mn-sum-box"><b>${activeList.length}</b><small>✨ Manifesting</small></div>` +
+          `<div class="mn-sum-box"><b>${doneList.length}</b><small>🌸 Manifested</small></div>` +
+          `<div class="mn-sum-box"><b>${practicedToday}/${activeList.length || 0}</b><small>☀️ Practiced today</small></div>` +
+          `</div>` +
+          `<div class="mn-toolbar"><div class="g-seg" style="margin:0;flex:1;min-width:210px">` +
+          `<button type="button" class="${manifestFilter === "all" ? "on" : ""}" onclick="A.mnfilter('all')">All (${list.length})</button>` +
+          `<button type="button" class="${manifestFilter === "active" ? "on" : ""}" onclick="A.mnfilter('active')">✨ Active (${activeList.length})</button>` +
+          `<button type="button" class="${manifestFilter === "manifested" ? "on" : ""}" onclick="A.mnfilter('manifested')">🌸 Manifested (${doneList.length})</button>` +
+          `</div><button type="button" class="g-btn pri" onclick="A.mnform()">${manifestFormOpen ? "✕ Close" : "＋ New Manifestation"}</button></div>` +
+          (manifestFormOpen || !list.length
+            ? `<div class="q-form">` +
+              `<div class="q-form-title">✨ Basic Manifestation Template</div>` +
+              `<div class="mn-presets">` +
+              `<button type="button" onclick="A.mnpreset('calm')">🌿 Calm &amp; Health</button>` +
+              `<button type="button" onclick="A.mnpreset('abundance')">✨ Abundance</button>` +
+              `<button type="button" onclick="A.mnpreset('career')">💼 Career Growth</button>` +
+              `<button type="button" onclick="A.mnpreset('love')">💝 Love &amp; Joy</button>` +
+              `</div>` +
+              `<div class="q-form-row"><label class="fl">Pillar<select id="mnc">${MN_PILLARS.map((p) => `<option value="${p.k}">${p.e} ${p.k}</option>`).join("")}</select></label></div>` +
+              `<div class="q-form-row"><label class="fl">I am manifesting… (Desire)<input id="mnd" placeholder="e.g., I wake up energized and financially free"></label></div>` +
+              `<div class="q-form-row"><label class="fl">How I feel having it now<input id="mnf" placeholder="e.g., Calm, grateful, safe, and confident"></label></div>` +
+              `<div class="q-form-row"><label class="fl">One aligned step I'll take<input id="mna" placeholder="e.g., 10 mins daily focus + gratitude"></label></div>` +
+              `<div class="q-form-row"><label class="fl">Affirmation (optional)<input id="mnp" placeholder="e.g., Everything I need flows to me easily"></label><button type="button" class="g-btn gold" onclick="A.mnadd()">✨ Save</button></div>` +
+              `</div>`
+            : "") +
+          `<div class="mn-grid">${
+            filtered
+              .map((m) => {
+                const p = mnPillar(m.cat),
+                  isDone = m.status === "manifested",
+                  isEdit = expandedManifest.has(m.id),
+                  wkHits = w.filter((d) => mnMark(m, d)).length,
+                  totalHits = Object.values(m.on || {}).filter(Boolean).length;
+                return (
+                  `<div class="mn-card ${isDone ? "is-manifested" : ""}" style="--qc:${p.c}">` +
+                  `<div class="mn-head">` +
+                  `<span class="mn-cat">${p.e} ${esc(p.k)}</span>` +
+                  `<button type="button" class="mn-status-btn" onclick="A.mntogstatus('${m.id}')" title="Toggle manifested status">${isDone ? "🌸 Manifested" : "✨ Manifesting"}</button>` +
+                  `<button type="button" class="q-ico" onclick="A.mnedit('${m.id}')" aria-label="Edit manifestation">${isEdit ? "✓" : "✎"}</button>` +
+                  `<button type="button" class="q-ico del" onclick="A.mndel('${m.id}')" aria-label="Delete manifestation">${dc === "mn:" + m.id ? "?" : "🗑"}</button>` +
+                  `</div>` +
+                  (isEdit
+                    ? `<div class="mn-edit-grid">` +
+                      `<label>Pillar<select onchange="A.mnset('${m.id}','cat',this.value)">${MN_PILLARS.map((pl) => `<option value="${pl.k}" ${m.cat === pl.k ? "selected" : ""}>${pl.e} ${pl.k}</option>`).join("")}</select></label>` +
+                      `<label>I am manifesting…<input value="${esc(m.desire || "")}" onchange="A.mnset('${m.id}','desire',this.value)" placeholder="Your desire"></label>` +
+                      `<label>How I feel now<input value="${esc(m.feeling || "")}" onchange="A.mnset('${m.id}','feeling',this.value)" placeholder="Grateful, calm, abundant…"></label>` +
+                      `<label>Aligned daily step<input value="${esc(m.action || "")}" onchange="A.mnset('${m.id}','action',this.value)" placeholder="Small aligned action"></label>` +
+                      `<label>Affirmation<input value="${esc(m.affirmation || "")}" onchange="A.mnset('${m.id}','affirmation',this.value)" placeholder="Short empowering phrase"></label>` +
+                      `<button type="button" class="g-btn sm pri" onclick="A.mnedit('${m.id}')">Done editing</button>` +
+                      `</div>`
+                    : `<p class="mn-desire">${esc(m.desire || "Untitled manifestation")}</p>` +
+                      `<div class="mn-tpl">` +
+                      (m.feeling
+                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💗 Feeling</span><span class="mn-tpl-v">${esc(m.feeling)}</span></div>`
+                        : "") +
+                      (m.action
+                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">👣 Action</span><span class="mn-tpl-v">${esc(m.action)}</span></div>`
+                        : "") +
+                      (m.affirmation
+                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💬 Affirm</span><span class="mn-tpl-v">“${esc(m.affirmation)}”</span></div>`
+                        : "") +
+                      (!m.feeling && !m.action && !m.affirmation
+                        ? `<small class="g-sub">Tap ✎ to add your feeling, aligned step, or affirmation.</small>`
+                        : "") +
+                      `</div>`) +
+                  `<div class="mn-dots">${w
+                    .map(
+                      (d, di) =>
+                        `<a class="${mnMark(m, d) ? "on" : ""}" onclick="A.mntick('${d}','${m.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`,
+                    )
+                    .join("")}</div>` +
+                  `<div class="mn-foot"><span>🔥 ${mnStreak(m)}d streak · ${wkHits}/7 this week</span><span>${totalHits} day${totalHits === 1 ? "" : "s"} practiced</span></div>` +
+                  `</div>`
+                );
+              })
+              .join("") ||
+            `<div class="g-empty"><b>✨</b>No manifestations ${manifestFilter === "manifested" ? "marked manifested yet" : "here yet"}. Use a template above to set your first intention!</div>`
+          }</div>`
         );
       };
       const vJournalTracker = () => {
@@ -1513,6 +1823,7 @@
           jRead = (d, slot, key) => {
             const j = (S.jr || {})[d] || {};
             if (key === "mood") return j.mood != null ? +j.mood : null;
+            if (key === "sleep") return j.sleep != null && j.sleep !== "" ? +j.sleep : null;
             let raw;
             if (slot === "pm") raw = (j.pm || {})[key];
             else {
@@ -1605,9 +1916,9 @@
                 })
                 .join("");
             const stat = single
-              ? `Avg: ${amAvg == null ? "—" : amAvg.toFixed(1) + "/4"}`
+              ? `Avg: ${amAvg == null ? "—" : amAvg.toFixed(1) + (key === "sleep" ? "h" : "/4")}`
               : `☀️ ${amAvg == null ? "—" : amAvg.toFixed(1)} · 🌙 ${pmAvg == null ? "—" : pmAvg.toFixed(1)}`;
-            return `<div class="q-card jt-chart-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-mini-h"><b>${title}</b><small>${stat}</small></div><svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, single ? "#c9647f" : "#e5962c", false, single ? "Mood" : "Morning")}${single ? "" : poly(pmPts, "#7d63d8", true, "Night")}</svg></div>`;
+            return `<div class="q-card jt-chart-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-mini-h"><b>${title}</b><small>${stat}</small></div><svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, key === "sleep" ? "#4b8bb3" : single ? "#c9647f" : "#e5962c", false, key === "sleep" ? "Sleep" : single ? "Mood" : "Morning")}${single ? "" : poly(pmPts, "#7d63d8", true, "Night")}</svg></div>`;
           };
 
         const loggedDays = new Set();
@@ -1620,7 +1931,8 @@
               jRead(d, "pm", "stress") != null ||
               jRead(d, "am", "pain") != null ||
               jRead(d, "pm", "pain") != null ||
-              jRead(d, "am", "mood") != null
+              jRead(d, "am", "mood") != null ||
+              jRead(d, "am", "sleep") != null
             )
               loggedDays.add(d);
           }),
@@ -1675,15 +1987,29 @@
               [4, "4"],
             ],
             fmt: (v) => MOOD_LBL[Math.round(v)] || v.toFixed(1),
+          })}${chartCard({
+            title: "🌙 Sleep (0–12h)",
+            key: "sleep",
+            minV: 0,
+            maxV: 12,
+            single: true,
+            ticks: [
+              [0, "0h"],
+              [6, "6h"],
+              [9, "9h"],
+              [12, "12h"],
+            ],
+            fmt: (v) => v.toFixed(1) + "h",
           })}</div>`
         );
       };
       const vHabitPage = () => {
-        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "ifthen" ? "on" : ""}" onclick="A.habtab('ifthen')">🔀 If–Then</button><button class="${habitTab === "journal" ? "on" : ""}" onclick="A.habtab('journal')">📓 Journal Tracker</button></div>`;
+        if (habitTab === "ifthen") habitTab = "manifest";
+        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "manifest" ? "on" : ""}" onclick="A.habtab('manifest')">✨ Manifestation</button><button class="${habitTab === "journal" ? "on" : ""}" onclick="A.habtab('journal')">📓 Journal Tracker</button></div>`;
         return (
           tabs +
-          (habitTab === "ifthen"
-            ? vIfThen()
+          (habitTab === "manifest"
+            ? vManifestation()
             : habitTab === "journal"
               ? vJournalTracker()
               : vHab())
@@ -1744,8 +2070,56 @@
             .join("")}</div>
 <div class=mgrid>${mc("Calories", "k", "#a8203a", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>${(() => {
             const W = S.water[fd] || 0,
-              gw = G.w || 8;
-            return `<div class=mc style="margin:6px 0"><div class=row><b style="color:#4b8bb3">💧 Water</b><span><b>${W}</b> / ${gw} glasses · ${W * 250} ml</span></div><div class=drops>${[...Array(Math.max(gw, W))].map((_, i) => `<button class="drop ${i < W ? "on" : ""}" onclick="A.wset(${i + 1})" aria-label="${i + 1} glasses">💧</button>`).join("")}<button class=s onclick="A.wset(${W + 1})" aria-label="Add glass">＋</button><button class=s onclick="A.wset(${Math.max(0, W - 1)})" aria-label="Remove glass">−</button></div></div>`;
+              gw = Math.max(1, G.w || 8),
+              maxLines = Math.max(gw, W),
+              fillRatio = Math.min(1, W / maxLines),
+              fillH = Math.round(fillRatio * 106),
+              fillY = 128 - fillH,
+              uidG = "wg_" + fd.replace(/-/g, ""),
+              lines = [...Array(maxLines)].map((_, idx) => {
+                const n = idx + 1,
+                  on = n <= W,
+                  extra = n > gw;
+                return `<button type="button" class="wl-measure-line ${on ? "on" : ""} ${extra ? "extra" : ""}" onclick="A.wset(${n})" aria-label="${n} glasses (${n * 250} ml)"><span class="wl-measure-dot"></span><span class="wl-measure-dash"></span><span>${n}${extra ? "+" : ""}</span></button>`;
+              }).join("");
+            return `<div class="mc wl-water-card" style="margin:6px 0">
+              <div class="wl-water-top"><b style="color:#2b75a6">💧 Water Glass</b><span class="wl-water-nums"><b>${W}</b> / ${gw} glasses · <b>${W * 250}</b> ml</span></div>
+              <div class="wl-water-stage">
+                <button type="button" class="wl-glass-btn" onclick="A.waterAdd()" aria-label="Tap glass to add 1 glass of water (${W} drunk, ${W * 250} ml)">
+                  <svg class="wl-glass-svg" viewBox="0 0 110 144" role="img" aria-hidden="true">
+                    <defs>
+                      <clipPath id="${uidG}_clip"><path d="M20 18 L90 18 L81 128 Q80 134 74 134 L36 134 Q30 134 29 128 Z"/></clipPath>
+                      <linearGradient id="${uidG}_grad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#69c6f8" stop-opacity="0.88"/>
+                        <stop offset="100%" stop-color="#2c84c2" stop-opacity="0.96"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M20 18 L90 18 L81 128 Q80 134 74 134 L36 134 Q30 134 29 128 Z" fill="rgba(218,241,255,0.42)" stroke="rgba(120,186,226,0.75)" stroke-width="2.5"/>
+                    <g clip-path="url(#${uidG}_clip)">
+                      ${W > 0 ? `<g>
+                        <rect class="wl-water-fill" x="14" y="${fillY}" width="82" height="${fillH + 14}" fill="url(#${uidG}_grad)"/>
+                        <g class="wl-wave-group" style="transform-box:fill-box">
+                          <path d="M0 ${fillY} Q 14 ${fillY - 5}, 28 ${fillY} T 56 ${fillY} T 84 ${fillY} T 112 ${fillY} T 140 ${fillY} T 168 ${fillY} L 168 ${fillY + 14} L 0 ${fillY + 14} Z" fill="#8ad8ff" opacity="0.72"/>
+                        </g>
+                        ${fillH > 26 ? `<circle class="wl-bubble" cx="42" cy="${Math.max(fillY + 18, 118)}" r="2.6" fill="#fff" opacity="0.65"/><circle class="wl-bubble b2" cx="64" cy="${Math.max(fillY + 22, 122)}" r="2" fill="#fff" opacity="0.55"/><circle class="wl-bubble b3" cx="54" cy="${Math.max(fillY + 14, 116)}" r="1.8" fill="#fff" opacity="0.6"/>` : ""}
+                      </g>` : ""}
+                      ${[...Array(maxLines)].map((_, idx) => {
+                        const y = (128 - ((idx + 1) / maxLines) * 106).toFixed(1);
+                        return `<line x1="25" y1="${y}" x2="36" y2="${y}" stroke="${idx < W ? "rgba(255,255,255,0.8)" : "rgba(92,158,200,0.4)"}" stroke-width="1.4" stroke-dasharray="2 2"/>`;
+                      }).join("")}
+                    </g>
+                    <ellipse cx="55" cy="18" rx="35" ry="4.5" fill="rgba(255,255,255,0.45)" stroke="rgba(130,192,232,0.85)" stroke-width="1.8"/>
+                    <path d="M31 28 L36 122" stroke="rgba(255,255,255,0.65)" stroke-width="3" stroke-linecap="round"/>
+                  </svg>
+                </button>
+                <div class="wl-measure-col" aria-label="Water glass measure lines">${lines}</div>
+              </div>
+              <div class="wl-water-ctrl">
+                <button type="button" class="g-btn sm" onclick="A.wset(${Math.max(0, W - 1)})" aria-label="Remove one glass">− 1</button>
+                <button type="button" class="g-btn sm pri" onclick="A.waterAdd()" aria-label="Drink one glass">💧 ＋1 Glass (+250 ml)</button>
+                ${W > 0 ? `<button type="button" class="g-btn sm" onclick="A.wset(0)" aria-label="Reset water">Reset</button>` : ""}
+              </div>
+            </div>`;
           })()}<details><summary>✎ Daily goals</summary><div class=row><label>Calories<input id=gk type=number value="${G.k}"></label><label>Protein g<input id=gp type=number value="${G.p}"></label></div><div class=row><label>Carbs g<input id=gc type=number value="${G.c}"></label><label>Fats g<input id=gf type=number value="${G.f}"></label></div><div class=row><label>Water (glasses)<input id=gw type=number value="${G.w || 8}"></label></div><button style="width:100%" onclick="A.goal()">Save goals</button></details>` +
           (MT.map((t, i) => {
             const M = L.filter((x) => mi(x) == i);
@@ -2919,7 +3293,7 @@
             ["vg", "🎯 Vision"],
             ["wn", "🏆 Wins"],
           ],
-          nav = `<div class=row><button class=s onclick="A.mday(-1)">◀</button><input type=date value="${md}" onchange="A.mset(this.value)" style="max-width:170px"><button class=s onclick="A.mday(1)">▶</button></div>`,
+          nav = `<div class=row><button class=s onclick="A.mday(-1)">◀</button><input type=date value="${md}" onchange="A.mdate(this.value)" style="max-width:170px"><button class=s onclick="A.mday(1)">▶</button></div>`,
           mood = `<h4>How I feel</h4><div class=chips>${MG.map(([e, n]) => `<button class="s ${(f.moods || []).includes(n) ? "on" : ""}" onclick="A.mmood('${n}')">${e} ${n}</button>`).join("")}</div>`;
         let b = `<div class="tabs sc">${T.map(([k, l]) => `<button class="${mtab == k ? "on" : ""}" onclick="mtab='${k}';R()">${l}</button>`).join("")}</div>`;
         if (mtab == "am") {
@@ -3235,8 +3609,8 @@
             : {
                 set: () => show("⚙ Settings", vSet),
                 stats: () => show("📊 Your stats", vStats),
-              guide: () => show("🧭 Daily guidance", vGuide),
-                timer: () => show("⏱ Focus timer", vTimer),
+              guide: () => openGuidePop(false),
+              timer: () => show("⏱ Focus timer", vTimer),
                 mani: () => {
                   md = td();
                   show("📚 Logs", vMani);
@@ -3350,9 +3724,6 @@
         hdel: (i) => {
           if (sure(i)) {
             S.habits = S.habits.filter((x) => x.id != i);
-            ensureIfThen().forEach((it) => {
-              if (it.hid == i) it.hid = "";
-            });
             save();
             R();
           }
@@ -3389,40 +3760,81 @@
           jrnTrackAnchor = shiftAnchor(jrnTrackAnchor, jrnTrackRange, delta);
           R();
         },
-        itadd: () => {
-          const cue = v("itc").trim(),
-            act = v("ita").trim(),
-            hid = v("ith") || "";
-          if (!cue || !act)
-            return alert("Write both the cue (If) and the action (Then).");
-          ensureIfThen().push({ id: id(), cue, act, hid, on: {} });
+        mnform: () => {
+          manifestFormOpen = !manifestFormOpen;
+          R();
+        },
+        mnfilter: (f) => {
+          manifestFilter = ["all", "active", "manifested"].includes(f)
+            ? f
+            : "all";
+          R();
+        },
+        mnpreset: (key) => {
+          const t = MN_TEMPLATES[key];
+          if (!t) return;
+          if ($("#mnc")) $("#mnc").value = t.cat;
+          if ($("#mnd")) $("#mnd").value = t.desire;
+          if ($("#mnf")) $("#mnf").value = t.feeling;
+          if ($("#mna")) $("#mna").value = t.action;
+          if ($("#mnp")) $("#mnp").value = t.affirmation;
+        },
+        mnadd: () => {
+          const desire = v("mnd").trim();
+          if (!desire) return alert("Write what you are manifesting first.");
+          ensureManifestations().unshift({
+            id: id(),
+            cat: v("mnc") || "Mindset",
+            desire,
+            feeling: v("mnf").trim(),
+            action: v("mna").trim(),
+            affirmation: v("mnp").trim(),
+            status: "active",
+            on: {},
+            created: td(),
+          });
+          manifestFormOpen = false;
+          xp(3);
           save();
           R();
         },
-        itset: (i, f, x) => {
-          const it = ensureIfThen().find((item) => item.id == i);
-          if (!it) return;
-          it[f] = f === "hid" ? x : x.trim();
+        mnedit: (mid) => {
+          if (expandedManifest.has(mid)) expandedManifest.delete(mid);
+          else expandedManifest.add(mid);
+          R();
+        },
+        mnset: (mid, f, x) => {
+          const m = ensureManifestations().find((item) => item.id === mid);
+          if (!m) return;
+          m[f] = f === "cat" ? x : x.trim();
           save();
           R();
         },
-        itdel: (i) => {
-          if (sure(i)) {
-            S.ifThen = ensureIfThen().filter((item) => item.id != i);
-            save();
-            R();
-          }
+        mntogstatus: (mid) => {
+          const m = ensureManifestations().find((item) => item.id === mid);
+          if (!m) return;
+          const nextDone = m.status !== "manifested";
+          m.status = nextDone ? "manifested" : "active";
+          if (nextDone) xp(10);
+          save();
+          R();
         },
-        ittick: (d, i) => {
-          const it = ensureIfThen().find((item) => item.id == i);
-          if (!it) return;
-          const on = it.hid ? !S.hl[d + it.hid] : !(it.on || {})[d];
-          if (it.hid) S.hl[d + it.hid] = on;
-          else {
-            it.on = it.on || {};
-            it.on[d] = on;
-          }
-          xp(on ? 5 : -5);
+        mndel: (mid) => {
+          if (!sure("mn:" + mid)) return;
+          S.manifestations = ensureManifestations().filter(
+            (item) => item.id !== mid,
+          );
+          expandedManifest.delete(mid);
+          save();
+          R();
+        },
+        mntick: (d, mid) => {
+          const m = ensureManifestations().find((item) => item.id === mid);
+          if (!m) return;
+          m.on = m.on || {};
+          const on = !m.on[d];
+          m.on[d] = on;
+          xp(on ? 4 : -4);
           save();
           R();
         },
@@ -4977,6 +5389,15 @@
           save();
           R();
         },
+        openGuidePop: () => {
+          openGuidePop(false);
+        },
+        waterAdd: () => {
+          S.water[fd] = (S.water[fd] || 0) + 1;
+          xp(1);
+          save();
+          R();
+        },
         wset: (n) => {
           const c = S.water[fd] || 0;
           S.water[fd] = Math.max(0, c == n ? n - 1 : n);
@@ -5019,7 +5440,7 @@
           md = dayoff(md, n);
           R();
         },
-        mset: (x) => {
+        mdate: (x) => {
           md = x || td();
           R();
         },
@@ -5399,6 +5820,10 @@
           statTab = t;
           R();
         },
+        statScope: (sc) => {
+          statScope = sc;
+          R();
+        },
         recalc: () => {
           statChecked = Date.now();
           const a = auditStats();
@@ -5506,7 +5931,7 @@
           R();
         },
       };
-      renderGuide();
+      setTimeout(() => renderGuide(), 0);
       checkReminder();
       setInterval(checkReminder, 15000);
       document.addEventListener("visibilitychange", () => {
@@ -5516,7 +5941,13 @@
         .querySelectorAll(".f")
         .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
       document.addEventListener("keydown", (e) => {
-        if (e.key != "Escape" || $("#m").hidden) return;
+        if (e.key != "Escape") return;
+        const gPop = $("#guide");
+        if (gPop && !gPop.hidden) {
+          closeGuidePop();
+          return;
+        }
+        if ($("#m").hidden) return;
         const statPop = $("#g-stat-pop");
         if (statPop && !statPop.hidden && statPop.style.display != "none") return;
         A.close();

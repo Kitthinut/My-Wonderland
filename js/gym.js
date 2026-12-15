@@ -22,7 +22,8 @@
   margin: 6px auto 4px; max-width: 440px; padding: 0 6px;
 }
 .r-seg {
-  display: inline-flex; background: #352b72; border: 1.5px solid var(--g-gold);
+  display: inline-flex; background: #241d4f;
+  border: 1.5px solid #ffd36b; box-shadow: 0 3px 12px rgba(20, 14, 52, 0.28);
   border-radius: 999px; padding: 2px; gap: 2px;
 }
 .r-tab {
@@ -51,22 +52,24 @@
 
 /* ---------- Shared bits ---------- */
 .g-seg {
-  display: flex; background: #efe9ff; border: 1.5px solid var(--g-line);
+  display: flex; background: #efe9ff;
+  border: 1px solid #dfd5f6;
   border-radius: 14px; padding: 3px; gap: 3px; margin-bottom: 8px;
 }
 .g-seg button {
   flex: 1; border: 0; background: transparent; color: #5a4a8f; font: inherit; font-size: 13px;
   font-weight: 600; padding: 6px 4px; border-radius: 10px; cursor: pointer; white-space: nowrap;
 }
-.g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 1px 4px rgba(53,43,114,.18), inset 0 -2px 0 var(--g-gold); }
+.g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 2px 6px rgba(53,43,114,.12), inset 0 -2px 0 var(--g-gold); }
 .g-btn {
-  border: 1.5px solid #c9b6ff; background: #fff; color: #3a2f7a; font: inherit; font-size: 13px;
+  border: 1px solid #d5c8f5; background: #fff;
+  color: #3a2f7a; font: inherit; font-size: 13px;
   font-weight: 600; padding: 6px 12px; border-radius: 10px; cursor: pointer;
 }
-.g-btn:hover { background: #f6f1ff; }
-.g-btn.pri { background: var(--g-violet); color: #fff; border-color: var(--g-violet); }
-.g-btn.pri:hover { background: #3a2c78; }
-.g-btn.gold { background: var(--g-gold); color: var(--g-ink); border-color: var(--g-gold); }
+.g-btn:hover { background: #f8f4ff; }
+.g-btn.pri { background: #7c60d0; color: #fff; border-color: #6b4fc2; }
+.g-btn.pri:hover { background: #5a41b2; }
+.g-btn.gold { background: #e8c36e; color: var(--g-ink); border-color: #d6ad4e; }
 .g-btn.danger { background: #fff0f4; color: #b82952; border-color: #f3b8ca; }
 .g-btn.sm { padding: 4px 8px; font-size: 12px; }
 .g-btn.block { width: 100%; padding: 11px; font-size: 15px; font-family: var(--g-serif); letter-spacing: .3px; }
@@ -456,9 +459,9 @@
       </g>
     </g>
 
-    <!-- 4. WALK MACHINE -->
+    <!-- 4. MOVE ME -->
     <g class="w" data-k="walk" data-b="0 0">
-      <g class="f" onclick="A.open('walk')" role="button" tabindex="0" aria-label="Walk Machine Quests">
+      <g class="f" onclick="A.open('walk')" role="button" tabindex="0" aria-label="Move me Quests">
         <g class="fb">
           <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#8f7be0" stroke-width="7"/>
           <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#ffd36b" stroke-width="2"/>
@@ -469,7 +472,7 @@
           <rect x="58" y="426" width="120" height="6" rx="3" fill="#ff7fae" stroke="none"/>
         </g>
         <image href="assets/treadmil.png" x="52" y="252" width="132" height="188" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
-        <text class="lb" x="118" y="456" text-anchor="middle">Walk Machine</text>
+        <text class="lb" x="118" y="456" text-anchor="middle">Move me</text>
       </g>
     </g>
   </g>
@@ -653,6 +656,7 @@
       q.doneDates = q.doneDates || {};
       q.skippedDates = q.skippedDates || {};
       q.moveLog = q.moveLog || {};
+      q.progressDates = q.progressDates || {};
       q.attr = ATTR_STYLE[q.attr] ? q.attr : "STR";
       q.target = Math.max(1, +q.target || 1);
       q.unit = q.unit || "session";
@@ -690,6 +694,7 @@
       Object.keys(q.doneDates || {}).forEach((d) => out.add(d));
       Object.keys(q.skippedDates || {}).forEach((d) => out.add(d));
       Object.keys(q.moveLog || {}).forEach((d) => out.add(d));
+      Object.keys(q.progressDates || {}).forEach((d) => out.add(d));
     });
     Object.keys(S.hl || {}).forEach((k) => {
       if (S.hl[k] && /^h_gym_(q|str)$/.test(k.slice(10))) out.add(k.slice(0, 10));
@@ -712,6 +717,7 @@
   const moveDone = (q, mid, d = td()) => (q.moveLog?.[d] || []).includes(mid);
   const questCur = (q, d = td()) => {
     if (q.doneDates?.[d]) return q.target || 0;
+    if (q.progressDates && q.progressDates[d] != null) return +q.progressDates[d] || 0;
     const mv = q.session?.moves || [];
     const done = mv.filter((m) => moveDone(q, m.id, d)).length;
     return mv.length ? Math.round((done / mv.length) * (q.target || 0)) : 0;
@@ -756,7 +762,7 @@
         archived = [];
       (S.gym.quests || []).forEach((q) => {
         const fields = {};
-        ["doneDates", "skippedDates", "moveLog"].forEach((k) => {
+        ["doneDates", "skippedDates", "moveLog", "progressDates"].forEach((k) => {
           Object.keys(q[k] || {}).forEach((d) => {
             if (d < lim && d !== keepFirst) {
               (fields[k] = fields[k] || {})[d] = q[k][d];
@@ -1057,6 +1063,9 @@
   addEventListener("keydown", (e) => e.key === "Escape" && statClose());
 
   /* ================= 6. WALL TV ================= */
+  let tvView = "overview"; // 'overview' | 'summary'
+  let tvSumScope = "w"; // 'd' | 'w' | 'm' | 'y'
+  let tvSumOff = 0;
   let tvRange = "w"; // 'w' (Sun–Sat) | 'm' (1st–last) | 'y' (Jan–Dec)
   let tvMetric = "quests"; // 'quests' | 'all' | 'xp'
   let tvCumulative = false;
@@ -1391,6 +1400,225 @@
     };
   };
 
+  const tvSumSpan = (scope, off) => {
+    const today = td(),
+      pad2 = (n) => String(n).padStart(2, "0"),
+      monNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+      dowNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    if (scope === "d") {
+      const d = shift(today, off);
+      return {
+        title: d === today ? `Today · ${d}` : d,
+        days: [d],
+        buckets: [0, 1, 2, 3, 4, 5, 6].map((i) => {
+          const di = shift(d, i - 6);
+          return { lbl: di.slice(5), dates: [di] };
+        }),
+      };
+    }
+    if (scope === "m") {
+      const ref = new Date(today.slice(0, 7) + "-01T12:00:00");
+      ref.setMonth(ref.getMonth() + off);
+      const Y = ref.getFullYear(),
+        M = ref.getMonth(),
+        dim = new Date(Y, M + 1, 0).getDate(),
+        days = [...Array(dim)].map((_, i) => `${Y}-${pad2(M + 1)}-${pad2(i + 1)}`);
+      return {
+        title: ref.toLocaleString("en", { month: "long", year: "numeric" }) + ` (1–${dim})`,
+        days,
+        buckets: days.map((ds, i) => ({ lbl: String(i + 1), dates: [ds] })),
+      };
+    }
+    if (scope === "y") {
+      const Y = +today.slice(0, 4) + off,
+        buckets = [],
+        allDays = [];
+      for (let m = 0; m < 12; m++) {
+        const dim = new Date(Y, m + 1, 0).getDate(),
+          mDays = [...Array(dim)].map((_, i) => `${Y}-${pad2(m + 1)}-${pad2(i + 1)}`);
+        allDays.push(...mDays);
+        buckets.push({ lbl: monNames[m], dates: mDays });
+      }
+      return { title: `${Y} (Jan–Dec)`, days: allDays, buckets };
+    }
+    const dow = new Date(today + "T12:00:00").getDay(),
+      sun = shift(today, -dow + off * 7),
+      days = [...Array(7)].map((_, i) => shift(sun, i));
+    return {
+      title: `${sun.slice(5)} → ${days[6].slice(5)} (Sun–Sat)`,
+      days,
+      buckets: days.map((ds, i) => ({ lbl: dowNames[i], dates: [ds] })),
+    };
+  };
+
+  const tvMiniBarChart = (items, emptyMsg) => {
+    if (!items.length) return `<div class="g-empty" style="padding:12px">${emptyMsg}</div>`;
+    const maxV = Math.max(1, ...items.map((x) => x.v));
+    return `<div class="gtv-mix" style="border-top:0;padding-top:0;margin-top:4px">${items
+      .map((x) => {
+        const w = Math.round((x.v / maxV) * 100);
+        return `<div class="gtv-mix-row" style="grid-template-columns:86px 1fr 44px"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.label)}">${esc(x.label)}</span><div class="gtv-mix-bar"><i style="width:${w}%;background:${x.color}"></i></div><b>${esc(x.text)}</b></div>`;
+      })
+      .join("")}</div>`;
+  };
+
+  const tvMiniLineChart = (pts, color, unitLbl, maxFixed) => {
+    const W = 280, H = 96, padL = 24, padR = 8, padT = 8, padB = 18;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const valid = pts.map((p, i) => ({ ...p, i })).filter((p) => p.v != null);
+    const maxV = maxFixed || Math.max(1, ...valid.map((p) => p.v), 1);
+    const xAt = (i) => (pts.length <= 1 ? padL + pw / 2 : padL + (i / (pts.length - 1)) * pw);
+    const yAt = (v) => padT + ph - (Math.min(maxV, Math.max(0, v)) / maxV) * ph;
+    const grid = [0, maxV / 2, maxV]
+      .map((g) => `<line x1="${padL}" y1="${yAt(g).toFixed(1)}" x2="${W - padR}" y2="${yAt(g).toFixed(1)}" stroke="#ece4f6" stroke-width="1"/><text x="${padL - 4}" y="${(yAt(g) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#8d7e94">${Math.round(g)}</text>`)
+      .join("");
+    const step = pts.length > 14 ? 5 : 1;
+    const xl = pts
+      .map((p, i) => (i !== pts.length - 1 && i % step !== 0 ? "" : `<text x="${xAt(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="8" fill="#8d7e94">${esc(p.lbl)}</text>`))
+      .join("");
+    const path = valid.map((p, k) => `${k === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`).join(" ");
+    const dots = valid
+      .map((p) => `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="2.4" fill="${color}" stroke="#fff" stroke-width="1"><title>${esc(p.lbl)}: ${p.v}${unitLbl}</title></circle>`)
+      .join("");
+    return `<svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xl}${path ? `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}${dots}</svg>`;
+  };
+
+  const tvMacroPieSvg = (c, p, f) => {
+    const kc = (+c || 0) * 4,
+      kp = (+p || 0) * 4,
+      kf = (+f || 0) * 9,
+      tot = kc + kp + kf;
+    if (!tot) {
+      return `<div class="g-sub" style="text-align:center;padding:12px">No meals logged in this timeframe yet.</div>`;
+    }
+    const items = [
+      { lbl: "Carbs", v: kc, g: Math.round(c), color: "#7b5ea7" },
+      { lbl: "Protein", v: kp, g: Math.round(p), color: "#e8833a" },
+      { lbl: "Fats", v: kf, g: Math.round(f), color: "#d9a93b" },
+    ].filter((x) => x.v > 0);
+    const cx = 56, cy = 56, R = 46;
+    let a = -Math.PI / 2;
+    const arcs = items.map((x) => {
+      const frac = x.v / tot;
+      if (frac >= 0.999) return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${x.color}"/>`;
+      const a0 = a, a1 = a + frac * Math.PI * 2;
+      a = a1;
+      return `<path d="M${cx},${cy} L${(cx + R * Math.cos(a0)).toFixed(1)},${(cy + R * Math.sin(a0)).toFixed(1)} A${R},${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${(cx + R * Math.cos(a1)).toFixed(1)},${(cy + R * Math.sin(a1)).toFixed(1)} Z" fill="${x.color}" stroke="#fff" stroke-width="1.5"/>`;
+    }).join("");
+    return `<div style="display:flex;align-items:center;gap:12px;margin-top:4px">
+      <svg viewBox="0 0 112 112" style="width:94px;height:94px;flex:none">${arcs}<circle cx="${cx}" cy="${cy}" r="18" fill="rgba(255,255,255,0.88)"/><text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#2f2a5a">${Math.round(tot)}</text></svg>
+      <div style="flex:1;display:flex;flex-direction:column;gap:4px;font-size:11.5px">${items.map((x) => `<div style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:50%;background:${x.color}"></span><span>${x.lbl}</span><b style="margin-left:auto">${x.g}g (${Math.round((x.v / tot) * 100)}%)</b></div>`).join("")}</div>
+    </div>`;
+  };
+
+  const vGymTvSummary = () => {
+    const today = td();
+    const span = tvSumSpan(tvSumScope, tvSumOff);
+    const daySet = new Set(span.days);
+    const pastDays = span.days.filter((d) => d <= today);
+    const denomDays = Math.max(1, pastDays.length);
+
+    // 1. Move me Quests & Tasks Line
+    const actPts = span.buckets.map((b) => ({
+      lbl: b.lbl,
+      v: b.dates.reduce((sum, d) => sum + tvCountDay(d, "all"), 0),
+    }));
+    const questsTot = (S.gym?.quests || []).reduce(
+      (a, q) => a + Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d] && daySet.has(d)).length,
+      0,
+    );
+    const tasksTot = (S.doneTasks || []).filter((x) => daySet.has(x.completedDate)).length;
+    const focusTot = span.days.reduce((a, d) => a + (+(S.focus || {})[d] || 0), 0);
+
+    // 2. Habits Bar
+    const habItems = (S.habits || []).slice(0, 8).map((h) => {
+      const done = pastDays.filter((d) => S.hl?.[d + h.id]).length;
+      const pct = Math.round((done / denomDays) * 100);
+      return { label: h.n, v: pct, text: `${pct}%`, color: h.c || "#8f6fe0" };
+    });
+
+    // 3. Nutrition Pie & Water Bar
+    const meals = (S.food || []).filter((x) => daySet.has(x.d));
+    const carbs = meals.reduce((a, x) => a + (+x.c || 0), 0);
+    const prot = meals.reduce((a, x) => a + (+x.p || 0), 0);
+    const fat = meals.reduce((a, x) => a + (+x.f || 0), 0);
+    const kcalTot = meals.reduce((a, x) => a + (+x.k || 0), 0);
+    const waterTot = span.days.reduce((a, d) => a + (+(S.water || {})[d] || 0), 0);
+    const waterGoal = (S.goals?.w || 8) * denomDays;
+
+    // 4. Safe Box Money Bar
+    const moneyItems = (S.money || []).filter((x) => daySet.has(x.d));
+    const mIn = moneyItems.filter((x) => x.t === "in").reduce((a, x) => a + (+x.a || 0), 0);
+    const mOut = moneyItems.filter((x) => x.t === "out").reduce((a, x) => a + (+x.a || 0), 0);
+    const moneyBars = [
+      { label: "Income", v: mIn, text: `+${Math.round(mIn)}`, color: "#3f9c72" },
+      { label: "Expense", v: mOut, text: `−${Math.round(mOut)}`, color: "#c9647f" },
+    ];
+
+    // 5. Sleep & Wellness Line
+    const sleepPts = span.buckets.map((b) => {
+      const vs = b.dates.map((d) => (S.jr || {})[d]?.sleep).filter((v) => v != null && v !== "").map(Number);
+      return { lbl: b.lbl, v: vs.length ? +(vs.reduce((a, x) => a + x, 0) / vs.length).toFixed(1) : null };
+    });
+    const sleepVals = sleepPts.filter((p) => p.v != null);
+    const avgSleep = sleepVals.length
+      ? (sleepVals.reduce((a, p) => a + p.v, 0) / sleepVals.length).toFixed(1) + "h"
+      : "—";
+
+    const scopeTabs = [
+      ["d", "Daily"],
+      ["w", "Weekly"],
+      ["m", "Monthly"],
+      ["y", "Yearly"],
+    ];
+
+    return `
+      <div class="gtv-sum-layout">
+        <div class="gtv-side-tabs" role="tablist" aria-label="Summary timeframe">
+          ${scopeTabs.map(([k, lbl]) => `<button type="button" class="${tvSumScope === k ? "on" : ""}" onclick="GTV.sumScope('${k}')">${lbl}</button>`).join("")}
+        </div>
+        <div class="gtv-sum-main">
+          <div class="card gtv-card" style="margin-bottom:0!important">
+            <div class="gtv-head">
+              <div><b>📋 Detail Summary</b><small>${esc(span.title)}</small></div>
+              <div class="gtv-ctrl-r">
+                <button class="g-btn sm" onclick="GTV.sumNav(-1)" aria-label="Previous period">◀</button>
+                <button class="g-btn sm" onclick="GTV.sumNav(1)" ${tvSumOff >= 0 ? "disabled" : ""} aria-label="Next period">▶</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="gtv-chart-grid">
+            <div class="card gtv-card">
+              <div class="gtv-head"><b>🏃 Quests, Tasks &amp; Focus</b><small>Line · ${questsTot}q · ${tasksTot}t · ${focusTot}f</small></div>
+              ${tvMiniLineChart(actPts, "#7c5cd6", " wins")}
+            </div>
+
+            <div class="card gtv-card">
+              <div class="gtv-head"><b>🌙 Sleep Hours</b><small>Line · Avg ${avgSleep}</small></div>
+              ${tvMiniLineChart(sleepPts, "#4b8bb3", "h", 12)}
+            </div>
+
+            <div class="card gtv-card">
+              <div class="gtv-head"><b>📌 Habit Consistency</b><small>Bar · ${habItems.length} habits</small></div>
+              ${tvMiniBarChart(habItems, "No habits added yet.")}
+            </div>
+
+            <div class="card gtv-card">
+              <div class="gtv-head"><b>🍎 Nutrition &amp; Water</b><small>Pie · ${Math.round(kcalTot)} kcal · ${waterTot * 250} ml</small></div>
+              ${tvMacroPieSvg(carbs, prot, fat)}
+              ${tvMiniBarChart([{ label: "💧 Water", v: waterTot, text: `${waterTot}/${waterGoal}`, color: "#3794cb" }], "")}
+            </div>
+
+            <div class="card gtv-card">
+              <div class="gtv-head"><b>🔐 Safe Box Balance</b><small>Bar · Net ${mIn - mOut >= 0 ? "+" : "−"}${Math.round(Math.abs(mIn - mOut))}</small></div>
+              ${tvMiniBarChart(moneyBars, "No entries logged.")}
+            </div>
+          </div>
+        </div>
+      </div>`;
+  };
+
   const vGymTv = () => {
     const first = firstDay(),
       horizon = S.gym.challengeDays || 66,
@@ -1439,6 +1667,12 @@
           ${weekStrip()}
         </div>
 
+        <div class="g-seg" role="tablist" aria-label="TV Section">
+          <button class="${tvView === "overview" ? "on" : ""}" onclick="GTV.view('overview')">📈 Overview &amp; Pace</button>
+          <button class="${tvView === "summary" ? "on" : ""}" onclick="GTV.view('summary')">📋 Detail Summary</button>
+        </div>
+
+        ${tvView === "summary" ? vGymTvSummary() : `
         <div class="card gtv-card">
           <div class="gtv-head">
             <div>
@@ -1532,11 +1766,24 @@
         <div class="q-top" style="border-color:#8f6fe0"><div class=q-top-row><b style="font-family:inherit">✅ What you've done</b><small>Started ${first} · today ${td()}</small></div>
           <div class="g-sub" style="color:#e4d9ff;margin-top:5px"><b>Today</b> · done: ${doneToday.length ? doneToday.map(esc).join(", ") : "none yet"}${skippedToday.length ? ` · skipped: ${skippedToday.map(esc).join(", ")}` : ""}</div>
           <div class="g-sub" style="color:#e4d9ff"><b>Recent finishes</b> · ${recent.length ? recent.map((r) => `${esc(r.title)} (${r.d})`).join(" · ") : "none yet"}</div>
-          <div class="g-sub" style="color:#e4d9ff"><b>All logs</b> · ${st.questsDone} gym quests · ${st.tasks} room tasks · ${st.focus} focus sessions · ${st.gymDays} active days</div>
-        </div>`;
+          <div class="g-sub" style="color:#e4d9ff"><b>All logs</b> · ${st.questsDone} Move me quests · ${st.tasks} room tasks · ${st.focus} focus sessions · ${st.gymDays} active days</div>
+        </div>`}`;
   };
 
   window.GTV = {
+    view: (v) => {
+      tvView = v;
+      R();
+    },
+    sumScope: (s) => {
+      tvSumScope = s;
+      tvSumOff = 0;
+      R();
+    },
+    sumNav: (d) => {
+      tvSumOff = Math.min(0, tvSumOff + d);
+      R();
+    },
     range: (r) => {
       tvRange = r;
       tvOffset = 0;
@@ -1568,7 +1815,7 @@
     },
   };
 
-  /* ================= 7. WALK MACHINE ================= */
+  /* ================= 7. MOVE ME ================= */
   let wmTab = "todo"; // 'todo' | 'done' | 'skip'
   let activeQuestId = null; // null = list, id = workout detail
   let wmAdding = false;
@@ -1683,6 +1930,8 @@
                 const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
                 const st = attrStyle(q.attr);
                 const wk = weekInfo(q, d);
+                const moves = q.session?.moves || [];
+                const sliderStep = q.target <= 10 ? 0.5 : 1;
                 return `
                 <div class="q-card ${isDone ? "done" : ""} ${q.skippedDates?.[d] ? "skipped" : ""}" data-suit="${st.suit}" style="--qc:${st.color}" tabindex="0" role="button"
                      onclick="WM.open('${q.id}')" onkeydown="event.key=='Enter'&&WM.open('${q.id}')">
@@ -1690,8 +1939,29 @@
                           aria-label="${isDone ? "Undo" : "Complete"} ${esc(q.title)}">✓</button>
                   <div class="q-main">
                     <div class="q-title"><span class="q-suit" aria-hidden="true">${st.suit}</span><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span>${wk.daily ? "" : `<span class="q-wk ${wk.hit ? "hit" : ""}">${wk.n}/${wk.need} wk</span>`}</div>
-                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${esc(q.attr)}</span><span>${curVal}/${q.target} ${esc(q.unit)}</span><span>+${q.xp} XP</span></div>
-                    <div class="g-bar"><i style="width:${pct}%"></i></div>
+                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${esc(q.attr)}</span><span>+${q.xp} XP</span></div>
+                    ${
+                      q.target > 1
+                        ? `<div class="mm-slider-row" onclick="event.stopPropagation()">
+                            <input class="mm-slider" type="range" min="0" max="${q.target}" step="${sliderStep}" value="${curVal}"
+                                   aria-label="${esc(q.title)} progress slider"
+                                   oninput="WM.previewProgress('${q.id}', this.value, ${q.target}, '${esc(q.unit)}')"
+                                   onchange="WM.setProgress('${q.id}', this.value)">
+                            <span id="mm-val-${q.id}" class="mm-slider-val">${curVal}/${q.target} ${esc(q.unit)}</span>
+                          </div>`
+                        : ""
+                    }
+                    <div class="g-bar" style="margin-top:4px"><i id="mm-bar-${q.id}" style="width:${pct}%"></i></div>
+                    ${
+                      moves.length
+                        ? `<div class="mm-sublist" onclick="event.stopPropagation()">${moves
+                            .map((m) => {
+                              const md = moveDone(q, m.id, d);
+                              return `<div class="mm-subitem ${md ? "done" : ""}" role="checkbox" aria-checked="${md}" tabindex="0" onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))"><span class="mm-subbox">${md ? "✓" : ""}</span><span>${esc(m.name)}</span><small style="margin-left:auto;opacity:.75">${esc(m.sets)}</small></div>`;
+                            })
+                            .join("")}</div>`
+                        : ""
+                    }
                   </div>
                   <div class="q-acts" onclick="event.stopPropagation()">
                     <button class="q-ico" title="Edit quest" aria-label="Edit ${esc(q.title)}" onclick="WM.startEdit('${q.id}')">✎</button>
@@ -1712,10 +1982,12 @@
     const sess = q.session || { name: q.title, duration: "30 min", moves: [] };
     const moves = sess.moves || [];
     const mDone = moves.filter((m) => moveDone(q, m.id, d)).length;
-    const mPct = moves.length ? Math.round((mDone / moves.length) * 100) : 0;
+    const curVal = questCur(q, d);
+    const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
     const allTicked = moves.length > 0 && mDone === moves.length;
     const st = attrStyle(q.attr);
     const wk = weekInfo(q, d);
+    const sliderStep = q.target <= 10 ? 0.5 : 1;
 
     return `
       <div class="ws-top">
@@ -1732,20 +2004,31 @@
         <h3>${st.suit} ${esc(sess.name || q.title)}</h3>
         <div class="ws-pills">
           <span>⏱ ${esc(sess.duration)}</span>
-          <span>🎯 ${q.target} ${esc(q.unit)}</span>
+          <span>🎯 ${curVal}/${q.target} ${esc(q.unit)}</span>
           <span>🔥 ${streakOf(q, d)}d</span>
           ${wk.daily ? "" : `<span>🗓 ${wk.n}/${wk.need} this week</span>`}
           <span>${esc(q.attr)} · +${q.xp} XP</span>
         </div>
-        <div class="g-bar lt"><i style="width:${isDone ? 100 : mPct}%"></i></div>
-        <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} moves done`}</small>
+        ${
+          q.target > 1
+            ? `<div class="mm-slider-row" style="margin:6px 0">
+                <input class="mm-slider" type="range" min="0" max="${q.target}" step="${sliderStep}" value="${curVal}"
+                       aria-label="${esc(q.title)} progress slider"
+                       oninput="WM.previewProgress('${q.id}', this.value, ${q.target}, '${esc(q.unit)}')"
+                       onchange="WM.setProgress('${q.id}', this.value)">
+                <span id="mm-val-${q.id}" class="mm-slider-val" style="color:#fff8ff">${curVal}/${q.target} ${esc(q.unit)}</span>
+              </div>`
+            : ""
+        }
+        <div class="g-bar lt"><i id="mm-bar-${q.id}" style="width:${pct}%"></i></div>
+        <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} sub-quests done`}</small>
       </div>
 
       <button class="g-btn block ${isDone ? "" : allTicked ? "gold" : "pri"}" onclick="WM.toggle('${q.id}')">
-        ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete workout" : "▶ Complete workout (+XP)"}
+        ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete quest" : "▶ Complete quest (+XP)"}
       </button>
 
-      <div class="g-h">Moves</div>
+      <div class="g-h">Sub-quests</div>
       <div class="mv-list" style="margin-top:0">
         ${
           moves.length
@@ -1917,6 +2200,31 @@
       if (!list.length) delete q.moveLog[d];
       syncAll();
     },
+    previewProgress: (qid, val, target, unit) => {
+      const n = +val || 0;
+      const vEl = document.getElementById(`mm-val-${qid}`);
+      if (vEl) vEl.textContent = `${n}/${target} ${unit}`;
+      const bEl = document.getElementById(`mm-bar-${qid}`);
+      if (bEl) bEl.style.width = `${Math.min(100, Math.round((n / Math.max(1, target)) * 100))}%`;
+    },
+    setProgress: (qid, val) => {
+      const q = findQ(qid);
+      if (!q) return;
+      const d = td(),
+        num = Math.max(0, Math.min(q.target || 1, +val || 0));
+      q.progressDates = q.progressDates || {};
+      q.progressDates[d] = num;
+      const wasDone = !!q.doneDates?.[d];
+      if (num >= (q.target || 1) && !wasDone) {
+        WM.toggle(qid);
+        return;
+      }
+      if (num < (q.target || 1) && wasDone) {
+        WM.toggle(qid);
+        return;
+      }
+      syncAll();
+    },
     delMove: (qid, mid) => {
       const q = findQ(qid);
       if (!q?.session?.moves) return;
@@ -1959,7 +2267,7 @@
       S.gym.quests.unshift({
         id: id(), title: vals.title, freq: vals.freq, diff: vals.diff,
         target: vals.target, unit: vals.unit, attr: vals.attr, xp: vals.xp,
-        doneDates: {}, skippedDates: {}, moveLog: {},
+        doneDates: {}, skippedDates: {}, moveLog: {}, progressDates: {},
         session: { name: vals.title, duration: vals.duration, moves },
       });
       wmAdding = false;
@@ -1982,7 +2290,7 @@
   const prevOpen = A.open;
   const GYM_VIEWS = {
     gymtv: ["📺 Progress & Insight TV", vGymTv],
-    walk: ["🏃 Walk Machine · Quests", vWalk],
+    walk: ["🏃 Move me · Quests", vWalk],
   };
 
   A.open = (k) => {

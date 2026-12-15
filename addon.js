@@ -32,19 +32,19 @@ h1{color:#ffe38f;font-size:34px!important}
 h3{font-size:26px!important}h4{font-size:19px!important}details summary{font-size:16px!important}
 .fl{font-size:13.5px!important;font-weight:700}
 .tq-field-grid .fl,.fl-edit .fl{font-size:10.5px!important;font-weight:700}
-.sheet{border-radius:22px;border-color:#d8cdf1;box-shadow:0 16px 40px rgba(24,18,55,.24)}
+.sheet{border-radius:22px;border-color:#d8ccfa;box-shadow:0 18px 46px #0003}
 button{border-radius:999px}button.s{border-radius:12px}
-input,select,textarea{border-color:#c9b6ff}
-header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{background:#ffc94d}
-.card,.tc,.mc,.hc{border-color:#e4d9ff;border-radius:14px;box-shadow:none}.card,.tc:not(.tq-card),.mc,.hc{padding:10px}.card,.mc{border-width:1px}.tq-card{border-radius:14px;box-shadow:none}
-.ab{background:#f6f1ff;border-color:#c9b6ff}
+input,select,textarea{border-color:#d9cff6}
+header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{background:#ffc94d}
+.card,.tc,.mc,.hc{border-color:#e2daf7;border-radius:14px}.card,.tc:not(.tq-card),.mc,.hc{padding:10px}.card,.mc{border-width:1px}.tq-card{border-radius:14px}
+.ab{background:#faf5ff;border-color:#b3a5e0}
 .f text.lb{fill:#3a2f7a!important}
 .bar i,.chips button{background:#ffc94d}.chips button.on,button.on{background:var(--r);color:#fff;border-color:var(--r)}
 .rt{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rt .full{grid-column:1/-1}
-.rt-item{display:grid;gap:4px;padding:5px 0;border-bottom:1px solid #e4d9ff}
+.rt-item{display:grid;gap:4px;padding:5px 0;border-bottom:1px solid #ece4fb}
 .rt-head,.rt-line{display:grid;grid-template-columns:72px minmax(0,1fr) 20px auto;gap:8px;align-items:center;min-width:0}
 .rt-head{font-size:11px;color:#7a6a6f;padding:0 4px}
-.rt-line input[type=checkbox]{width:18px;height:18px;margin:0;padding:0}
+.rt-line input[type=checkbox]{width:18px;height:18px;margin:0;padding:0;cursor:pointer}
 .rt-line .rt-name{min-width:0;margin:0;line-height:1.3;overflow-wrap:anywhere}
 .rt-line input[type=time]{width:72px;min-width:0;margin:0;padding:2px 0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:13px}
 .rt-note-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;margin:3px 0 0 80px;font-size:12px;line-height:1.3;color:#7a6a6f}
@@ -56,8 +56,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
 .rt-add{margin-top:8px}
 .rt-add input{flex:1}
 .rt-add button{flex:none}
-.guide{border-color:#d8cdf1;box-shadow:0 4px 14px rgba(24,18,55,.18)}
-.guide-reminder{background:#fff8e6;color:#6b55b5}
+.guide-reminder{background:rgba(255,248,230,.85);color:#6b55b5}
 .rem-toggle{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-weight:700}
 @media(max-width:700px){.rt{grid-template-columns:1fr}}
 .pt{width:100%;border-collapse:collapse}.pt td,.pt th{border:1px solid var(--p);padding:4px 6px;text-align:left}
@@ -160,13 +159,26 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     S.since = S.since || td();
     S.lg = S.lg || { books: [], lessons: [] };
     S.rt = S.rt || {
-      m: mk(
-        "Wake up & make bed|Drink water|Skincare|Stretch 5 min|Plan the day",
-      ),
-      n: mk(
-        "Skincare|Tidy my desk|Write journal|Prepare tomorrow|Phone away, lights off",
-      ),
-      o: mk("Move my body|Eat real meals|Do focus sessions|Be kind to myself"),
+      m: [
+        ["Wake up & make bed", "07:00"],
+        ["Drink water", "07:10"],
+        ["Skincare", "07:20"],
+        ["Stretch 5 min", "07:35"],
+        ["Plan the day", "08:00"],
+      ].map(([t, time]) => ({ id: id(), t, time })),
+      n: [
+        ["Skincare", "21:00"],
+        ["Tidy my desk", "21:20"],
+        ["Write journal", "21:40"],
+        ["Prepare tomorrow", "22:00"],
+        ["Phone away, lights off", "22:30"],
+      ].map(([t, time]) => ({ id: id(), t, time })),
+      o: [
+        ["Move my body", "09:30"],
+        ["Eat real meals", "12:30"],
+        ["Do focus sessions", "15:00"],
+        ["Be kind to myself", "20:00"],
+      ].map(([t, time]) => ({ id: id(), t, time })),
     };
     S.pri =
       S.pri ||
@@ -217,6 +229,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       !!j &&
       (j.mood != null ||
         j.wx != null ||
+        (j.sleep != null && j.sleep !== "") ||
         (j.energy != null && j.energy !== "") ||
         (j.stress != null && j.stress !== "") ||
         (j.pain != null && j.pain !== "") ||
@@ -310,23 +323,64 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
     if (tp) tp.textContent = Math.round(p * 100) + "%";
   }
 
-  /* ================= ROUTINE VIEW ================= */
-  const rlist = (k, ti) =>
-    `<div class="card ${k == "o" ? "full" : ""}"><b>${ti}</b>` +
-    `<div class=rt-head><span>Time</span><span>Task</span><span>Tick</span><span></span></div>` +
-    S.rt[k]
-      .map(
-        (x) =>
-          `<div class=rt-item><div class=rt-line><input class=rt-time type=time lang=en-GB value="${esc(x.time || "")}" onchange="RT.time('${k}','${x.id}',this.value)" aria-label="Time for ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.6" : ""}">${esc(x.t)}</span><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div>${k == "o" ? `<details class=rt-note-editor><summary id=rs_${x.id}>${x.no ? "📝 Edit note" : "📝 Add note"}</summary><textarea rows=2 placeholder="Add a note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details><div id=rn_${x.id} class=rt-note-preview ${x.no ? "" : "hidden"}>${esc(x.no || "")}</div>` : ""}</div>`,
-      )
-      .join("") +
-    `<div class="row rt-add"><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`;
+  /* ================= ROUTINE TIMELINE (LOCAL CLOCK) ================= */
+  const parseTimeMin = (t) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || "").trim());
+    return m ? +m[1] * 60 + +m[2] : null;
+  };
+  const rtClockStates = (items, k) => {
+    const now = new Date(),
+      nowMin = now.getHours() * 60 + now.getMinutes();
+    const withMin = items.map((x, idx) => ({ x, idx, min: parseTimeMin(x.time) }));
+    const sorted = [...withMin].sort((a, b) => {
+      if (a.min != null && b.min != null) return a.min - b.min || a.idx - b.idx;
+      if (a.min != null) return -1;
+      if (b.min != null) return 1;
+      return a.idx - b.idx;
+    });
+    const timed = sorted.filter((entry) => entry.min != null);
+    const allTimedPassed = timed.length > 0 && nowMin > timed[timed.length - 1].min + 45;
+    const defWin = k === "m" ? [300, 720] : k === "n" ? [1080, 1440] : [480, 1290];
+    return sorted.map((entry, sIdx) => {
+      let state = "is-upcoming";
+      if (allTimedPassed) {
+        state = "is-passed";
+      } else if (entry.min != null) {
+        const nextTimed = sorted.slice(sIdx + 1).find((n) => n.min != null);
+        const startMin = entry.min - 20;
+        const endMin = nextTimed ? Math.min(nextTimed.min, entry.min + 75) : entry.min + 45;
+        if (nowMin >= startMin && nowMin < endMin) state = "is-now";
+        else if (nowMin >= endMin) state = "is-passed";
+        else state = "is-upcoming";
+      } else {
+        if (nowMin >= defWin[0] && nowMin < defWin[1]) state = "is-now";
+        else if (nowMin >= defWin[1]) state = "is-passed";
+        else state = "is-upcoming";
+      }
+      return { x: entry.x, state };
+    });
+  };
+  const rlist = (k, ti) => {
+    const entries = rtClockStates(S.rt[k] || [], k);
+    return (
+      `<div class="card ${k == "o" ? "full" : ""}"><b>${ti}</b>` +
+      `<div class=rt-head><span>Time</span><span>Task</span><span>Tick</span><span></span></div><div class="rt-timeline">` +
+      entries
+        .map(
+          ({ x, state }) =>
+            `<div class="rt-item rt-tl ${state}"><div class=rt-line><input class=rt-time type=time lang=en-GB value="${esc(x.time || "")}" onchange="RT.time('${k}','${x.id}',this.value)" aria-label="Time for ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.7" : ""}">${esc(x.t)}${state === "is-now" ? '<span class="rt-now-tag">● Now</span>' : ""}</span><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div>${k == "o" ? `<details class=rt-note-editor><summary id=rs_${x.id}>${x.no ? "📝 Edit note" : "📝 Add note"}</summary><textarea rows=2 placeholder="Add a note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details><div id=rn_${x.id} class=rt-note-preview ${x.no ? "" : "hidden"}>${esc(x.no || "")}</div>` : ""}</div>`,
+        )
+        .join("") +
+      `</div><div class="row rt-add"><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`
+    );
+  };
   const vMain = () => {
     const p = prog(),
       all = [...S.rt.m, ...S.rt.n, ...S.rt.o, ...bItems()],
-      dn = all.filter((x) => rtOn(x.id)).length;
+      dn = all.filter((x) => rtOn(x.id)).length,
+      nowStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     return (
-      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><small>Ticks reset every day. Finishing all of Morning or Night ticks that habit automatically. Branches (tabs above) count toward growth too unless you switch that off in the branch.</small><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}</div>`
+      `<div class=sum><span>Tree growth<br><b>${Math.round(p * 100)}%</b></span><span>Routine done<br><b>${dn}/${all.length}</b></span></div><div class=bar><i style="width:${p * 100}%"></i></div><div class="rt-clock-bar"><span>🕒 Local clock <b>${esc(nowStr)}</b> · Synced timeline</span><small>Past items fade gently — still tickable anytime</small></div><div class=rt style="margin-top:8px">${rlist("m", "🌅 Morning routine")}${rlist("n", "🌙 Night routine")}${rlist("o", "🌸 Overall routine")}</div>`
     );
   };
 
@@ -478,6 +532,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       if (item) {
         item.time = time;
         save();
+        R();
       }
     },
     note: (k, i, note) => {
@@ -747,6 +802,68 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       svg: `<svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, "#e5962c", false)}${poly(pmPts, "#7d63d8", true)}</svg>`,
     };
   };
+  const SLEEP_Q = [
+    { lbl: "Poor", range: [0, 3], color: "#e06b82", a0: Math.PI, a1: (3 * Math.PI) / 4, mid: 1.5, preset: 2.5 },
+    { lbl: "Fair", range: [3, 6], color: "#e6a645", a0: (3 * Math.PI) / 4, a1: Math.PI / 2, mid: 4.5, preset: 5 },
+    { lbl: "Good", range: [6, 9], color: "#5aa882", a0: Math.PI / 2, a1: Math.PI / 4, mid: 7.5, preset: 7.5 },
+    { lbl: "Well done", range: [9, 12], color: "#6e7de6", a0: Math.PI / 4, a1: 0, mid: 10.5, preset: 9.5 },
+  ];
+  const sleepQuality = (h) => {
+    if (h == null || h === "") return null;
+    const n = +h;
+    if (n <= 3) return SLEEP_Q[0];
+    if (n <= 6) return SLEEP_Q[1];
+    if (n <= 9) return SLEEP_Q[2];
+    return SLEEP_Q[3];
+  };
+  const jSleepGauge = (j) => {
+    const val = j.sleep != null && j.sleep !== "" ? Math.max(0, Math.min(12, +j.sleep)) : null,
+      q = sleepQuality(val),
+      cx = 140,
+      cy = 132,
+      R = 84,
+      ptAt = (rad, radius = R) => [cx + radius * Math.cos(rad), cy - radius * Math.sin(rad)];
+    const arcs = SLEEP_Q.map((seg) => {
+      const [x0, y0] = ptAt(seg.a0),
+        [x1, y1] = ptAt(seg.a1),
+        active = q && q.lbl === seg.lbl;
+      const midA = (seg.a0 + seg.a1) / 2,
+        [lx, ly] = ptAt(midA, R + 27);
+      return `<path class="slp-arc-seg" d="M${x0.toFixed(1)},${y0.toFixed(1)} A${R},${R} 0 0 1 ${x1.toFixed(1)},${y1.toFixed(1)}" fill="none" stroke="${seg.color}" stroke-width="${active ? 22 : 17}" stroke-linecap="butt" opacity="${q && !active ? 0.38 : 0.92}" onclick="event.stopPropagation();JN.sleepSet(${seg.preset})"/>
+        <text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="${active ? "800" : "700"}" fill="${active ? seg.color : "#6a5c7a"}" style="cursor:pointer" onclick="event.stopPropagation();JN.sleepSet(${seg.preset})">${seg.lbl}</text>`;
+    }).join("");
+    const ticks = [0, 3, 6, 9, 12].map((h) => {
+      const a = Math.PI - (h / 12) * Math.PI,
+        [tx, ty] = ptAt(a, R - 18),
+        [bx0, by0] = ptAt(a, R - 10),
+        [bx1, by1] = ptAt(a, R + 10);
+      return `<line x1="${bx0.toFixed(1)}" y1="${by0.toFixed(1)}" x2="${bx1.toFixed(1)}" y2="${by1.toFixed(1)}" stroke="rgba(255,255,255,0.85)" stroke-width="1.6"/>
+        <text x="${tx.toFixed(1)}" y="${(ty + 3).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#847594">${h}h</text>`;
+    }).join("");
+    const shownVal = val ?? 0,
+      theta = Math.PI - (shownVal / 12) * Math.PI,
+      [kx, ky] = ptAt(theta, R),
+      [nx, ny] = ptAt(theta, R - 14);
+    return `<div class="q-card" style="--qc:${q ? q.color : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
+      <div class="q-title">🌙 Sleep Hours <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Tap arc to log"}</span></div>
+      <div class="slp-wrap">
+        <svg id="slp-gauge" class="slp-svg" viewBox="0 0 280 154" role="slider" aria-label="Sleep hours" aria-valuemin="0" aria-valuemax="12" aria-valuenow="${val ?? 0}"
+             onpointerdown="JN.sleepPtr(event)" onpointermove="if(event.buttons===1)JN.sleepPtr(event)">
+          ${arcs}
+          ${ticks}
+          ${val != null ? `<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${q.color}" stroke-width="3" stroke-linecap="round"/><circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="7.5" fill="#fff" stroke="${q.color}" stroke-width="3"/>` : ""}
+          <circle cx="${cx}" cy="${cy}" r="5.5" fill="#fff" stroke="#8f6fe0" stroke-width="2.5"/>
+          <text id="slp-readout" x="${cx}" y="${cy - 18}" text-anchor="middle" font-size="22" font-weight="800" fill="#2f2a5a" style="font-variant-numeric:tabular-nums">${val != null ? `${val}h` : "—"}</text>
+          <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${q ? q.color : "#847594"}">${q ? q.lbl : "Drag or tap arc"}</text>
+        </svg>
+        <div class="slp-ctrl">
+          <button type="button" class="g-btn sm" onclick="JN.sleepStep(-0.5)">−0.5h</button>
+          <div class="slp-qchips">${SLEEP_Q.map((seg) => `<button type="button" class="g-btn sm ${q && q.lbl === seg.lbl ? "pri" : ""}" onclick="JN.sleepSet(${seg.preset})">${seg.lbl}</button>`).join("")}</div>
+          <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
+        </div>
+      </div>
+    </div>`;
+  };
   const vJrnWeekGraph = (d) => {
     const days = jWeekDays(d),
       en = jLineSvg(days, d, "energy", 1, 4, [[1, "Lo"], [2, "St"], [3, "Gd"], [4, "Hi"]], (v) => ENERGY_LBL[v] || v),
@@ -764,6 +881,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button></div></div>` +
       `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
       `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
+      jSleepGauge(j) +
       (jt == "am"
         ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
           jCheckCard(jd, "am", feels) +
@@ -802,6 +920,32 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffc94d}.lv i{ba
       if (slot === "am") j[k] = x;
       save();
       R();
+    },
+    sleepSet: (h) => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      const vNum = Math.max(0, Math.min(12, Math.round(+h * 2) / 2));
+      j.sleep = vNum;
+      save();
+      R();
+    },
+    sleepStep: (dh) => {
+      const cur = (S.jr[jd] || {}).sleep;
+      const base = cur != null && cur !== "" ? +cur : 7;
+      JN.sleepSet(base + dh);
+    },
+    sleepPtr: (e) => {
+      const svg = document.getElementById("slp-gauge");
+      if (!svg) return;
+      const r = svg.getBoundingClientRect();
+      const sx = ((e.clientX - r.left) / r.width) * 280;
+      const sy = ((e.clientY - r.top) / r.height) * 154;
+      const dx = sx - 140;
+      const dy = 132 - sy;
+      if (dy < -18) return;
+      let a = Math.atan2(Math.max(0, dy), dx);
+      a = Math.max(0, Math.min(Math.PI, a));
+      const hrs = Math.round(((Math.PI - a) / Math.PI) * 12 * 2) / 2;
+      JN.sleepSet(hrs);
     },
     feel: (tag) => {
       const j = (S.jr[jd] = S.jr[jd] || {});

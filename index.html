@@ -33,21 +33,20 @@
         ><button id="statsbtn" onclick="A.open('stats')" aria-label="Your stats">
           📊
         </button>
-        <button id="guidebtn" onclick="A.open('guide')" aria-label="Guidance">
-          🧭
-        </button>
+        <button id="guidebtn" onclick="A.openGuidePop()" aria-label="Daily suggestion">?</button>
         <button id="gear" onclick="A.open('set')" aria-label="Settings">
           ⚙
         </button>
       </div>
     </header>
-    <section
+    <div
       id="guide"
-      class="guide"
-      aria-label="A gentle daily suggestion"
-      aria-live="polite"
+      class="guide-pop-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Daily suggestion"
       hidden
-    ></section>
+    ></div>
     <svg id="sv" viewBox="0 0 400 600" aria-label="Cozy room: tap furniture">
       <style>
         .f text.lb {
