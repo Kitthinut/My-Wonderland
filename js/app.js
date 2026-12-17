@@ -1010,9 +1010,9 @@
         )
           return;
         try {
-          new Notification("♥ My Wonderland · Check-in", {
+          new Notification("My Wonderland · Check-in", {
             body: "Your scheduled time to check in is here.",
-            icon: "icon/icon-192.png",
+            icon: "icon/icon-192.png?v=18",
             tag: "wl-check-in",
           });
         } catch (error) {
@@ -3947,9 +3947,9 @@
         )
           return;
         try {
-          new Notification("♥ My Wonderland · Timer", {
+          new Notification("My Wonderland · Timer", {
             body,
-            icon: "icon-192.png",
+            icon: "icon/icon-192.png?v=18",
             tag: "wl-timer",
           });
         } catch {}
@@ -4235,7 +4235,10 @@
         return b;
       };
       let acct = "";
-      const AV = () => (S.prof.img ? `<img src="${S.prof.img}" alt="">` : "♥"),
+      const AV = () =>
+          S.prof.img
+            ? `<img src="${S.prof.img}" alt="">`
+            : `<img src="icon/icon-192.png?v=18" alt="">`,
         ios =
           /iPad|iPhone|iPod/.test(navigator.userAgent) ||
           (navigator.platform == "MacIntel" && navigator.maxTouchPoints > 1),
@@ -4245,7 +4248,7 @@
       const vSet = () => {
         const loc = ensureWeatherLoc(),
           z = zodiacFromDate(S.prof.birthday);
-        return `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+        return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}<label style="display:block;margin-top:8px"><small class="g-sub">Optional hosted AI server URL (only needed if opening on static GitHub Pages &amp; you host your own backend)</small><input id="set-apibase" placeholder="Leave empty on main app (e.g. https://your-server.run.app)" value="${esc(S.briefApiBase || "")}" onchange="A.briefApiSave(this.value)"></label></div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
@@ -4259,7 +4262,7 @@
       };
       function badge() {
         $("#lv").innerHTML =
-          `<span class=av>${AV()}</span>${esc(S.prof.name || "")} Lv ${1 + Math.floor(S.xp / 100)}<i style="width:${S.xp % 100}%"></i>`;
+          `<span class="av${S.prof.img ? "" : " raw"}">${AV()}</span>${esc(S.prof.name || "")} Lv ${1 + Math.floor(S.xp / 100)}<i style="width:${S.xp % 100}%"></i>`;
       }
       let dip,
         arr = 0,
@@ -4464,6 +4467,7 @@
       // ---------- Daily Brief (00:00-12:00 / 12:01-23:59), Weather & PM2.5, Discipline & Reread Space
       let briefTab = "brief",
         briefLocOpen = false,
+        briefOutlookOpen = false,
         briefLoading = false,
         briefStatusErr = "";
       const defaultBriefTab = () => {
@@ -4851,8 +4855,11 @@
             </div>
             <div class="br-panel">
               <h4>✨ Daily Horoscope ${z ? `· ${esc(z.label)}` : ""}</h4>
-              <p class="br-prose">${esc(d.horoscope || "Set your birthday to unlock your daily horoscope.")}</p>
-              ${!S.prof?.birthday ? `<div class="row" style="margin:6px 0"><input type="date" aria-label="Birthday" onchange="A.pbday(this.value)"></div>` : ""}
+              <div class="br-bday-row">
+                <label>🎂 Birthday <input type="date" aria-label="Birthday" value="${esc(S.prof?.birthday || "")}" onchange="A.pbday(this.value)"></label>
+                ${S.prof?.birthday ? `<button type="button" class="s" onclick="A.pbday('')" aria-label="Clear birthday">✕</button>` : ""}
+              </div>
+              <p class="br-prose">${esc(d.horoscope || "Set your birthday above to unlock your daily horoscope.")}</p>
               ${(d.morningSteps || []).length ? `<h4 style="margin-top:12px">🎯 Priorities</h4><ol class="br-steps">${d.morningSteps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
             </div>
           </div>`;
@@ -4876,18 +4883,29 @@
               ${(entry?.sources || []).length ? `<div class="br-sources"><span>Sources:</span> ${entry.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join(" · ")}</div>` : ""}
             </div>
           </div>
-          <details class="br-prev-details" ontoggle="if(this.open)A.briefSyncMorning()">
-            <summary>🌤 Weather &amp; Horoscope Outlook ${z ? `· ${esc(z.label)}` : ""}</summary>
+          <div class="br-prev-details">
+            <button type="button" class="br-prev-toggle" onclick="A.briefToggleOutlook()" aria-expanded="${briefOutlookOpen ? "true" : "false"}">
+              <span>🌤 Weather &amp; Horoscope Outlook ${z ? `· ${esc(z.label)}` : ""}</span>
+              <span>${briefOutlookOpen ? "▲" : "▼"}</span>
+            </button>
             ${
-              md
+              briefOutlookOpen
                 ? `<div class="br-prev-body">
-                    <p class="br-prose">${esc(md.overview || "")}</p>
-                    <p class="br-prose" style="margin-top:6px"><b>☔ &amp; 💨:</b> ${esc(md.umbrellaAdvice || "")} ${esc(md.pm25Advice || "")}</p>
-                    <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>
+                    <div class="br-bday-row">
+                      <label>🎂 Birthday <input type="date" aria-label="Birthday" value="${esc(S.prof?.birthday || "")}" onchange="A.pbday(this.value)"></label>
+                      ${S.prof?.birthday ? `<button type="button" class="s" onclick="A.pbday('')" aria-label="Clear birthday">✕</button>` : ""}
+                    </div>
+                    ${
+                      md
+                        ? `<p class="br-prose">${esc(md.overview || "")}</p>
+                           <p class="br-prose" style="margin-top:6px"><b>☔ &amp; 💨:</b> ${esc(md.umbrellaAdvice || "")} ${esc(md.pm25Advice || "")}</p>
+                           <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>`
+                        : `<small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Syncing today's weather & horoscope outlook…"}</small>`
+                    }
                   </div>`
-                : `<div class="br-prev-body"><small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Opening to sync today's weather & horoscope outlook…"}</small></div>`
+                : ""
             }
-          </details>`;
+          </div>`;
         } else {
           const d = entry?.data || {},
             st = ctx.stats7d || {},
@@ -7375,7 +7393,7 @@
           if (S.dailyBriefs?.[today]?.morning) delete S.dailyBriefs[today].morning;
           save();
           R();
-          if (curF === vBrief && activeBriefSection() === "morning") {
+          if (curF === vBrief) {
             fetchBriefSection("morning", true);
           }
         },
@@ -7397,9 +7415,11 @@
         briefRefresh: () => {
           fetchBriefSection(activeBriefSection(), true);
         },
-        briefSyncMorning: () => {
+        briefToggleOutlook: () => {
+          briefOutlookOpen = !briefOutlookOpen;
+          R();
           const today = td();
-          if (!S.dailyBriefs?.[today]?.morning?.data && !briefLoading) {
+          if (briefOutlookOpen && !S.dailyBriefs?.[today]?.morning?.data && !briefLoading) {
             fetchBriefSection("morning", false);
           }
         },
