@@ -816,6 +816,82 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     if (n <= 9) return SLEEP_Q[2];
     return SLEEP_Q[3];
   };
+  const nowHHMM = () => {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const parseHHMM = (s) => {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(s || "").trim());
+    return m ? +m[1] * 60 + +m[2] : null;
+  };
+  const calcSleepHrs = (bedTime, wakeTime) => {
+    const b = parseHHMM(bedTime),
+      w = parseHHMM(wakeTime);
+    if (b == null || w == null) return null;
+    const mins = (w - b + 1440) % 1440;
+    if (mins < 15) return null;
+    return Math.max(0.5, Math.min(12, Math.round((mins / 60) * 2) / 2));
+  };
+  const jSleepWeekChart = (days, activeDay) => {
+    const W = 280,
+      H = 92,
+      padL = 24,
+      padR = 8,
+      padT = 10,
+      padB = 22,
+      iw = W - padL - padR,
+      ih = H - padT - padB,
+      colW = iw / days.length,
+      barW = Math.min(20, colW * 0.56),
+      yAt = (h) => padT + ih - (Math.max(0, Math.min(12, h)) / 12) * ih;
+    const grid = [0, 4, 8, 12]
+      .map((h) => {
+        const y = yAt(h).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#f2ecf9" stroke-width="1"/><text x="${padL - 4}" y="${(+y + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${h}h</text>`;
+      })
+      .join("");
+    const bars = days
+      .map((d, i) => {
+        const jr = (S.jr || {})[d] || {},
+          hrs = jr.sleep != null && jr.sleep !== "" ? Math.max(0, Math.min(12, +jr.sleep)) : null,
+          q = sleepQuality(hrs),
+          cx = padL + i * colW + colW / 2,
+          x = cx - barW / 2,
+          wday = new Date(d + "T12:00:00").toLocaleString("en", { weekday: "narrow" }),
+          on = d === activeDay;
+        const bar =
+          hrs != null
+            ? `<rect x="${x.toFixed(1)}" y="${yAt(hrs).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(3, padT + ih - yAt(hrs)).toFixed(1)}" rx="4" fill="${q ? q.color : "#6e7de6"}" opacity="${on ? "1" : "0.78"}"><title>${d}: ${hrs}h${jr.wakeTime ? ` · Up ${jr.wakeTime}` : ""}${jr.bedTime ? ` · Bed ${jr.bedTime}` : ""}</title></rect>
+               <text x="${cx.toFixed(1)}" y="${Math.max(9, yAt(hrs) - 3).toFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#4f4276">${hrs}</text>`
+            : `<rect x="${x.toFixed(1)}" y="${(padT + ih - 4).toFixed(1)}" width="${barW.toFixed(1)}" height="4" rx="2" fill="rgba(168,144,232,0.18)"/>`;
+        const lbl = `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" font-weight="${on ? "800" : "600"}" fill="${on ? "#8f6fe0" : "#9b8ea6"}">${wday}</text>`;
+        return bar + lbl;
+      })
+      .join("");
+    const loggedDays = days.filter((d) => {
+      const r = (S.jr || {})[d];
+      return r && ((r.sleep != null && r.sleep !== "") || r.wakeTime || r.bedTime);
+    });
+    const hrsArr = loggedDays
+      .map((d) => (S.jr || {})[d]?.sleep)
+      .filter((x) => x != null && x !== "")
+      .map(Number);
+    const avgH = hrsArr.length ? (hrsArr.reduce((a, b) => a + b, 0) / hrsArr.length).toFixed(1) + "h avg" : "Blank days carry no penalty";
+    const timeChips = days
+      .map((d) => {
+        const r = (S.jr || {})[d] || {},
+          wday = new Date(d + "T12:00:00").toLocaleString("en", { weekday: "short" });
+        if (!r.wakeTime && !r.bedTime && (r.sleep == null || r.sleep === "")) return "";
+        return `<span class="slp-wchip${d === activeDay ? " on" : ""}"><b>${wday}</b>${r.wakeTime ? ` ☀️${esc(r.wakeTime)}` : ""}${r.bedTime ? ` 🌙${esc(r.bedTime)}` : ""}</span>`;
+      })
+      .filter(Boolean)
+      .join("");
+    return `<div class="slp-week">
+      <div class="slp-week-head"><b>📊 Weekly Wake &amp; Sleep</b><small>${esc(avgH)}</small></div>
+      <svg viewBox="0 0 ${W} ${H}" class="slp-week-svg" role="img" aria-label="Weekly sleep hours chart">${grid}${bars}</svg>
+      ${timeChips ? `<div class="slp-wchips">${timeChips}</div>` : ""}
+    </div>`;
+  };
   const jSleepGauge = (j) => {
     const val = j.sleep != null && j.sleep !== "" ? Math.max(0, Math.min(12, +j.sleep)) : null,
       q = sleepQuality(val),
@@ -844,8 +920,18 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       theta = Math.PI - (shownVal / 12) * Math.PI,
       [kx, ky] = ptAt(theta, R),
       [nx, ny] = ptAt(theta, R - 14);
+    const weekDays = jWeekDays(jd);
     return `<div class="q-card" style="--qc:${q ? q.color : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
-      <div class="q-title">🌙 Sleep Hours <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Tap arc to log"}</span></div>
+      <div class="q-title">🌙 Wake &amp; Sleep Log <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Tap arc or log time"}</span></div>
+      <div class="slp-wake-bar">
+        <button type="button" class="g-btn sm slp-btn-up" onclick="JN.markUp()">☀️ I'm up${j.wakeTime ? ` · ${esc(j.wakeTime)}` : ""}</button>
+        <button type="button" class="g-btn sm slp-btn-bed" onclick="JN.markBed()">🌙 Going to bed${j.bedTime ? ` · ${esc(j.bedTime)}` : ""}</button>
+      </div>
+      <div class="slp-time-inputs">
+        <label><span>Wake time</span><input type="time" value="${esc(j.wakeTime || "")}" onchange="JN.setSleepTime('wakeTime',this.value)"></label>
+        <label><span>Bedtime</span><input type="time" value="${esc(j.bedTime || "")}" onchange="JN.setSleepTime('bedTime',this.value)"></label>
+        ${j.wakeTime || j.bedTime ? `<button type="button" class="s" onclick="JN.clearSleepTimes()" title="Clear recorded times">Clear</button>` : ""}
+      </div>
       <div class="slp-wrap">
         <svg id="slp-gauge" class="slp-svg" viewBox="0 0 280 154" role="slider" aria-label="Sleep hours" aria-valuemin="0" aria-valuemax="12" aria-valuenow="${val ?? 0}"
              onpointerdown="JN.sleepPtr(event)" onpointermove="if(event.buttons===1)JN.sleepPtr(event)">
@@ -862,6 +948,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
           <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
         </div>
       </div>
+      ${jSleepWeekChart(weekDays, jd)}
     </div>`;
   };
   const vJrnWeekGraph = (d) => {
@@ -946,6 +1033,63 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       a = Math.max(0, Math.min(Math.PI, a));
       const hrs = Math.round(((Math.PI - a) / Math.PI) * 12 * 2) / 2;
       JN.sleepSet(hrs);
+    },
+    markUp: () => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j.wakeTime = nowHHMM();
+      const prevBed = (S.jr[dayoff(jd, -1)] || {}).bedTime;
+      const sameDayBed = j.bedTime && parseHHMM(j.bedTime) < parseHHMM(j.wakeTime) ? j.bedTime : "";
+      const bed = sameDayBed || prevBed;
+      if (bed) {
+        const hrs = calcSleepHrs(bed, j.wakeTime);
+        if (hrs != null) j.sleep = hrs;
+      }
+      save();
+      R();
+    },
+    markBed: () => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j.bedTime = nowHHMM();
+      const nextDay = dayoff(jd, 1);
+      const nextJ = (S.jr || {})[nextDay];
+      if (nextJ && nextJ.wakeTime && (nextJ.sleep == null || nextJ.sleep === "")) {
+        const hrs = calcSleepHrs(j.bedTime, nextJ.wakeTime);
+        if (hrs != null) nextJ.sleep = hrs;
+      }
+      save();
+      R();
+    },
+    setSleepTime: (field, val) => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j[field] = val || "";
+      if (field === "wakeTime" && j.wakeTime) {
+        const prevBed = (S.jr[dayoff(jd, -1)] || {}).bedTime;
+        const sameDayBed = j.bedTime && parseHHMM(j.bedTime) < parseHHMM(j.wakeTime) ? j.bedTime : "";
+        const bed = sameDayBed || prevBed;
+        if (bed) {
+          const hrs = calcSleepHrs(bed, j.wakeTime);
+          if (hrs != null) j.sleep = hrs;
+        }
+      } else if (field === "bedTime" && j.bedTime) {
+        const nextDay = dayoff(jd, 1);
+        const nextJ = (S.jr || {})[nextDay];
+        if (nextJ && nextJ.wakeTime) {
+          const hrs = calcSleepHrs(j.bedTime, nextJ.wakeTime);
+          if (hrs != null) nextJ.sleep = hrs;
+        } else if (j.wakeTime && parseHHMM(j.bedTime) < parseHHMM(j.wakeTime)) {
+          const hrs = calcSleepHrs(j.bedTime, j.wakeTime);
+          if (hrs != null) j.sleep = hrs;
+        }
+      }
+      save();
+      R();
+    },
+    clearSleepTimes: () => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      delete j.wakeTime;
+      delete j.bedTime;
+      save();
+      R();
     },
     feel: (tag) => {
       const j = (S.jr[jd] = S.jr[jd] || {});

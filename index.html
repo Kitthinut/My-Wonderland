@@ -31,6 +31,8 @@
       <h1>♥ My Wonderland</h1>
       <div class="hb">
         <span id="lv" class="lv" onclick="A.open('set')"></span
+        ><button id="briefbtn" onclick="A.open('brief')" aria-label="Daily brief">✨ Brief</button
+        ><button id="dumpbtn" onclick="A.openDump()" aria-label="Mind dump">💭 Dump</button
         ><button id="statsbtn" onclick="A.open('stats')" aria-label="Your stats">
           📊
         </button>
@@ -40,12 +42,20 @@
         </button>
       </div>
     </header>
+    <div id="one-thing-slot" class="ot-wrap"></div>
     <div
       id="guide"
       class="guide-pop-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label="Daily suggestion"
+      hidden
+    ></div>
+    <div
+      id="quick-pop"
+      class="guide-pop-backdrop"
+      role="dialog"
+      aria-modal="true"
       hidden
     ></div>
     <svg id="sv" viewBox="0 0 400 600" aria-label="Cozy room: tap furniture">
@@ -158,7 +168,7 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        const JS_V = "16";
+        const JS_V = "20";
         for (const src of [
           `js/app.js?v=${JS_V}`,
           `addon.js?v=${JS_V}`,

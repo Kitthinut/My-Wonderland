@@ -66,7 +66,11 @@
         tdn: {},
         detBudget: { date: "", items: [] },
         water: {},
-        prof: { name: "", img: "" },
+        prof: { name: "", img: "", birthday: "" },
+        weatherLoc: { name: "Bangkok", lat: 13.7563, lon: 100.5018, useGps: false },
+        briefApiBase: "",
+        dailyBriefs: {},
+        rereadNotes: [],
         bud: {},
         goals: { k: 2000, p: 100, c: 250, f: 65, w: 8 },
         tv: [],
@@ -85,6 +89,18 @@
         manifestations: [],
         wishCart: [],
         wishWage: { daily: 300, food: 150, transport: 60 },
+        notesList: [],
+        oneThing: {
+          date: "",
+          mode: "auto",
+          refId: "",
+          customText: "",
+          done: false,
+          skipIdx: 0,
+          doneTitle: "",
+        },
+        lastVisitDate: "",
+        weeklyRecapSeenWeek: "",
         statFix: null,
         period: { cycles: [], len: 28, plen: 5, daily: {} },
         presets: [],
@@ -108,10 +124,80 @@
           !!S.visionBoardsPending || Array.isArray(S.visionPics),
         syncMsg = "";
       const ensureHomePreferences = () => {
+        S.prof = { ...D.prof, ...(S.prof || {}) };
+        S.weatherLoc = { ...D.weatherLoc, ...(S.weatherLoc || {}) };
+        S.briefApiBase = String(S.briefApiBase || "").trim();
+        if (!S.dailyBriefs || typeof S.dailyBriefs !== "object") S.dailyBriefs = {};
+        if (!Array.isArray(S.rereadNotes)) S.rereadNotes = [];
+        else if (S.rereadNotes === D.rereadNotes) S.rereadNotes = [];
         S.guide = { ...D.guide, ...(S.guide || {}) };
         S.reminder = { ...D.reminder, ...(S.reminder || {}) };
+        if (!Array.isArray(S.notesList)) S.notesList = [];
+        else if (S.notesList === D.notesList) S.notesList = [];
+        if (!S.oneThing || typeof S.oneThing !== "object")
+          S.oneThing = { ...D.oneThing };
+        else S.oneThing = { ...D.oneThing, ...S.oneThing };
       };
       ensureHomePreferences();
+      const ensureNotesList = () => {
+        if (!Array.isArray(S.notesList)) S.notesList = [];
+        else if (S.notesList === D.notesList) S.notesList = [];
+        return S.notesList;
+      };
+      const ensureWeatherLoc = () => {
+        if (!S.weatherLoc || typeof S.weatherLoc !== "object")
+          S.weatherLoc = { ...D.weatherLoc };
+        return S.weatherLoc;
+      };
+      const ensureRereadNotes = () => {
+        if (!Array.isArray(S.rereadNotes)) S.rereadNotes = [];
+        else if (S.rereadNotes === D.rereadNotes) S.rereadNotes = [];
+        return S.rereadNotes;
+      };
+      const zodiacFromDate = (dStr) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dStr || ""))) return null;
+        const m = +dStr.slice(5, 7),
+          d = +dStr.slice(8, 10),
+          signs = [
+            ["Capricorn", "♑", [1, 19]],
+            ["Aquarius", "♒", [2, 18]],
+            ["Pisces", "♓", [3, 20]],
+            ["Aries", "♈", [4, 19]],
+            ["Taurus", "♉", [5, 20]],
+            ["Gemini", "♊", [6, 20]],
+            ["Cancer", "♋", [7, 22]],
+            ["Leo", "♌", [8, 22]],
+            ["Virgo", "♍", [9, 22]],
+            ["Libra", "♎", [10, 22]],
+            ["Scorpio", "♏", [11, 21]],
+            ["Sagittarius", "♐", [12, 21]],
+            ["Capricorn", "♑", [12, 31]],
+          ];
+        const found = signs.find(([_, __, [sm, sd]]) => m < sm || (m === sm && d <= sd));
+        return found ? { name: found[0], icon: found[1], label: `${found[1]} ${found[0]}` } : null;
+      };
+      const ensureOneThing = () => {
+        const today = td();
+        if (!S.oneThing || typeof S.oneThing !== "object")
+          S.oneThing = { ...D.oneThing, date: today };
+        if (S.oneThing.date !== today) {
+          S.oneThing = {
+            date: today,
+            mode: "auto",
+            refId: "",
+            customText: "",
+            done: false,
+            skipIdx: 0,
+            doneTitle: "",
+          };
+        }
+        return S.oneThing;
+      };
+      const weekStartOf = (dStr = td()) => {
+        const d = new Date(dStr + "T12:00:00");
+        d.setDate(d.getDate() - d.getDay());
+        return td(d);
+      };
       const trimHistory =
         (S.doneTasks || []).length > 50 ||
         (S.claimedRewards || []).length > 50;
@@ -389,6 +475,12 @@
           collectDict(S.plan, "plan");
           collectDict(S.mj, "mj");
           collectDict(S.brainDump?.days, "brainDump.days");
+          if (S.dailyBriefs && typeof S.dailyBriefs === "object") {
+            const cut = ago(7);
+            Object.keys(S.dailyBriefs).forEach((k) => {
+              if (k < cut) delete S.dailyBriefs[k];
+            });
+          }
           collectArr(S.food, "food", (x) => x.d);
           collectArr(S.money, "money", (x) => x.d);
           collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate, 50);
@@ -419,152 +511,150 @@
         const h = new Date().getHours();
         return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
       };
-      const guideSuggestion = () => {
+      const guideSuggestionsList = () => {
         const today = td(),
           soon = dayoff(today, 2),
-          hour = new Date().getHours();
+          hour = new Date().getHours(),
+          out = [];
 
-        // 1. Priority 1: Unfinished tasks due today or nearly due (overdue -> today -> next 2 days)
+        // 1. Due or planned tasks (top 3 gentle picks)
         const dueTasks = (S.tasks || [])
           .filter((task) => {
             const d = task.pl || task.dl;
             return d && d <= soon;
           })
           .sort((a, b) => (a.pl || a.dl || "9").localeCompare(b.pl || b.dl || "9"));
-        if (dueTasks.length) {
-          const top = dueTasks[0],
-            due = top.pl || top.dl,
-            tag = due < today ? "Overdue task" : due === today ? "Due today" : `Due ${due.slice(5)}`;
-          return {
+        dueTasks.slice(0, 2).forEach((top) => {
+          const due = top.pl || top.dl,
+            tag = due === today ? "Due today" : due < today ? "Waiting for you" : `Due ${due.slice(5)}`;
+          out.push({
             place: "💻 Desk",
-            kicker: `Priority · ${tag}`,
-            title: top.n || "Unfinished task",
-            detail: dueTasks.length > 1
-              ? `You have ${dueTasks.length} unfinished tasks due soon. Knock out this first one.`
-              : "This task is waiting on your desk today.",
+            kicker: tag,
+            title: top.n || "Open task",
+            detail: "Just start with this one small step — no need to finish everything at once.",
             action: "task",
             actionLabel: "Open Desk",
-          };
-        }
+          });
+        });
 
-        // 2. Priority 2: Food tracker logged today or not
-        const mealsToday = (S.food || []).filter((x) => x.d === today);
-        if (!mealsToday.length) {
-          return {
+        // 2. Food / water check
+        const mealsToday = (S.food || []).filter((x) => x.d === today),
+          waterToday = (S.water || {})[today] || 0;
+        if (!mealsToday.length || waterToday < 2) {
+          out.push({
             place: "🍎 Fridge",
-            kicker: "Priority · Food Tracker",
-            title: "Log your first meal today",
-            detail: "Nothing entered in your food tracker today yet — add a meal or check your water glass.",
+            kicker: "Nourishment",
+            title: !mealsToday.length ? "Log a meal or snack today" : "Have a glass of water",
+            detail: "Fueling up gently keeps your energy steady.",
             action: "food",
             actionLabel: "Open Fridge",
-          };
+          });
         }
 
-        // 3. Priority 3: Income or Expense logged today at all
+        // 3. Money check
         const moneyToday = (S.money || []).filter((x) => x.d === today);
         if (!moneyToday.length) {
-          return {
+          out.push({
             place: "🔐 Safe box",
-            kicker: "Priority · Money Check",
-            title: "Record today's income or expense",
-            detail: "No income or expense logged in your Safe box today yet — stay on top of your balance.",
+            kicker: "Money Check",
+            title: "Quick Safe box check-in",
+            detail: "Jot any spending or income today, or pause an impulse buy.",
             action: "safe",
             actionLabel: "Open Safe box",
-          };
+          });
         }
 
-        // 4. Priority 4: Any Move me quest done today
+        // 4. Move me quest
         const gymQuests = S.gym?.quests || [],
           gymDoneToday = gymQuests.some((q) => q.doneDates?.[today]);
         if (gymQuests.length && !gymDoneToday) {
           const nextQ = gymQuests.find((q) => !q.skippedDates?.[today]) || gymQuests[0];
-          return {
+          out.push({
             place: "🏃 Move me",
-            kicker: "Priority · Daily Movement",
-            title: nextQ ? `Do "${nextQ.title}"` : "Complete a Move me quest",
-            detail: "No Move me quest completed today yet — even sliding partial progress gets momentum going.",
+            kicker: "Gentle Movement",
+            title: nextQ ? `Try "${nextQ.title}"` : "Move a little today",
+            detail: "Even a tiny slider nudge counts as moving today.",
             action: "walk",
             actionLabel: "Open Move me",
-          };
+          });
         }
 
-        // 5. Priority 5: Habits with room for improvement or neglected longest
-        const habits = S.habits || [];
+        // 5. Unticked habits (zero-guilt wording)
+        const habits = (S.habits || []).filter((h) => !S.hl?.[today + h.id]);
         if (habits.length) {
-          const scoreHabit = (h) => {
-            const untickedToday = !S.hl?.[today + h.id];
-            let done7 = 0, lastSeen = -1;
-            for (let i = 0; i < 30; i++) {
-              const d = dayoff(today, -i);
-              if (S.hl?.[d + h.id]) {
-                if (i < 7) done7++;
-                if (lastSeen < 0) lastSeen = i;
-              }
-            }
-            const missedDays = lastSeen < 0 ? 30 : lastSeen;
-            return { h, untickedToday, done7, missedDays };
-          };
-          const needHabits = habits
-            .map(scoreHabit)
-            .filter((x) => x.untickedToday && (x.missedDays >= 2 || x.done7 < 5))
-            .sort((a, b) => b.missedDays - a.missedDays || a.done7 - b.done7);
-          if (needHabits.length) {
-            const pickH = needHabits[0];
-            return {
-              place: "📌 Habit board",
-              kicker: pickH.missedDays >= 3 ? "Priority · Neglected Habit" : "Priority · Room to Grow",
-              title: pickH.h.n,
-              detail: pickH.missedDays >= 30
-                ? "This habit hasn't been ticked recently — give it a fresh start today."
-                : pickH.missedDays >= 2
-                  ? `Last ticked ${pickH.missedDays} days ago (${pickH.done7}/7 this week).`
-                  : `Ticked ${pickH.done7}/7 days recently — room to strengthen this streak.`,
-              action: "hab",
-              actionLabel: "Open Habit board",
-            };
-          }
+          const pickH = habits[0];
+          out.push({
+            place: "📌 Habit board",
+            kicker: "Easy Habit",
+            title: pickH.n,
+            detail: "Ready whenever you feel up to ticking one small habit today.",
+            action: "hab",
+            actionLabel: "Open Habit board",
+          });
         }
 
-        // Fallback: open backlog task, routine, or journal
-        const anyTask = (S.tasks || [])[0];
+        // 6. Backlog task
+        const anyTask = (S.tasks || []).find((t) => !dueTasks.slice(0, 2).includes(t));
         if (anyTask) {
-          return {
+          out.push({
             place: "💻 Desk",
-            kicker: "Next up · Desk",
+            kicker: "From your Desk",
             title: anyTask.n || "Pick a saved task",
-            detail: "All urgent priorities are covered! Here is an open task ready whenever you want.",
+            detail: "A waiting task you could chip away at for 5 minutes.",
             action: "task",
             actionLabel: "Open Desk",
-          };
+          });
         }
 
+        // 7. Routine item
         const routineOrder = hour < 12 ? ["m", "o", "n"] : ["n", "o", "m"];
         for (const key of routineOrder) {
           const item = (S.rt?.[key] || []).find(
             (entry) => !S.rtl?.[today + entry.id],
           );
           if (item) {
-            return {
+            out.push({
               place: "🌳 Routine",
-              kicker: "Gentle nudge · Routine",
+              kicker: "Routine Step",
               title: item.t,
-              detail: "A small step from your routine timeline is ready to check off.",
+              detail: "A small routine step for right now.",
               action: "tree",
               actionLabel: "Open Routine",
-            };
+            });
+            break;
           }
         }
-        return {
-          place: "✨ Wonderland",
-          kicker: "All caught up",
-          title: "Everything essential is handled today!",
-          detail: "You have logged meals, money, movement, and key tasks. Take a calm breath or write a quick reflection.",
+
+        // 8. Quick mind dump or journal
+        out.push({
+          place: "📓 Journal",
+          kicker: "Check-in",
+          title: "Log wake time or mood",
+          detail: "Tap I'm up, Going to bed, or pick how you feel right now.",
           action: "book",
           actionLabel: "Open Journal",
-        };
+        });
+
+        // 9. Always include guilt-free "Just rest"
+        out.push({
+          place: "🌙 Rest",
+          kicker: "Permission to pause",
+          title: "Just rest",
+          detail: "You do not have to earn rest. Sip some water, breathe, or take a real break without guilt.",
+          action: "rest",
+          actionLabel: "Take a rest",
+        });
+
+        return out;
+      };
+      let guideIdx = 0;
+      const guideSuggestion = () => {
+        const list = guideSuggestionsList();
+        return list[((guideIdx % list.length) + list.length) % list.length];
       };
 
-      let guidePopSessionDismissed = false;
+      let guidePopSessionDismissed = false,
+        entryGateActive = false;
       const closeGuidePop = () => {
         guidePopSessionDismissed = true;
         const panel = $("#guide");
@@ -573,13 +663,15 @@
       const openGuidePop = (isInitialOpen = false) => {
         const panel = $("#guide");
         if (!panel) return;
-        if (isInitialOpen && guidePopSessionDismissed) return;
+        if (isInitialOpen && (guidePopSessionDismissed || entryGateActive)) return;
         const today = td(),
-          s = guideSuggestion(),
+          list = guideSuggestionsList(),
+          idx = ((guideIdx % list.length) + list.length) % list.length,
+          s = list[idx],
           reminderDue = S.reminder?.enabled && S.reminder?.lastDate === today;
         panel.innerHTML = `<div class="guide-pop">
           <div class="guide-pop-head">
-            <span class="guide-pop-greet">✦ ${guideGreeting()}</span>
+            <span class="guide-pop-greet">✦ ${guideGreeting()} · ${idx + 1}/${list.length}</span>
             <button type="button" class="s" data-guide-dismiss aria-label="Close suggestion">✕</button>
           </div>
           ${reminderDue ? '<div class="guide-reminder" role="status">⏰ Your scheduled check-in is due.</div>' : ""}
@@ -590,6 +682,7 @@
           </div>
           <div class="guide-pop-foot">
             <button type="button" class="g-btn pri" data-guide-action="${s.action}">${esc(s.actionLabel)}</button>
+            <button type="button" class="g-btn" data-guide-next>Next →</button>
             <button type="button" class="g-btn" data-guide-dismiss>Later</button>
           </div>
         </div>`;
@@ -606,20 +699,297 @@
           if (!button) return;
           if (button.hasAttribute("data-guide-dismiss")) {
             closeGuidePop();
+          } else if (button.hasAttribute("data-guide-next")) {
+            guideIdx = (guideIdx + 1) % guideSuggestionsList().length;
+            openGuidePop(false);
           } else if (button.dataset.guideAction) {
             const act = button.dataset.guideAction;
             closeGuidePop();
+            if (act === "rest") return;
             A.open(act);
           }
         });
       };
       const vGuide = () => {
         const s = guideSuggestion();
-        return `<div class="card"><small class="g-sub">${esc(s.place)} · ${esc(s.kicker)}</small><h4 style="margin:6px 0">${esc(s.title)}</h4><p class="g-sub">${esc(s.detail)}</p><button style="width:100%" onclick="A.open('${s.action}')">${esc(s.actionLabel)}</button></div>`;
+        return `<div class="card"><small class="g-sub">${esc(s.place)} · ${esc(s.kicker)}</small><h4 style="margin:6px 0">${esc(s.title)}</h4><p class="g-sub">${esc(s.detail)}</p><div class="row"><button style="flex:1" onclick="${s.action === "rest" ? "A.close()" : `A.open('${s.action}')`}">${esc(s.actionLabel)}</button><button class="s" onclick="A.guideNext()">Next →</button></div></div>`;
       };
       function renderGuide() {
         openGuidePop(true);
       }
+
+      // ---------- Quick modal shell (Mind Dump, Welcome Back, Weekly Recap)
+      let quickPopAllowBackdrop = true;
+      const closeQuickPop = () => {
+        const qp = $("#quick-pop");
+        if (qp) {
+          qp.hidden = true;
+          qp.innerHTML = "";
+        }
+        entryGateActive = false;
+      };
+      const openQuickPop = (html, allowBackdrop = true) => {
+        const qp = $("#quick-pop");
+        if (!qp) return;
+        quickPopAllowBackdrop = allowBackdrop;
+        qp.innerHTML = html;
+        qp.hidden = false;
+        if (qp.dataset.bound) return;
+        qp.dataset.bound = "true";
+        qp.addEventListener("click", (e) => {
+          if (e.target === qp && quickPopAllowBackdrop) closeQuickPop();
+        });
+      };
+
+      // ---------- Today's one thing (slim card below header)
+      let otEditOpen = false;
+      const oneThingCandidates = () => {
+        const today = td(),
+          cands = [];
+        const sortedTasks = [...(S.tasks || [])].sort((a, b) => {
+          const da = a.pl || a.dl || "9999-99-99",
+            db = b.pl || b.dl || "9999-99-99";
+          if (da !== db) return da.localeCompare(db);
+          return (+b.im || 3) - (+a.im || 3);
+        });
+        sortedTasks.slice(0, 6).forEach((t) =>
+          cands.push({ kind: "task", refId: t.id, title: t.n || "Task", done: false }),
+        );
+        (S.habits || []).forEach((h) => {
+          if (!S.hl?.[today + h.id])
+            cands.push({ kind: "habit", refId: h.id, title: h.n, done: false });
+        });
+        return cands;
+      };
+      const resolveOneThing = () => {
+        const today = td(),
+          ot = ensureOneThing(),
+          cands = oneThingCandidates();
+        if (ot.mode === "custom" && ot.customText) {
+          return {
+            kind: "Custom",
+            rawKind: "custom",
+            refId: "",
+            title: ot.customText,
+            done: !!ot.done,
+          };
+        }
+        if (ot.mode === "task" && ot.refId) {
+          const t = (S.tasks || []).find((x) => x.id === ot.refId);
+          if (t) return { kind: "Task", rawKind: "task", refId: t.id, title: t.n, done: false };
+          const d = (S.doneTasks || []).find(
+            (x) => x.task?.id === ot.refId && x.completedDate === today,
+          );
+          if (d)
+            return { kind: "Task", rawKind: "task", refId: ot.refId, title: d.task.n, done: true };
+        }
+        if (ot.mode === "habit" && ot.refId) {
+          const h = (S.habits || []).find((x) => x.id === ot.refId);
+          if (h)
+            return {
+              kind: "Habit",
+              rawKind: "habit",
+              refId: h.id,
+              title: h.n,
+              done: !!S.hl?.[today + h.id],
+            };
+        }
+        if (ot.done && ot.doneTitle) {
+          return {
+            kind: "Done",
+            rawKind: "done",
+            refId: "",
+            title: ot.doneTitle,
+            done: true,
+          };
+        }
+        if (!cands.length) return null;
+        const pick = cands[ot.skipIdx % cands.length];
+        return {
+          kind: pick.kind === "task" ? "Task" : "Habit",
+          rawKind: pick.kind,
+          refId: pick.refId,
+          title: pick.title,
+          done: false,
+        };
+      };
+      const renderOneThingBar = () => {
+        const slot = $("#one-thing-slot");
+        if (!slot) return;
+        const item = resolveOneThing(),
+          cands = oneThingCandidates();
+        slot.innerHTML = `<div class="ot-card${item?.done ? " is-done" : ""}">
+          <div class="ot-main">
+            <div class="ot-kicker">Today's one thing${item ? ` · ${esc(item.kind)}` : ""}</div>
+            <div class="ot-title">${item ? esc(item.title) : "No urgent pick — rest or type one gentle focus"}</div>
+          </div>
+          <div class="ot-acts">
+            ${
+              item && !item.done
+                ? `<button type="button" class="ot-done-btn" onclick="A.otDone()">✓ Done</button>`
+                : item?.done
+                  ? `<button type="button" class="ot-done-btn is-done" onclick="A.otNext()">✓ Pick next</button>`
+                  : ""
+            }
+            <button type="button" class="ot-sec-btn" onclick="A.otToggleEdit()" aria-label="Change today's one thing">${otEditOpen ? "Close" : "Swap / Pick"}</button>
+          </div>
+        </div>
+        ${
+          otEditOpen
+            ? `<div class="ot-edit-panel">
+              <div class="ot-edit-row">
+                <input id="ot-custom-in" placeholder="Type today's one thing…" value="${esc(ensureOneThing().customText || "")}" onkeydown="event.key==='Enter'&&A.otSetCustom()">
+                <button type="button" class="g-btn pri sm" onclick="A.otSetCustom()">Set</button>
+              </div>
+              <div class="ot-edit-quick">
+                ${cands.length > 1 ? `<button type="button" class="g-btn sm" onclick="A.otNext()">↻ Next priority</button>` : ""}
+                ${cands
+                  .slice(0, 4)
+                  .map(
+                    (c) =>
+                      `<button type="button" class="g-btn sm" onclick="A.otPick('${c.kind}','${c.refId}')">${esc(c.title.slice(0, 26))}</button>`,
+                  )
+                  .join("")}
+                ${ensureOneThing().mode !== "auto" ? `<button type="button" class="g-btn sm" onclick="A.otResetAuto()">Auto-pick</button>` : ""}
+              </div>
+            </div>`
+            : ""
+        }`;
+      };
+
+      // ---------- Weekly recap & Welcome back
+      const buildWeeklyRecap = (wStart = weekStartOf(dayoff(td(), -7))) => {
+        const days = [...Array(7)].map((_, i) => dayoff(wStart, i)),
+          wEnd = days[6],
+          daySet = new Set(days);
+        const tasksDone = days.reduce((s, d) => s + (+(S.tdn || {})[d] || 0), 0);
+        const habitTicks = (S.habits || []).reduce(
+          (s, h) => s + days.filter((d) => !!S.hl?.[d + h.id]).length,
+          0,
+        );
+        const meals = (S.food || []).filter((f) => daySet.has(f.d)).length;
+        const water = days.reduce((s, d) => s + (+(S.water || {})[d] || 0), 0);
+        const moveSessions = (S.gym?.quests || []).reduce(
+          (s, q) => s + days.filter((d) => !!q.doneDates?.[d]).length,
+          0,
+        );
+        const sleepNights = days.filter((d) => {
+          const j = (S.jr || {})[d];
+          return j && ((j.sleep != null && j.sleep !== "") || j.wakeTime || j.bedTime);
+        }).length;
+        const notesCreated = ensureNotesList().filter((n) =>
+          daySet.has(td(new Date(n.createdAt || Date.now()))),
+        ).length;
+        const focusSessions = days.reduce((s, d) => s + (+(S.focus || {})[d] || 0), 0);
+        const items = [];
+        if (tasksDone) items.push({ lbl: "Tasks finished", val: tasksDone });
+        if (habitTicks) items.push({ lbl: "Habit check-ins", val: habitTicks });
+        if (moveSessions) items.push({ lbl: "Move me moments", val: moveSessions });
+        if (meals) items.push({ lbl: "Meals logged", val: meals });
+        if (water) items.push({ lbl: "Glasses of water", val: water });
+        if (sleepNights) items.push({ lbl: "Sleep logs", val: sleepNights });
+        if (focusSessions) items.push({ lbl: "Focus sessions", val: focusSessions });
+        if (notesCreated) items.push({ lbl: "Notes captured", val: notesCreated });
+        const activeDays = days.filter(
+          (d) =>
+            (S.tdn || {})[d] ||
+            (S.water || {})[d] ||
+            (S.focus || {})[d] ||
+            (S.habits || []).some((h) => S.hl?.[d + h.id]) ||
+            (S.food || []).some((f) => f.d === d) ||
+            ((S.jr || {})[d] && ((S.jr || {})[d].sleep != null || (S.jr || {})[d].wakeTime)),
+        ).length;
+        return {
+          wStart,
+          wEnd,
+          items,
+          activeDays,
+          hasAny: items.length > 0,
+        };
+      };
+      const openWeeklyRecapPop = (wStart, isAuto = false) => {
+        const recap = buildWeeklyRecap(wStart),
+          curWeek = weekStartOf(td()),
+          prevWeek = dayoff(curWeek, -7),
+          isCur = wStart === curWeek;
+        entryGateActive = isAuto;
+        if (isAuto) {
+          S.weeklyRecapSeenWeek = curWeek;
+          save(true);
+        }
+        openQuickPop(
+          `<div class="guide-pop">
+            <div class="guide-pop-head">
+              <span class="guide-pop-greet">🌿 Weekly recap · ${esc(recap.wStart.slice(5))} – ${esc(recap.wEnd.slice(5))}</span>
+              <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Close">✕</button>
+            </div>
+            <div class="g-seg" style="margin:2px 0 8px">
+              <button type="button" class="${isCur ? "on" : ""}" onclick="A.openWeeklyRecap('${curWeek}')">This week</button>
+              <button type="button" class="${!isCur ? "on" : ""}" onclick="A.openWeeklyRecap('${prevWeek}')">Last week</button>
+            </div>
+            <div class="guide-pop-card">
+              <h2 class="guide-pop-title">What you did ${isCur ? "this week" : "last week"}</h2>
+              <p class="guide-pop-detail">${recap.hasAny ? `You showed up on ${recap.activeDays} day${recap.activeDays === 1 ? "" : "s"}. Quiet or blank days carry zero penalty — every bit counts.` : "A quiet week with room to breathe. Blank days are completely okay — start fresh anytime."}</p>
+              ${
+                recap.items.length
+                  ? `<div class="wc-recap-grid">${recap.items
+                      .map(
+                        (it) =>
+                          `<div class="wc-recap-cell"><b>${it.val}</b><span>${esc(it.lbl)}</span></div>`,
+                      )
+                      .join("")}</div>`
+                  : ""
+              }
+            </div>
+            <div class="guide-pop-foot">
+              <button type="button" class="g-btn pri" onclick="A.closeQuickPop()">Continue</button>
+            </div>
+          </div>`,
+          true,
+        );
+      };
+      const bootEntryFlow = () => {
+        const today = td(),
+          prevVisit = S.lastVisitDate || "",
+          gapDays = prevVisit ? Math.round((new Date(today + "T12:00:00") - new Date(prevVisit + "T12:00:00")) / 864e5) : 0;
+        const curWeek = weekStartOf(today),
+          prevWeek = dayoff(curWeek, -7);
+
+        if (prevVisit && gapDays >= 3) {
+          entryGateActive = true;
+          openQuickPop(
+            `<div class="guide-pop">
+              <div class="guide-pop-head">
+                <span class="guide-pop-greet">🌷 Welcome back</span>
+              </div>
+              <div class="guide-pop-card">
+                <h2 class="guide-pop-title">Good to see you again</h2>
+                <p class="guide-pop-detail">It has been ${gapDays} days — and nothing is broken or lost. No streaks to fix, no catching up required. Just start gently from today.</p>
+              </div>
+              <div class="guide-pop-foot">
+                <button type="button" class="g-btn pri" onclick="A.wbStartToday()">Start from today</button>
+                <button type="button" class="g-btn" onclick="A.wbPickOne()">Pick one thing</button>
+              </div>
+            </div>`,
+            false,
+          );
+          return;
+        }
+
+        S.lastVisitDate = today;
+        persistLocal();
+
+        if (S.weeklyRecapSeenWeek !== curWeek) {
+          const prevRecap = buildWeeklyRecap(prevWeek);
+          if (prevRecap.hasAny) {
+            openWeeklyRecapPop(prevWeek, true);
+            return;
+          }
+          S.weeklyRecapSeenWeek = curWeek;
+          persistLocal();
+        }
+        renderGuide();
+      };
       const checkReminder = () => {
         const reminder = S.reminder,
           today = td();
@@ -665,15 +1035,20 @@
         if (touch) {
           S.t = Date.now();
           dirty = 1;
+          S.lastVisitDate = td();
         }
         prune();
         if (!persistLocal()) return;
         badge();
+        renderOneThingBar();
         renderGuide();
         clearTimeout(tm);
         if (touch) tm = setTimeout(push, 600);
       };
-      const R = () => cur && cur(),
+      const R = () => {
+          if (cur) cur();
+          renderOneThingBar();
+        },
         show = (t, f) => {
           curF = f;
           clearTimeout(deleteConfirmTimer);
@@ -1070,7 +1445,7 @@
                 `<div class="g-tile" style="cursor:pointer" role="button" tabindex="0" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><b style="color:${a.color}">${a.v}</b><small>${a.icon} ${a.short}</small></div>`,
             )
             .join("")}</div>
-          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Move me quests ${s.questsDone} · Focus ${s.focus} · Streak ${s.streak}d</small></div>`);
+          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Move me quests ${s.questsDone} · Focus ${s.focus} · Active days ${s.activeDays}</small><div class="row" style="margin-top:8px"><button type="button" class="g-btn sm" onclick="A.openWeeklyRecap()">📅 View weekly recap</button></div></div>`);
       };
       window.WLSTAT = { calc: calcStats, guide: vStatGuide, all: vStats, meta: ST_META, base: ST_BASE, cap: ST_CAP };
       // ---------- calendar
@@ -1361,12 +1736,14 @@
               })
             : period,
           slots = pictures
-            .map(
-              (pic, i) =>
-                `<figure class="vision-slot"><label class="vision-pic" aria-label="Picture for ${esc(pic.label)}">${pic.src ? `<img src="${pic.src}" alt="${esc(pic.label)} vision picture">` : `<span class="vision-placeholder"><b>＋</b>Add photo</span>`}<input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label><figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`,
-            )
+            .map((pic, i) => {
+              const box = pic.src
+                ? `<div class="vision-pic has-pic" role="button" tabindex="0" onclick="A.vpicOpen(${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.vpicOpen(${i});}" aria-label="View full ${esc(pic.label)} picture"><img src="${pic.src}" alt="${esc(pic.label)} vision picture"></div>`
+                : `<label class="vision-pic" aria-label="Add picture for ${esc(pic.label)}"><span class="vision-placeholder"><b>＋</b>Add photo</span><input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label>`;
+              return `<figure class="vision-slot">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
+            })
             .join("");
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Pictures sync with your Firebase account. Each month and year has its own 10 slots.</small></div><span>${filled}/10</span></div><div class="vision-grid">${slots}</div></section>`;
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · syncs with Firebase (${filled}/10).</small></div><span>${filled}/10</span></div><div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -3322,10 +3699,192 @@
           const maxCount = Math.max(1, ...dayKeys.map(k => dayCounts[k]));
           const graphBars = dayKeys.map(k => `<div class="tq-done-bar" title="${esc(k)}: ${dayCounts[k]}"><div class="tq-done-bar-fill" style="height:${Math.round((dayCounts[k]/maxCount)*60)+8}px"></div><small>${esc(k.slice(5))}</small></div>`).join("");
           const doneSummary = `<div class="card" style="margin-bottom:10px"><div class="row" style="margin:0 0 6px"><b>Completed (last ${dayKeys.length || 0} days)</b><button class="g-btn sm" onclick="A.toggleDoneExpand()">${window.__doneExpand ? "Hide list" : "Expand list"}</button></div><div class="tq-done-chart">${graphBars || '<small class="g-sub">No completed tasks yet.</small>'}</div><div class="g-sub">Total shown: ${done.length} (most recent first)</div></div>`;
+          // Notes corner state & renderer inside Desk (Normal, Bullets, Tickable To-do, Long)
+          const noteKindMeta = {
+            quick: { lbl: "Normal", hint: "Normal note" },
+            bullet: { lbl: "Bullets", hint: "Bullet points" },
+            todo: { lbl: "To-do", hint: "To-do list" },
+            long: { lbl: "Long", hint: "Long note" },
+          };
+          const ensureNoteItems = (n) => {
+            if (Array.isArray(n.items) && n.items.length) return n.items;
+            const lines = String(n.body || "")
+              .split(/\r?\n/)
+              .map((s) => s.replace(/^\s*(?:[-*•]|\[[ xX]?\])\s*/, "").trim())
+              .filter(Boolean);
+            return lines.map((text) => ({ id: id(), text, done: false }));
+          };
+          const noteCardHtml = (n, editingId) => {
+            const isEdit = editingId === n.id,
+              kind = noteKindMeta[n.kind] ? n.kind : "quick",
+              dateLabel = td(new Date(n.updatedAt || n.createdAt || Date.now())),
+              items = kind === "bullet" || kind === "todo" ? ensureNoteItems(n) : [];
+            if (isEdit) {
+              return `<div class="nc-card${n.pinned ? " is-pinned" : ""}">
+                <div class="nc-head">
+                  <div class="g-seg nc-kind-seg" style="margin:0">
+                    <button type="button" class="${kind === "quick" ? "on" : ""}" onclick="A.nsetkind('${n.id}','quick')">Normal</button>
+                    <button type="button" class="${kind === "bullet" ? "on" : ""}" onclick="A.nsetkind('${n.id}','bullet')">Bullets</button>
+                    <button type="button" class="${kind === "todo" ? "on" : ""}" onclick="A.nsetkind('${n.id}','todo')">To-do</button>
+                    <button type="button" class="${kind === "long" ? "on" : ""}" onclick="A.nsetkind('${n.id}','long')">Long</button>
+                  </div>
+                  <button type="button" class="g-btn sm pri" onclick="A.nedit(null)">Done</button>
+                </div>
+                <input value="${esc(n.title || "")}" placeholder="Title (optional)" oninput="A.nset('${n.id}','title',this.value,true)">
+                ${
+                  kind === "bullet" || kind === "todo"
+                    ? `<div class="nc-edit-items">
+                        ${(n.items || ensureNoteItems(n))
+                          .map(
+                            (it, idx) => `<div class="nc-draft-row">
+                              <span class="nc-draft-mark">${kind === "todo" ? (it.done ? "☑" : "☐") : "•"}</span>
+                              <input value="${esc(it.text || "")}" placeholder="Item ${idx + 1}" oninput="A.nitemset('${n.id}','${it.id}',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.nitemadd('${n.id}');}">
+                              <button type="button" class="s" onclick="A.nitemdel('${n.id}','${it.id}')" aria-label="Remove item">✕</button>
+                            </div>`,
+                          )
+                          .join("")}
+                        <button type="button" class="g-btn sm" onclick="A.nitemadd('${n.id}')">＋ Add item</button>
+                      </div>`
+                    : `<textarea rows="${kind === "long" ? 5 : 2}" oninput="A.nset('${n.id}','body',this.value,true)">${esc(n.body || "")}</textarea>`
+                }
+              </div>`;
+            }
+            const todoDoneCount = kind === "todo" ? items.filter((x) => x.done).length : 0,
+              metaLbl =
+                kind === "todo" && items.length
+                  ? `To-do · ${todoDoneCount}/${items.length}`
+                  : noteKindMeta[kind].hint;
+            const bodyHtml =
+              kind === "todo"
+                ? `<div class="nc-todo-list">${
+                    items.length
+                      ? items
+                          .map(
+                            (it) => `<label class="nc-todo-row${it.done ? " is-done" : ""}">
+                              <input type="checkbox" ${it.done ? "checked" : ""} onchange="A.ntodo('${n.id}','${it.id}',this.checked)">
+                              <span>${esc(it.text)}</span>
+                            </label>`,
+                          )
+                          .join("")
+                      : `<small class="g-sub">Empty checklist — tap Edit to add items.</small>`
+                  }</div>`
+                : kind === "bullet"
+                  ? `<ul class="nc-bullets">${
+                      items.length
+                        ? items.map((it) => `<li>${esc(it.text)}</li>`).join("")
+                        : `<li>Empty bullet note</li>`
+                    }</ul>`
+                  : `<div class="nc-body">${esc(n.body || "")}</div>`;
+            return `<div class="nc-card${n.pinned ? " is-pinned" : ""}">
+              <div class="nc-head">
+                <span class="nc-meta">${n.pinned ? "Pinned · " : ""}${esc(metaLbl)} · ${esc(dateLabel)}</span>
+                <div class="nc-acts">
+                  <button type="button" class="s" onclick="A.npin('${n.id}')" title="${n.pinned ? "Unpin" : "Pin"}">${n.pinned ? "📌 Pinned" : "Pin"}</button>
+                  <button type="button" class="s" onclick="A.nedit('${n.id}')">Edit</button>
+                  <button type="button" class="s" onclick="A.ntotask('${n.id}')" title="Turn into task">→ Task</button>
+                  <button type="button" class="q-ico del" onclick="A.ndel('${n.id}')" aria-label="Delete note">${dc === "note:" + n.id ? "?" : "🗑"}</button>
+                </div>
+              </div>
+              ${n.title ? `<b class="nc-title">${esc(n.title)}</b>` : ""}
+              ${bodyHtml}
+            </div>`;
+          };
+          const filteredNotes = () => {
+            const notes = ensureNotesList()
+                .slice()
+                .sort(
+                  (a, b) =>
+                    (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) ||
+                    (b.updatedAt || 0) - (a.updatedAt || 0),
+                ),
+              q = (window.__notesSearch || "").trim().toLowerCase(),
+              kindFilter = window.__notesKindFilter || "all";
+            return notes.filter((n) => {
+              const kind = noteKindMeta[n.kind] ? n.kind : "quick";
+              if (kindFilter !== "all" && kind !== kindFilter) return false;
+              if (!q) return true;
+              const itemsText = Array.isArray(n.items)
+                ? n.items.map((x) => x.text || "").join(" ").toLowerCase()
+                : "";
+              return (
+                (n.title || "").toLowerCase().includes(q) ||
+                (n.body || "").toLowerCase().includes(q) ||
+                itemsText.includes(q)
+              );
+            });
+          };
+          window.__buildNotesGridHtml = () => {
+            const filtered = filteredNotes(),
+              editingId = window.__notesEditingId || null,
+              q = (window.__notesSearch || "").trim();
+            return filtered.length
+              ? filtered.map((n) => noteCardHtml(n, editingId)).join("")
+              : `<div class="g-empty"><b>📝</b>${q ? "No notes match that search." : "No notes yet — pick a template above or keep a Mind Dump."}</div>`;
+          };
+          const renderNotesCorner = () => {
+            const notes = ensureNotesList(),
+              kindFilter = window.__notesKindFilter || "all",
+              newKind = noteKindMeta[window.__notesNewKind] ? window.__notesNewKind : "quick";
+            if (!Array.isArray(window.__noteDraftItems) || !window.__noteDraftItems.length) {
+              window.__noteDraftItems = [
+                { id: id(), text: "", done: false },
+                { id: id(), text: "", done: false },
+              ];
+            }
+            const cardsHtml = window.__buildNotesGridHtml();
+            const isListTemplate = newKind === "bullet" || newKind === "todo";
+
+            return `<div class="nc-toolbar">
+                <input id="notes-search" type="search" value="${esc(window.__notesSearch || "")}" placeholder="Search normal, bullets, to-do & long notes…" oninput="A.nsearch(this.value)">
+                <div class="g-seg nc-kind-seg" style="margin:0">
+                  <button type="button" class="${kindFilter === "all" ? "on" : ""}" onclick="A.nfilter('all')">All (${notes.length})</button>
+                  <button type="button" class="${kindFilter === "quick" ? "on" : ""}" onclick="A.nfilter('quick')">Normal</button>
+                  <button type="button" class="${kindFilter === "bullet" ? "on" : ""}" onclick="A.nfilter('bullet')">Bullets</button>
+                  <button type="button" class="${kindFilter === "todo" ? "on" : ""}" onclick="A.nfilter('todo')">To-do</button>
+                  <button type="button" class="${kindFilter === "long" ? "on" : ""}" onclick="A.nfilter('long')">Long</button>
+                </div>
+              </div>
+              <div class="q-form tq-add">
+                <div class="row" style="margin:0 0 6px;flex-wrap:wrap;gap:6px">
+                  <span style="font-size:12px;font-weight:700;color:#6b5e78">Template</span>
+                  <div class="g-seg nc-kind-seg" style="margin:0;flex:1">
+                    <button type="button" class="${newKind === "quick" ? "on" : ""}" onclick="A.nnewkind('quick')">📝 Normal</button>
+                    <button type="button" class="${newKind === "bullet" ? "on" : ""}" onclick="A.nnewkind('bullet')">• Bullets</button>
+                    <button type="button" class="${newKind === "todo" ? "on" : ""}" onclick="A.nnewkind('todo')">☑ To-do</button>
+                    <button type="button" class="${newKind === "long" ? "on" : ""}" onclick="A.nnewkind('long')">📄 Long</button>
+                  </div>
+                </div>
+                ${newKind !== "quick" ? `<div class="q-form-row"><input id="nn-title" value="${esc(window.__noteDraftTitle || "")}" oninput="window.__noteDraftTitle=this.value" placeholder="Title (optional)"></div>` : ""}
+                ${
+                  isListTemplate
+                    ? `<div class="nc-draft-list">
+                        ${window.__noteDraftItems
+                          .map(
+                            (it, idx) => `<div class="nc-draft-row">
+                              <span class="nc-draft-mark">${newKind === "todo" ? "☐" : "•"}</span>
+                              <input id="nn-item-${idx}" value="${esc(it.text || "")}" placeholder="${newKind === "todo" ? `To-do item ${idx + 1}…` : `Bullet point ${idx + 1}…`}" oninput="A.ndraftSet(${idx},this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();A.ndraftAdd(${idx});}">
+                              ${window.__noteDraftItems.length > 1 ? `<button type="button" class="s" onclick="A.ndraftDel(${idx})" aria-label="Remove line">✕</button>` : ""}
+                            </div>`,
+                          )
+                          .join("")}
+                        <div class="row" style="margin:4px 0 0;justify-content:flex-start;gap:6px">
+                          <button type="button" class="g-btn sm" onclick="A.ndraftAdd()">＋ Add line</button>
+                        </div>
+                      </div>`
+                    : `<div class="q-form-row"><textarea id="nn-body" rows="${newKind === "long" ? 5 : 2}" oninput="window.__noteDraftBody=this.value" placeholder="${newKind === "long" ? "Write a detailed long note…" : "Jot a normal quick note…"}">${esc(window.__noteDraftBody || "")}</textarea></div>`
+                }
+                <div class="q-form-acts"><button type="button" class="g-btn pri sm" onclick="A.nadd()">＋ Save ${noteKindMeta[newKind].lbl.toLowerCase()} note</button></div>
+              </div>
+              <div id="notes-list-grid" class="nc-list">${cardsHtml}</div>`;
+          };
+
+          const notesCount = ensureNotesList().length;
           if (taskSection === "brain") taskSection = "tasks";
           return (
-            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
-            (taskSection == "rewards"
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "notes" ? "NOTES" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "notes" ? `${notesCount} saved note${notesCount === 1 ? "" : "s"}` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "notes" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "notes" ? "on" : ""}" onclick="A.tsection('notes')">📝 Notes${notesCount ? ` (${notesCount})` : ""}</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            (taskSection == "notes"
+              ? renderNotesCorner()
+              : taskSection == "rewards"
               ? `<div class="g-seg tq-tabs"><button class="${rewardPage == "board" ? "on" : ""}" onclick="A.rpage('board')">Reward board (${rewards.length})</button><button class="${rewardPage == "claimed" ? "on" : ""}" onclick="A.rpage('claimed')">✓ Claimed (${claimedRewards.length})</button></div>` +
                 (rewardPage == "claimed"
                   ? `<div class=gal>${claimedRewards.map(claimedCard).join("")}</div>` +
@@ -3683,13 +4242,17 @@
         sa =
           matchMedia("(display-mode: standalone)").matches ||
           navigator.standalone;
-      const vSet =
-        () => `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+      const vSet = () => {
+        const loc = ensureWeatherLoc(),
+          z = zodiacFromDate(S.prof.birthday);
+        return `<h4>👤 Profile</h4><div class=row><span class="av big">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+<h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}<label style="display:block;margin-top:8px"><small class="g-sub">Optional hosted AI server URL (only needed if opening on static GitHub Pages &amp; you host your own backend)</small><input id="set-apibase" placeholder="Leave empty on main app (e.g. https://your-server.run.app)" value="${esc(S.briefApiBase || "")}" onchange="A.briefApiSave(this.value)"></label></div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
 <h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
+      };
       // ---------- level, install, arrange
       const xp = (n) => {
         S.xp = Math.max(0, (S.xp || 0) + n);
@@ -3898,6 +4461,480 @@
       else setupArrangeDock();
       applyPos();
       badge();
+      // ---------- Daily Brief (00:00-12:00 / 12:01-23:59), Weather & PM2.5, Discipline & Reread Space
+      let briefTab = "brief",
+        briefLocOpen = false,
+        briefLoading = false,
+        briefStatusErr = "";
+      const defaultBriefTab = () => {
+        const now = new Date();
+        return now.getHours() < 12 || (now.getHours() === 12 && now.getMinutes() === 0)
+          ? "morning"
+          : "evening";
+      };
+      const activeBriefSection = () =>
+        briefTab === "discipline" ? "discipline" : defaultBriefTab();
+      const wmoDescribe = (code) => {
+        const c = +code || 0;
+        if (c === 0) return { label: "Clear sky", rain: false };
+        if (c <= 3) return { label: "Partly cloudy", rain: false };
+        if (c === 45 || c === 48) return { label: "Foggy", rain: false };
+        if (c >= 51 && c <= 67) return { label: "Rain / drizzle", rain: true };
+        if (c >= 71 && c <= 77) return { label: "Snow", rain: false };
+        if (c >= 80 && c <= 82) return { label: "Rain showers", rain: true };
+        if (c >= 95) return { label: "Thunderstorm", rain: true };
+        return { label: "Mixed clouds", rain: false };
+      };
+      const pm25LevelOf = (pm) => {
+        if (pm == null || !Number.isFinite(+pm))
+          return { band: "Unavailable", advice: "PM2.5 sensor data is unavailable right now." };
+        const v = +pm;
+        if (v <= 15) return { band: "Good", advice: `PM2.5 is ${v.toFixed(1)} µg/m³ (Good) — fine for normal outdoor activities.` };
+        if (v <= 35) return { band: "Moderate", advice: `PM2.5 is ${v.toFixed(1)} µg/m³ (Moderate) — fine for most people, carry a mask if sensitive.` };
+        if (v <= 55) return { band: "Sensitive", advice: `PM2.5 is ${v.toFixed(1)} µg/m³ (Elevated) — wear a KN95/N95 mask outdoors and avoid intense outdoor runs.` };
+        return { band: "Unhealthy", advice: `PM2.5 is ${v.toFixed(1)} µg/m³ (High) — wear a well-fitted N95 mask outdoors and keep windows closed.` };
+      };
+      const fetchWeatherSnapshot = async (force = false) => {
+        const today = td(),
+          loc = ensureWeatherLoc(),
+          cache = (S.dailyBriefs[today] = S.dailyBriefs[today] || {}),
+          prevW = cache.weather;
+        if (
+          !force &&
+          prevW &&
+          Date.now() - (prevW.fetchedAt || 0) < 45 * 60 * 1000 &&
+          Math.abs((prevW.lat || 0) - (+loc.lat || 0)) < 0.05 &&
+          Math.abs((prevW.lon || 0) - (+loc.lon || 0)) < 0.05
+        ) {
+          return prevW;
+        }
+        const lat = +loc.lat || 13.7563,
+          lon = +loc.lon || 100.5018;
+        try {
+          const [wRes, aRes] = await Promise.all([
+            fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,weather_code,precipitation&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`,
+            ),
+            fetch(
+              `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,us_aqi&timezone=auto`,
+            ).catch(() => null),
+          ]);
+          const wJson = wRes.ok ? await wRes.json() : null,
+            aJson = aRes && aRes.ok ? await aRes.json() : null,
+            curW = wJson?.current || {},
+            dailyW = wJson?.daily || {},
+            curA = aJson?.current || {},
+            desc = wmoDescribe(curW.weather_code),
+            rainProb = dailyW.precipitation_probability_max?.[0] ?? null,
+            precipNow = curW.precipitation ?? 0,
+            pm25 = curA.pm2_5 ?? null,
+            pmInfo = pm25LevelOf(pm25),
+            umbrella = !!(desc.rain || precipNow > 0 || (rainProb != null && rainProb >= 40));
+          const snap = {
+            city: loc.name,
+            lat,
+            lon,
+            tempC: curW.temperature_2m ?? null,
+            feelsC: curW.apparent_temperature ?? null,
+            tempMin: dailyW.temperature_2m_min?.[0] ?? null,
+            tempMax: dailyW.temperature_2m_max?.[0] ?? null,
+            condition: desc.label,
+            rainProb,
+            umbrella,
+            pm25,
+            usAqi: curA.us_aqi ?? null,
+            pmBand: pmInfo.band,
+            pmAdvice: pmInfo.advice,
+            fetchedAt: Date.now(),
+          };
+          cache.weather = snap;
+          save(false);
+          return snap;
+        } catch {
+          return prevW || {
+            city: loc.name,
+            lat,
+            lon,
+            tempC: null,
+            condition: "Offline / unavailable",
+            rainProb: null,
+            umbrella: false,
+            pm25: null,
+            pmBand: "Unavailable",
+            pmAdvice: "Connect online to load live weather and PM2.5.",
+            fetchedAt: Date.now(),
+          };
+        }
+      };
+      const buildBriefContext = (weather) => {
+        const today = td(),
+          now = new Date(),
+          localTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+          z = zodiacFromDate(S.prof?.birthday),
+          jToday = (S.jr || {})[today] || {},
+          doneTasksToday = (S.doneTasks || [])
+            .filter((x) => x.completedDate === today)
+            .map((x) => `Task: ${x.task?.n || "Task"}`),
+          doneHabitsToday = (S.habits || [])
+            .filter((h) => !!S.hl?.[today + h.id])
+            .map((h) => `Habit: ${h.n}`),
+          doneGymToday = (S.gym?.quests || [])
+            .filter((q) => !!q.doneDates?.[today])
+            .map((q) => `Move me: ${q.n || q.t || "Workout"}`),
+          mealsToday = (S.food || []).filter((f) => f.d === today).length,
+          waterToday = +(S.water || {})[today] || 0,
+          focusToday = +(S.focus || {})[today] || 0,
+          doneToday = [...doneTasksToday, ...doneHabitsToday, ...doneGymToday];
+        if (mealsToday) doneToday.push(`${mealsToday} meal(s) logged`);
+        if (waterToday) doneToday.push(`${waterToday} glass(es) of water`);
+        if (focusToday) doneToday.push(`${focusToday} focus session(s)`);
+        if (jToday.wakeTime) doneToday.push(`Woke up at ${jToday.wakeTime}`);
+
+        const openTasks = [...(S.tasks || [])]
+          .filter((t) => !t.pl || t.pl <= today || (t.dl && t.dl <= dayoff(today, 2)))
+          .sort((a, b) => (+b.im || 3) - (+a.im || 3) || (a.pl || a.dl || "9").localeCompare(b.pl || b.dl || "9"))
+          .slice(0, 8)
+          .map((t) => `Task (P${t.im || 3}): ${t.n}${t.dl ? ` (due ${t.dl})` : ""}`);
+        const openHabits = (S.habits || [])
+          .filter((h) => !S.hl?.[today + h.id])
+          .map((h) => `Habit: ${h.n}`);
+        const remainingToday = [...openTasks, ...openHabits];
+
+        const curMonth = today.slice(0, 7),
+          todayDay = +today.slice(8, 10),
+          upcomingBills = (S.bills || [])
+            .filter((b) => !(b.paid && b.paid[curMonth]) && b.day >= todayDay - 2 && b.day <= todayDay + 5)
+            .map((b) => `${b.n} (${b.a} on day ${b.day})`);
+
+        const st = calcStats(),
+          wish = (S.wishCart || []),
+          wishSkipped = wish.filter((x) => x.status === "skipped").length,
+          wishBought = wish.filter((x) => x.status === "bought").length,
+          sleepLogged7 = last(7).filter((d) => {
+            const r = (S.jr || {})[d];
+            return r && (r.sleep != null || r.wakeTime || r.bedTime);
+          }).length;
+
+        return {
+          today,
+          localTime,
+          city: ensureWeatherLoc().name,
+          weather,
+          birthday: S.prof?.birthday || "",
+          zodiac: z ? z.name : "",
+          sleepToday: jToday.sleep ?? null,
+          wakeTimeToday: jToday.wakeTime || "",
+          doneToday,
+          remainingToday,
+          upcomingBills,
+          stats7d: {
+            activeDaysAllTime: st.activeDays,
+            habitRate7dPct: Math.round((st.hr || 0) * 100),
+            tasksCompletedTotal: st.tasks,
+            gymDoneTotal: st.questsDone,
+            focusTotal: st.focus,
+            sleepLogsLast7d: sleepLogged7,
+            pauseCartSkipped: wishSkipped,
+            pauseCartBought: wishBought,
+          },
+        };
+      };
+      const buildLocalFallbackBrief = (section, ctx) => {
+        const w = ctx.weather || {},
+          tempStr = w.tempC != null ? `${Math.round(w.tempC)}°C (${w.condition})` : "Weather data unavailable",
+          rainStr = w.umbrella
+            ? `Carry an umbrella — rain probability is ${w.rainProb ?? 45}% (${w.condition}).`
+            : `No umbrella urgently needed (${w.rainProb != null ? `${w.rainProb}% rain chance` : "dry conditions"}).`,
+          pmStr = w.pmAdvice || "PM2.5 data unavailable.";
+        if (section === "morning") {
+          const z = zodiacFromDate(ctx.birthday),
+            daySeed = Number(ctx.today.replace(/-/g, "")) % 4,
+            horoscopePool = [
+              "Keep your morning simple: pick one clear priority first instead of scattering attention.",
+              "Practical steady pacing beats sudden sprints today; say no to low-value distractions.",
+              "Notice your physical energy before committing to extra errands—protect quiet focus time.",
+              "Clear communication and small completed follow-throughs will bring the best calm today.",
+            ];
+          return {
+            mode: "local",
+            fetchedAt: Date.now(),
+            weather: w,
+            sources: [],
+            data: {
+              overview: `Good morning for ${ctx.city}: ${tempStr}. You have ${ctx.remainingToday.length} scheduled item${ctx.remainingToday.length === 1 ? "" : "s"} queued today${ctx.sleepToday != null ? ` and ${ctx.sleepToday}h logged sleep` : ""}.`,
+              weatherAdvice: w.tempC != null
+                ? `Current temperature is ${Math.round(w.tempC)}°C${w.tempMax != null ? ` (range ${Math.round(w.tempMin)}°–${Math.round(w.tempMax)}°C)` : ""}.`
+                : "Outdoor temperature could not be loaded right now.",
+              umbrellaAdvice: rainStr,
+              pm25Advice: pmStr,
+              horoscope: z
+                ? `${z.label}: ${horoscopePool[daySeed]}`
+                : "Set your Birthday above or in Settings to see your daily zodiac horoscope.",
+              morningSteps: (ctx.remainingToday.length
+                ? ctx.remainingToday.slice(0, 3)
+                : ["Drink water and log morning sleep/mood", "Pick Today's one thing on the home bar", "Take a deliberate rest break without guilt"]),
+            },
+          };
+        }
+        if (section === "evening") {
+          const ordered = [];
+          ctx.remainingToday.slice(0, 4).forEach((item, idx) => ordered.push(`${idx + 1}. ${item}`));
+          if (ctx.upcomingBills.length) ordered.push(`${ordered.length + 1}. Check upcoming bill: ${ctx.upcomingBills[0]}`);
+          if (!ordered.length) ordered.push("1. All key tasks and habits are clear — wind down and log sleep later.");
+          const warns = [pmStr];
+          if (w.umbrella) warns.push(rainStr);
+          if (ctx.upcomingBills.length) warns.push(`Upcoming bill reminder: ${ctx.upcomingBills.join(", ")}.`);
+          warns.push("Evening cue: pause heavy tasks 60–90 minutes before hitting Going to bed.");
+          return {
+            mode: "local",
+            fetchedAt: Date.now(),
+            weather: w,
+            sources: [],
+            data: {
+              doneSummary: ctx.doneToday.length
+                ? `Logged ${ctx.doneToday.length} completed item${ctx.doneToday.length === 1 ? "" : "s"} today so far.`
+                : "Nothing checked off yet today — starting with one small item shifts momentum immediately.",
+              leftSummary: ctx.remainingToday.length
+                ? `${ctx.remainingToday.length} item${ctx.remainingToday.length === 1 ? "" : "s"} remaining on today's list.`
+                : "No remaining tasks or open habits for today.",
+              orderedPlan: ordered,
+              warningsAndFocus: warns,
+            },
+          };
+        }
+        const st = ctx.stats7d || {},
+          hr = st.habitRate7dPct || 0;
+        return {
+          mode: "local",
+          fetchedAt: Date.now(),
+          weather: w,
+          sources: [],
+          data: {
+            disciplineState: `Over the last 7 days, your habit completion sits at ${hr}% with ${st.sleepLogsLast7d || 0}/7 sleep logs and ${st.activeDaysAllTime || 0} total active days recorded.`,
+            dailyLifeEffect:
+              hr >= 65
+                ? "Your steady follow-through is building predictable daily rhythm and lowering decision friction."
+                : "Uneven check-ins can leave mental clutter carrying over day-to-day; tightening just 1–2 anchor habits helps stabilize energy.",
+            improvements: [
+              "Lock one non-negotiable Today's one thing each morning before checking extra lists.",
+              "Tap I'm up and Going to bed daily so sleep timing supports daytime focus.",
+              `Pause impulse purchases via Pause Cart (you've skipped ${st.pauseCartSkipped || 0} so far).`,
+            ],
+            rereadTakeaways: [
+              "Consistency grows from repeating small minimum actions—not from zero-mistake streaks.",
+              "Protecting sleep and reducing open loops tomorrow matters more than rushing late tonight.",
+            ],
+          },
+        };
+      };
+      const fetchBriefSection = async (section, forceRefresh = false) => {
+        const today = td(),
+          cache = (S.dailyBriefs[today] = S.dailyBriefs[today] || {});
+        if (!forceRefresh && cache[section]?.data) return;
+        briefLoading = true;
+        briefStatusErr = "";
+        R();
+        const weather = await fetchWeatherSnapshot(forceRefresh);
+        const ctx = buildBriefContext(weather);
+        const apiBase = String(S.briefApiBase || "").trim().replace(/\/+$/, "");
+        const endpoint = apiBase ? `${apiBase}/api/gemini/brief` : "/api/gemini/brief";
+        const onGithubPages = /(?:^|\.)github\.io$/i.test(location.hostname || "");
+        if (onGithubPages && !apiBase) {
+          cache[section] = buildLocalFallbackBrief(section, ctx);
+          cache[section].staticNote =
+            "Running directly on GitHub Pages (Live Weather + PM2.5 + Local Analysis). Add a hosted server URL in Settings to enable server Gemini insights.";
+          briefLoading = false;
+          save(false);
+          R();
+          return;
+        }
+        try {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ section, context: ctx }),
+          });
+          const payload = await res.json().catch(() => null);
+          if (!res.ok || !payload?.ok) {
+            const errMsg = payload?.error || `HTTP ${res.status}`;
+            const fb = buildLocalFallbackBrief(section, ctx);
+            if (res.status === 404 || res.status === 405) {
+              fb.staticNote =
+                "Static host detected (Live Weather + PM2.5 + Local Analysis active).";
+            } else {
+              fb.serverNotice = errMsg;
+            }
+            cache[section] = fb;
+          } else {
+            cache[section] = {
+              mode: "gemini",
+              model: payload.model || "gemini-4-hydrogen",
+              fetchedAt: Date.now(),
+              weather,
+              data: payload.data || {},
+              sources: payload.sources || [],
+            };
+          }
+          save(false);
+        } catch (err) {
+          const fb = buildLocalFallbackBrief(section, ctx);
+          fb.serverNotice =
+            onGithubPages
+              ? "Could not reach hosted AI server URL — showing Live Weather & local analysis."
+              : `Offline or server unavailable (${err?.message || "network error"}) — showing local analysis.`;
+          cache[section] = fb;
+          save(false);
+        } finally {
+          briefLoading = false;
+          R();
+        }
+      };
+      const vBrief = () => {
+        const today = td(),
+          loc = ensureWeatherLoc(),
+          cache = S.dailyBriefs[today] || {},
+          section = activeBriefSection(),
+          entry = cache[section],
+          morningEntry = cache.morning,
+          w = entry?.weather || cache.weather || {},
+          z = zodiacFromDate(S.prof?.birthday),
+          ctx = buildBriefContext(w),
+          rereads = ensureRereadNotes().slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0));
+
+        const topStrip = `<div class="br-weather-strip">
+          <div class="br-w-main">
+            <div class="br-w-city"><b>📍 ${esc(w.city || loc.name)}</b><span>${w.tempC != null ? `${Math.round(w.tempC)}°C · ${esc(w.condition)}` : "Loading weather…"}</span></div>
+            <div class="br-w-metrics">
+              <span>☔ Rain ${w.rainProb != null ? `${w.rainProb}%` : "—"}${w.umbrella ? " · Umbrella" : ""}</span>
+              <span>💨 PM2.5 ${w.pm25 != null ? `${Number(w.pm25).toFixed(1)} µg/m³ (${w.pmBand})` : "—"}</span>
+            </div>
+          </div>
+          <div class="br-w-acts">
+            <button type="button" class="g-btn sm" onclick="A.briefToggleLoc()">${briefLocOpen ? "Close" : "City / GPS"}</button>
+            <button type="button" class="g-btn sm pri" ${briefLoading ? "disabled" : ""} onclick="A.briefRefresh()">${briefLoading ? "Analyzing…" : "↻ Refresh"}</button>
+          </div>
+        </div>
+        ${
+          briefLocOpen
+            ? `<div class="br-loc-drawer">
+                <div class="row" style="margin:0"><input id="br-city-q" placeholder="Enter city (e.g. Bangkok, Chiang Mai)" onkeydown="if(event.key==='Enter')A.briefCitySearch('br-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('br-city-q')">Find</button><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 GPS</button></div>
+                ${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}
+                <div class="row" style="margin:6px 0 0"><label style="flex:1;font-size:12px">🎂 Birthday (Horoscope)<input type="date" value="${esc(S.prof?.birthday || "")}" onchange="A.pbday(this.value)"></label></div>
+              </div>`
+            : ""
+        }`;
+
+        const tabsBar = `<div class="g-seg br-tabs">
+          <button type="button" class="${briefTab === "brief" ? "on" : ""}" onclick="A.briefTab('brief')">✨ Daily Brief</button>
+          <button type="button" class="${briefTab === "discipline" ? "on" : ""}" onclick="A.briefTab('discipline')">🧭 Discipline &amp; Reread</button>
+        </div>`;
+
+        const bannerNotice = entry?.staticNote
+          ? `<div class="br-notice">${esc(entry.staticNote)}</div>`
+          : entry?.serverNotice
+            ? `<div class="br-notice warn">${esc(entry.serverNotice)}</div>`
+            : entry?.mode === "gemini"
+              ? `<div class="br-meta-line">Analyzed by Gemini free tier · Synced ${esc(new Date(entry.fetchedAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}</div>`
+              : "";
+
+        let bodyHtml = "";
+        if (briefLoading && !entry?.data) {
+          bodyHtml = `<div class="card" style="text-align:center;padding:24px"><b style="color:#6c4ec4">Analyzing today's data…</b><div class="g-sub" style="margin-top:4px">Checking outdoor weather, PM2.5, and your daily logs.</div></div>`;
+        } else if (section === "morning") {
+          const d = entry?.data || {};
+          bodyHtml = `<div class="br-cols">
+            <div class="br-panel">
+              <h4>🌤 Overall Day Analysis</h4>
+              <p class="br-prose">${esc(d.overview || d.rawText || "Tap Refresh to generate your Morning Brief.")}</p>
+              <div class="br-subcard"><b>🌡 Weather &amp; Temperature</b><p>${esc(d.weatherAdvice || (w.tempC != null ? `${Math.round(w.tempC)}°C` : "—"))}</p></div>
+              <div class="br-subcard"><b>☔ Umbrella &amp; PM2.5</b><p>${esc(d.umbrellaAdvice || "")}</p><p style="margin-top:4px">${esc(d.pm25Advice || w.pmAdvice || "")}</p></div>
+            </div>
+            <div class="br-panel">
+              <h4>✨ Daily Horoscope ${z ? `· ${esc(z.label)}` : ""}</h4>
+              <p class="br-prose">${esc(d.horoscope || "Set your birthday to unlock your daily horoscope.")}</p>
+              ${!S.prof?.birthday ? `<div class="row" style="margin:6px 0"><input type="date" aria-label="Birthday" onchange="A.pbday(this.value)"></div>` : ""}
+              ${(d.morningSteps || []).length ? `<h4 style="margin-top:12px">🎯 Priorities</h4><ol class="br-steps">${d.morningSteps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
+            </div>
+          </div>`;
+        } else if (section === "evening") {
+          const d = entry?.data || {},
+            md = morningEntry?.data;
+          bodyHtml = `<div class="br-cols">
+            <div class="br-panel">
+              <h4>✓ Done Until Now</h4>
+              <p class="br-prose">${esc(d.doneSummary || "")}</p>
+              ${ctx.doneToday.length ? `<ul class="br-list">${ctx.doneToday.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<small class="g-sub">Nothing checked off yet today.</small>`}
+              <h4 style="margin-top:12px">⏳ Still Left Today</h4>
+              <p class="br-prose">${esc(d.leftSummary || "")}</p>
+              ${ctx.remainingToday.length ? `<ul class="br-list">${ctx.remainingToday.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<small class="g-sub">All scheduled items are clear.</small>`}
+            </div>
+            <div class="br-panel">
+              <h4>📋 What To Do In Order</h4>
+              ${(d.orderedPlan || []).length ? `<ol class="br-steps">${d.orderedPlan.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : `<p class="br-prose">${esc(d.rawText || "Tap Refresh to build your ordered plan.")}</p>`}
+              <h4 style="margin-top:12px">🔔 Focus &amp; Warnings (No Trade)</h4>
+              ${(d.warningsAndFocus || []).length ? `<ul class="br-list">${d.warningsAndFocus.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
+              ${(entry?.sources || []).length ? `<div class="br-sources"><span>Sources:</span> ${entry.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join(" · ")}</div>` : ""}
+            </div>
+          </div>
+          <details class="br-prev-details" ontoggle="if(this.open)A.briefSyncMorning()">
+            <summary>🌤 Weather &amp; Horoscope Outlook ${z ? `· ${esc(z.label)}` : ""}</summary>
+            ${
+              md
+                ? `<div class="br-prev-body">
+                    <p class="br-prose">${esc(md.overview || "")}</p>
+                    <p class="br-prose" style="margin-top:6px"><b>☔ &amp; 💨:</b> ${esc(md.umbrellaAdvice || "")} ${esc(md.pm25Advice || "")}</p>
+                    <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>
+                  </div>`
+                : `<div class="br-prev-body"><small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Opening to sync today's weather & horoscope outlook…"}</small></div>`
+            }
+          </details>`;
+        } else {
+          const d = entry?.data || {},
+            st = ctx.stats7d || {},
+            saveBtn = (text, source) =>
+              text
+                ? `<button type="button" class="g-btn sm" onclick="A.rereadSaveText(${esc(JSON.stringify(text))},${esc(JSON.stringify(source))})">📌 Save to Reread</button>`
+                : "";
+          bodyHtml = `<div class="g-tiles br-kpi-strip">
+              <div class="g-tile"><b>${st.habitRate7dPct || 0}%</b><small>7d Habits</small></div>
+              <div class="g-tile"><b>${st.activeDaysAllTime || 0}</b><small>Active Days</small></div>
+              <div class="g-tile"><b>${st.sleepLogsLast7d || 0}/7</b><small>Sleep Logs</small></div>
+              <div class="g-tile"><b>${st.pauseCartSkipped || 0}</b><small>Impulse Skips</small></div>
+            </div>
+            <div class="br-cols">
+              <div class="br-panel">
+                <div class="br-head-act"><h4>🧭 How Discipline Is Right Now</h4>${saveBtn(d.disciplineState, "Discipline check")}</div>
+                <p class="br-prose">${esc(d.disciplineState || d.rawText || "Tap Refresh to analyze your consistency.")}</p>
+                <div class="br-head-act" style="margin-top:10px"><h4>🌿 How It Affects Daily Life</h4>${saveBtn(d.dailyLifeEffect, "Daily life effect")}</div>
+                <p class="br-prose">${esc(d.dailyLifeEffect || "")}</p>
+                ${(d.improvements || []).length ? `<h4 style="margin-top:10px">🛠 Practical Improvements</h4><div class="br-imp-list">${d.improvements.map((imp) => `<div class="br-imp-row"><span>${esc(imp)}</span>${saveBtn(imp, "Improvement")}</div>`).join("")}</div>` : ""}
+                ${(d.rereadTakeaways || []).length ? `<h4 style="margin-top:10px">💡 Suggested Reread Notes</h4><div class="br-imp-list">${d.rereadTakeaways.map((tk) => `<div class="br-imp-row"><span>${esc(tk)}</span>${saveBtn(tk, "Gemini reflection")}</div>`).join("")}</div>` : ""}
+              </div>
+              <div class="br-panel">
+                <h4>📖 What I Want to Reread</h4>
+                <div class="row" style="margin:4px 0 8px">
+                  <input id="rr-in" placeholder="Write a reminder or lesson to reread when tired…" onkeydown="if(event.key==='Enter')A.rereadAdd()">
+                  <button type="button" class="g-btn sm pri" onclick="A.rereadAdd()">＋ Save</button>
+                </div>
+                <div class="br-reread-list">
+                  ${
+                    rereads.length
+                      ? rereads
+                          .map(
+                            (r) => `<div class="br-rr-card${r.pinned ? " is-pinned" : ""}">
+                              <div class="br-rr-meta"><span>${r.pinned ? "Pinned · " : ""}${esc(r.source || "Personal")} · ${esc(td(new Date(r.createdAt || Date.now())))}</span><div><button type="button" class="s" onclick="A.rereadPin('${r.id}')">${r.pinned ? "📌" : "Pin"}</button><button type="button" class="s" onclick="A.rereadDel('${r.id}')">${dc === "rr:" + r.id ? "?" : "✕"}</button></div></div>
+                              <p>${esc(r.text)}</p>
+                            </div>`,
+                          )
+                          .join("")
+                      : `<div class="g-empty"><b>📖</b>Save insights from the left or write personal consistency reminders to reread anytime.</div>`
+                  }
+                </div>
+              </div>
+            </div>`;
+        }
+        return topStrip + tabsBar + bannerNotice + bodyHtml;
+      };
       // ---------- actions
       const A = {
         open: (k) =>
@@ -3906,7 +4943,12 @@
             : {
                 set: () => show("⚙ Settings", vSet),
                 stats: () => show("📊 Your stats", vStats),
-              guide: () => openGuidePop(false),
+                brief: () => {
+                  briefTab = "brief";
+                  show("✨ Daily Brief & Consistency", vBrief);
+                  fetchBriefSection(activeBriefSection(), false);
+                },
+                guide: () => openGuidePop(false),
               timer: () => show("⏱ Focus timer", vTimer),
                 mani: () => {
                   md = td();
@@ -3929,6 +4971,175 @@
         close: () => {
           $("#m").hidden = true;
           cur = 0;
+        },
+        closeQuickPop: () => closeQuickPop(),
+        guideNext: () => {
+          guideIdx = (guideIdx + 1) % guideSuggestionsList().length;
+          R();
+        },
+        openDump: () => {
+          openQuickPop(
+            `<div class="guide-pop md-pop">
+              <div class="guide-pop-head">
+                <span class="guide-pop-greet">💭 Mind Dump</span>
+                <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Close">✕</button>
+              </div>
+              <textarea id="md_text" class="md-box" rows="5" placeholder="Empty your head here… nothing saves unless you choose to."></textarea>
+              <div id="md_msg" class="g-sub" style="margin-top:4px"></div>
+              <div class="md-acts">
+                <button type="button" class="g-btn pri" onclick="A.dumpKeep()">Keep it</button>
+                <button type="button" class="g-btn gold" onclick="A.dumpToTask()">Turn into task</button>
+                <button type="button" class="g-btn" onclick="A.dumpDiscard()">Delete</button>
+              </div>
+            </div>`,
+            true,
+          );
+          setTimeout(() => $("#md_text")?.focus(), 20);
+        },
+        dumpKeep: () => {
+          const txt = ($("#md_text")?.value || "").trim();
+          if (!txt) {
+            if ($("#md_msg")) $("#md_msg").textContent = "Write a thought first, or press Delete to close.";
+            $("#md_text")?.focus();
+            return;
+          }
+          const now = Date.now(),
+            isLong = txt.includes("\n") || txt.length > 140;
+          ensureNotesList().unshift({
+            id: id(),
+            kind: isLong ? "long" : "quick",
+            title: "",
+            body: txt,
+            pinned: false,
+            createdAt: now,
+            updatedAt: now,
+          });
+          save();
+          closeQuickPop();
+          R();
+        },
+        dumpToTask: () => {
+          const txt = ($("#md_text")?.value || "").trim();
+          if (!txt) {
+            if ($("#md_msg")) $("#md_msg").textContent = "Write a task first, or press Delete to close.";
+            $("#md_text")?.focus();
+            return;
+          }
+          const lines = txt.split(/\r?\n/),
+            title = lines[0].trim().slice(0, 120) || "Task from Mind Dump",
+            rest = lines.slice(1).join("\n").trim(),
+            cats = ensureTaskCategories(),
+            tid = id();
+          S.tasks.push({
+            id: tid,
+            n: title,
+            no: rest,
+            cat: cats[0].id,
+            pl: td(),
+            dl: "",
+            rp: "none",
+            ef: 2,
+            im: 3,
+          });
+          collapsedTasks.add(tid);
+          save();
+          closeQuickPop();
+          R();
+        },
+        dumpDiscard: () => {
+          closeQuickPop();
+        },
+        otToggleEdit: () => {
+          otEditOpen = !otEditOpen;
+          renderOneThingBar();
+          if (otEditOpen) setTimeout(() => $("#ot-custom-in")?.focus(), 20);
+        },
+        otNext: () => {
+          const ot = ensureOneThing();
+          ot.mode = "auto";
+          ot.refId = "";
+          ot.done = false;
+          ot.doneTitle = "";
+          ot.skipIdx = (ot.skipIdx || 0) + 1;
+          save();
+          renderOneThingBar();
+        },
+        otPick: (kind, refId) => {
+          const ot = ensureOneThing();
+          ot.mode = kind;
+          ot.refId = refId;
+          ot.done = false;
+          otEditOpen = false;
+          save();
+          renderOneThingBar();
+        },
+        otSetCustom: () => {
+          const txt = ($("#ot-custom-in")?.value || "").trim();
+          if (!txt) return;
+          const ot = ensureOneThing();
+          ot.mode = "custom";
+          ot.customText = txt;
+          ot.refId = "";
+          ot.done = false;
+          otEditOpen = false;
+          save();
+          renderOneThingBar();
+        },
+        otResetAuto: () => {
+          const ot = ensureOneThing();
+          ot.mode = "auto";
+          ot.refId = "";
+          ot.customText = "";
+          ot.done = false;
+          ot.doneTitle = "";
+          otEditOpen = false;
+          save();
+          renderOneThingBar();
+        },
+        otDone: () => {
+          const item = resolveOneThing(),
+            ot = ensureOneThing(),
+            today = td();
+          if (!item || item.done) return;
+          if (item.rawKind === "task") {
+            ot.done = true;
+            ot.doneTitle = item.title;
+            A.tdone(item.refId);
+            return;
+          }
+          if (item.rawKind === "habit") {
+            ot.done = true;
+            ot.doneTitle = item.title;
+            A.tick(today, item.refId);
+            return;
+          }
+          ot.done = true;
+          ot.doneTitle = item.title;
+          xp(10);
+          save();
+          renderOneThingBar();
+        },
+        wbStartToday: () => {
+          S.lastVisitDate = td();
+          closeQuickPop();
+          save();
+          const curWeek = weekStartOf(td()),
+            prevWeek = dayoff(curWeek, -7);
+          if (S.weeklyRecapSeenWeek !== curWeek && buildWeeklyRecap(prevWeek).hasAny) {
+            openWeeklyRecapPop(prevWeek, true);
+          }
+        },
+        wbPickOne: () => {
+          S.lastVisitDate = td();
+          otEditOpen = true;
+          closeQuickPop();
+          save();
+          renderOneThingBar();
+          setTimeout(() => $("#ot-custom-in")?.focus(), 20);
+        },
+        openWeeklyRecap: (wStart) => {
+          const targetWeek = wStart || weekStartOf(td());
+          openWeeklyRecapPop(targetWeek, false);
         },
         login: async () => {
           syncState("Connecting…");
@@ -4221,7 +5432,43 @@
           } finally {
             visionBusy = false;
             R();
+            const qp = $("#quick-pop");
+            if (qp && !qp.hidden && qp.querySelector(".vision-lightbox")) A.vpicOpen(i);
           }
+        },
+        vpicOpen: (i) => {
+          const mode = visionBoardMode,
+            period = mode === "monthly" ? visionMonth : visionYear,
+            pics = ensureVisionPics(mode, period),
+            pic = pics[i];
+          if (!pic || !pic.src) return;
+          const filledIdx = pics.map((p, idx) => (p.src ? idx : -1)).filter((x) => x >= 0),
+            pos = filledIdx.indexOf(i),
+            prevIdx = filledIdx.length > 1 ? filledIdx[(pos - 1 + filledIdx.length) % filledIdx.length] : -1,
+            nextIdx = filledIdx.length > 1 ? filledIdx[(pos + 1) % filledIdx.length] : -1;
+          openQuickPop(`
+            <div class="guide-pop vision-lightbox" role="dialog" aria-modal="true" aria-label="${esc(pic.label)}">
+              <div class="guide-pop-head">
+                <div>
+                  <div class="guide-pop-kicker">${mode === "monthly" ? "Monthly" : "Yearly"} Vision · ${i + 1}/10</div>
+                  <b>${esc(pic.label)}</b>
+                </div>
+                <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Close full picture">✕</button>
+              </div>
+              <div class="vlb-stage">
+                ${prevIdx >= 0 ? `<button type="button" class="vlb-nav prev" onclick="A.vpicOpen(${prevIdx})" aria-label="Previous picture">◀</button>` : ""}
+                <img class="vlb-img" src="${pic.src}" alt="${esc(pic.label)}">
+                ${nextIdx >= 0 ? `<button type="button" class="vlb-nav next" onclick="A.vpicOpen(${nextIdx})" aria-label="Next picture">▶</button>` : ""}
+              </div>
+              <div class="vlb-acts">
+                <label class="g-btn sm vlb-replace">
+                  📷 Replace photo
+                  <input type="file" accept="image/*" hidden onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}>
+                </label>
+                <button type="button" class="g-btn sm pri" onclick="A.closeQuickPop()">Done</button>
+              </div>
+            </div>
+          `);
         },
         vplabel: (i, x) => {
           const slot = ensureVisionPics()[i];
@@ -5307,8 +6554,212 @@
           );
         },
         tsection: (k) => {
-          taskSection = k === "rewards" ? "rewards" : "tasks";
+          taskSection = ["tasks", "notes", "rewards"].includes(k) ? k : "tasks";
           if (taskSection == "tasks") taskPage = "overview";
+          R();
+        },
+        nsearch: (val) => {
+          window.__notesSearch = val || "";
+          const el = $("#notes-list-grid");
+          if (el && typeof window.__buildNotesGridHtml === "function") {
+            el.innerHTML = window.__buildNotesGridHtml();
+          } else R();
+        },
+        nfilter: (k) => {
+          window.__notesKindFilter = ["all", "quick", "bullet", "todo", "long"].includes(k) ? k : "all";
+          R();
+        },
+        nnewkind: (k) => {
+          const next = ["quick", "bullet", "todo", "long"].includes(k) ? k : "quick",
+            prev = window.__notesNewKind || "quick";
+          if ((prev === "quick" || prev === "long") && (next === "bullet" || next === "todo")) {
+            const raw = ($("#nn-body")?.value || window.__noteDraftBody || "").trim();
+            if (raw) {
+              window.__noteDraftItems = raw
+                .split(/\r?\n/)
+                .map((s) => s.replace(/^\s*(?:[-*•]|\[[ xX]?\])\s*/, "").trim())
+                .filter(Boolean)
+                .map((text) => ({ id: id(), text, done: false }));
+            }
+          } else if ((prev === "bullet" || prev === "todo") && (next === "quick" || next === "long")) {
+            const texts = (window.__noteDraftItems || []).map((x) => x.text.trim()).filter(Boolean);
+            if (texts.length) window.__noteDraftBody = texts.join("\n");
+          }
+          window.__notesNewKind = next;
+          R();
+        },
+        ndraftSet: (idx, val) => {
+          if (!Array.isArray(window.__noteDraftItems)) window.__noteDraftItems = [];
+          if (window.__noteDraftItems[idx]) window.__noteDraftItems[idx].text = val;
+        },
+        ndraftAdd: (afterIdx) => {
+          if (!Array.isArray(window.__noteDraftItems)) window.__noteDraftItems = [];
+          const newItem = { id: id(), text: "", done: false };
+          const pos = typeof afterIdx === "number" ? afterIdx + 1 : window.__noteDraftItems.length;
+          window.__noteDraftItems.splice(pos, 0, newItem);
+          R();
+          setTimeout(() => document.getElementById(`nn-item-${pos}`)?.focus(), 20);
+        },
+        ndraftDel: (idx) => {
+          if (!Array.isArray(window.__noteDraftItems)) return;
+          window.__noteDraftItems.splice(idx, 1);
+          if (!window.__noteDraftItems.length) window.__noteDraftItems.push({ id: id(), text: "", done: false });
+          R();
+        },
+        nadd: () => {
+          const kind = ["quick", "bullet", "todo", "long"].includes(window.__notesNewKind) ? window.__notesNewKind : "quick",
+            title = ($("#nn-title")?.value || window.__noteDraftTitle || "").trim(),
+            now = Date.now();
+          if (kind === "bullet" || kind === "todo") {
+            const items = (window.__noteDraftItems || [])
+              .map((x) => ({ id: x.id || id(), text: String(x.text || "").trim(), done: false }))
+              .filter((x) => x.text);
+            if (!title && !items.length) return;
+            ensureNotesList().unshift({
+              id: id(),
+              kind,
+              title,
+              body: items.map((x) => x.text).join("\n"),
+              items,
+              pinned: false,
+              createdAt: now,
+              updatedAt: now,
+            });
+            window.__noteDraftTitle = "";
+            window.__noteDraftItems = [
+              { id: id(), text: "", done: false },
+              { id: id(), text: "", done: false },
+            ];
+          } else {
+            const body = ($("#nn-body")?.value || window.__noteDraftBody || "").trim();
+            if (!title && !body) return;
+            ensureNotesList().unshift({
+              id: id(),
+              kind,
+              title,
+              body,
+              pinned: false,
+              createdAt: now,
+              updatedAt: now,
+            });
+            window.__noteDraftTitle = "";
+            window.__noteDraftBody = "";
+          }
+          save();
+          R();
+        },
+        npin: (nid) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n) return;
+          n.pinned = !n.pinned;
+          save();
+          R();
+        },
+        nedit: (nid) => {
+          window.__notesEditingId = window.__notesEditingId === nid ? null : nid;
+          R();
+        },
+        nset: (nid, field, val, noRerender) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n) return;
+          n[field] = val;
+          n.updatedAt = Date.now();
+          save();
+          if (!noRerender) R();
+        },
+        nsetkind: (nid, nextKind) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n || !["quick", "bullet", "todo", "long"].includes(nextKind)) return;
+          const prev = n.kind || "quick";
+          if ((prev === "quick" || prev === "long") && (nextKind === "bullet" || nextKind === "todo")) {
+            const lines = String(n.body || "")
+              .split(/\r?\n/)
+              .map((s) => s.replace(/^\s*(?:[-*•]|\[[ xX]?\])\s*/, "").trim())
+              .filter(Boolean);
+            n.items = lines.length
+              ? lines.map((text) => ({ id: id(), text, done: false }))
+              : [{ id: id(), text: "", done: false }];
+          } else if ((prev === "bullet" || prev === "todo") && (nextKind === "quick" || nextKind === "long")) {
+            if (Array.isArray(n.items) && n.items.length) {
+              n.body = n.items.map((x) => x.text).filter(Boolean).join("\n");
+            }
+          }
+          n.kind = nextKind;
+          n.updatedAt = Date.now();
+          save();
+          R();
+        },
+        ntodo: (nid, itemId, checked) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n || !Array.isArray(n.items)) return;
+          const it = n.items.find((x) => x.id === itemId);
+          if (!it) return;
+          it.done = !!checked;
+          n.updatedAt = Date.now();
+          save();
+          const el = $("#notes-list-grid");
+          if (el && typeof window.__buildNotesGridHtml === "function") {
+            el.innerHTML = window.__buildNotesGridHtml();
+          } else R();
+        },
+        nitemset: (nid, itemId, val) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n) return;
+          if (!Array.isArray(n.items)) n.items = [];
+          const it = n.items.find((x) => x.id === itemId);
+          if (!it) return;
+          it.text = val;
+          n.body = n.items.map((x) => x.text).filter(Boolean).join("\n");
+          n.updatedAt = Date.now();
+          save();
+        },
+        nitemadd: (nid) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n) return;
+          if (!Array.isArray(n.items)) n.items = [];
+          n.items.push({ id: id(), text: "", done: false });
+          n.updatedAt = Date.now();
+          save();
+          R();
+        },
+        nitemdel: (nid, itemId) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n || !Array.isArray(n.items)) return;
+          n.items = n.items.filter((x) => x.id !== itemId);
+          n.body = n.items.map((x) => x.text).filter(Boolean).join("\n");
+          n.updatedAt = Date.now();
+          save();
+          R();
+        },
+        ntotask: (nid) => {
+          const n = ensureNotesList().find((x) => x.id === nid);
+          if (!n) return;
+          const cats = ensureTaskCategories(),
+            tid = id(),
+            itemLines = Array.isArray(n.items) && n.items.length ? n.items.map((x) => `${x.done ? "[x] " : ""}${x.text}`).filter(Boolean) : [];
+          const bodyStr = itemLines.length ? itemLines.join("\n") : n.body || "";
+          const title = (n.title || bodyStr.split(/\r?\n/)[0] || "Task").trim().slice(0, 120);
+          S.tasks.push({
+            id: tid,
+            n: title,
+            no: n.title ? bodyStr : bodyStr.split(/\r?\n/).slice(1).join("\n"),
+            cat: cats[0].id,
+            pl: td(),
+            dl: "",
+            rp: "none",
+            ef: 2,
+            im: 3,
+          });
+          collapsedTasks.add(tid);
+          S.notesList = ensureNotesList().filter((x) => x.id !== nid);
+          save();
+          R();
+        },
+        ndel: (nid) => {
+          if (!sure("note:" + nid)) return;
+          S.notesList = ensureNotesList().filter((x) => x.id !== nid);
+          if (window.__notesEditingId === nid) window.__notesEditingId = null;
+          save();
           R();
         },
         rpage: (k) => {
@@ -5916,6 +7367,145 @@
         pname: (x) => {
           S.prof.name = x.trim();
           save();
+          badge();
+        },
+        pbday: (x) => {
+          S.prof.birthday = /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : "";
+          const today = td();
+          if (S.dailyBriefs?.[today]?.morning) delete S.dailyBriefs[today].morning;
+          save();
+          R();
+          if (curF === vBrief && activeBriefSection() === "morning") {
+            fetchBriefSection("morning", true);
+          }
+        },
+        briefApiSave: (url) => {
+          const clean = String(url || "").trim().replace(/\/+$/, "");
+          if (clean && !/^https?:\/\//i.test(clean)) {
+            alert("Server URL must start with http:// or https://");
+            return;
+          }
+          S.briefApiBase = clean;
+          save();
+          R();
+        },
+        briefTab: (tab) => {
+          briefTab = tab === "discipline" ? "discipline" : "brief";
+          R();
+          fetchBriefSection(activeBriefSection(), false);
+        },
+        briefRefresh: () => {
+          fetchBriefSection(activeBriefSection(), true);
+        },
+        briefSyncMorning: () => {
+          const today = td();
+          if (!S.dailyBriefs?.[today]?.morning?.data && !briefLoading) {
+            fetchBriefSection("morning", false);
+          }
+        },
+        briefToggleLoc: () => {
+          briefLocOpen = !briefLocOpen;
+          R();
+        },
+        briefCitySearch: async (inputId) => {
+          const q = (document.getElementById(inputId)?.value || "").trim();
+          if (!q) return;
+          try {
+            const res = await fetch(
+              `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`,
+            );
+            const data = res.ok ? await res.json() : null;
+            window.__briefCityResults = (data?.results || []).map((r) => ({
+              name: r.name,
+              lat: r.latitude,
+              lon: r.longitude,
+              label: `${r.name}${r.admin1 ? `, ${r.admin1}` : ""}${r.country_code ? ` (${r.country_code})` : ""}`,
+            }));
+            if (!window.__briefCityResults.length) alert("No matching city found. Try another spelling.");
+            R();
+          } catch {
+            alert("Could not search cities right now. Check connection or try GPS.");
+          }
+        },
+        briefPickCity: (idx) => {
+          const pick = (window.__briefCityResults || [])[idx];
+          if (!pick) return;
+          S.weatherLoc = { name: pick.name, lat: pick.lat, lon: pick.lon, useGps: false };
+          window.__briefCityResults = [];
+          briefLocOpen = false;
+          const today = td();
+          if (S.dailyBriefs?.[today]) delete S.dailyBriefs[today];
+          save();
+          R();
+          if (curF === vBrief) fetchBriefSection(activeBriefSection(), true);
+        },
+        briefGps: () => {
+          if (!navigator.geolocation) return alert("GPS is unavailable in this browser.");
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const lat = +pos.coords.latitude.toFixed(4),
+                lon = +pos.coords.longitude.toFixed(4);
+              S.weatherLoc = {
+                name: `My location (${lat.toFixed(2)}, ${lon.toFixed(2)})`,
+                lat,
+                lon,
+                useGps: true,
+              };
+              window.__briefCityResults = [];
+              briefLocOpen = false;
+              const today = td();
+              if (S.dailyBriefs?.[today]) delete S.dailyBriefs[today];
+              save();
+              R();
+              if (curF === vBrief) fetchBriefSection(activeBriefSection(), true);
+            },
+            () => alert("Location permission denied or unavailable. Search for your city instead."),
+            { timeout: 8000 },
+          );
+        },
+        rereadAdd: () => {
+          const el = $("#rr-in"),
+            txt = (el?.value || "").trim();
+          if (!txt) return;
+          ensureRereadNotes().unshift({
+            id: id(),
+            text: txt,
+            source: "Personal reminder",
+            pinned: true,
+            createdAt: Date.now(),
+          });
+          if (el) el.value = "";
+          save();
+          R();
+        },
+        rereadSaveText: (text, source) => {
+          const clean = String(text || "").trim();
+          if (!clean) return;
+          const list = ensureRereadNotes();
+          if (!list.some((x) => x.text === clean)) {
+            list.unshift({
+              id: id(),
+              text: clean,
+              source: source || "Gemini reflection",
+              pinned: false,
+              createdAt: Date.now(),
+            });
+            save();
+          }
+          R();
+        },
+        rereadPin: (rid) => {
+          const r = ensureRereadNotes().find((x) => x.id === rid);
+          if (!r) return;
+          r.pinned = !r.pinned;
+          save();
+          R();
+        },
+        rereadDel: (rid) => {
+          if (!sure("rr:" + rid)) return;
+          S.rereadNotes = ensureRereadNotes().filter((x) => x.id !== rid);
+          save();
+          R();
         },
         logout: async () => {
           clearTimeout(tm);
@@ -6209,7 +7799,8 @@
           R();
         },
       };
-      setTimeout(() => renderGuide(), 0);
+      renderOneThingBar();
+      setTimeout(() => bootEntryFlow(), 0);
       checkReminder();
       setInterval(checkReminder, 15000);
       document.addEventListener("visibilitychange", () => {
@@ -6220,6 +7811,11 @@
         .forEach((g) => (g.onkeydown = (e) => e.key == "Enter" && g.onclick()));
       document.addEventListener("keydown", (e) => {
         if (e.key != "Escape") return;
+        const qPop = $("#quick-pop");
+        if (qPop && !qPop.hidden && quickPopAllowBackdrop) {
+          closeQuickPop();
+          return;
+        }
         const gPop = $("#guide");
         if (gPop && !gPop.hidden) {
           closeGuidePop();
@@ -6288,6 +7884,7 @@
             } catch {}
             applyPos();
             badge();
+            renderOneThingBar();
             renderGuide();
             syncState(
               visionLoadError
