@@ -1,11 +1,11 @@
-const CACHE = "wonderland-v26";
+const CACHE = "wonderland-v27";
 const PRECACHE = [
   "./",
   "index.html",
   "css/style.css",
-  "js/app.js?v=26",
-  "js/gym.js?v=26",
-  "addon.js?v=26",
+  "js/app.js?v=27",
+  "js/gym.js?v=27",
+  "addon.js?v=27",
   "assets/gym.png",
   "assets/gym_tv.png",
   "assets/treadmil.png",

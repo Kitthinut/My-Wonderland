@@ -31,13 +31,13 @@
       <h1><img class="brand-ico" src="icon/icon-192.png?v=18" alt=""> My Wonderland</h1>
       <div class="hb">
         <span id="lv" class="lv" onclick="A.open('set')"></span
-        ><button id="briefbtn" onclick="A.open('brief')" aria-label="Daily brief">✨ Brief</button
-        ><button id="dumpbtn" onclick="A.openDump()" aria-label="Mind dump">💭 Dump</button
-        ><button id="statsbtn" onclick="A.open('stats')" aria-label="Your stats">
+        ><button id="briefbtn" onclick="A.open('brief')" title="Daily brief" aria-label="Daily brief">✨</button
+        ><button id="dumpbtn" onclick="A.openDump()" title="Mind dump" aria-label="Mind dump">💭</button
+        ><button id="statsbtn" onclick="A.open('stats')" title="Your stats" aria-label="Your stats">
           📊
         </button>
-        <button id="guidebtn" onclick="A.openGuidePop()" aria-label="Daily suggestion">?</button>
-        <button id="gear" onclick="A.open('set')" aria-label="Settings">
+        <button id="guidebtn" onclick="A.openGuidePop()" title="Daily suggestion" aria-label="Daily suggestion">?</button>
+        <button id="gear" onclick="A.open('set')" title="Settings" aria-label="Settings">
           ⚙
         </button>
       </div>
@@ -168,7 +168,7 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        const JS_V = "26";
+        const JS_V = "27";
         for (const src of [
           `js/app.js?v=${JS_V}`,
           `addon.js?v=${JS_V}`,

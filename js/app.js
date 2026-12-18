@@ -122,6 +122,7 @@
         revision = 0,
         unsub = null,
         unsubVision = null,
+        pendingVisionConflict = null,
         visionBoardsDirty =
           !!S.visionBoardsPending || Array.isArray(S.visionPics),
         syncMsg = "";
@@ -250,6 +251,165 @@
           });
           return entries;
         },
+        normalizeVisionSlots = (pictures) =>
+          VISION_LABELS.map((label, i) => {
+            const item = Array.isArray(pictures) ? pictures[i] : null;
+            return {
+              label: String(item?.label || label).trim() || label,
+              src: String(item?.src || ""),
+            };
+          }),
+        normalizeVisionMap = (boards) => {
+          const out = { monthly: {}, yearly: {} };
+          ["monthly", "yearly"].forEach((mode) => {
+            Object.entries(boards?.[mode] || {})
+              .sort(([a], [b]) => a.localeCompare(b))
+              .forEach(([period, pictures]) => {
+                const validPeriod =
+                  mode === "monthly"
+                    ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period)
+                    : /^\d{4}$/.test(period);
+                if (!validPeriod || !Array.isArray(pictures)) return;
+                const slots = normalizeVisionSlots(pictures);
+                const hasCustom = slots.some(
+                  (slot, idx) => slot.src || slot.label !== VISION_LABELS[idx],
+                );
+                if (hasCustom) out[mode][period] = slots;
+              });
+          });
+          return out;
+        },
+        visionBoardStats = (boards) => {
+          const norm = normalizeVisionMap(boards);
+          let photos = 0,
+            labels = 0;
+          const periods = [],
+            thumbs = [];
+          ["monthly", "yearly"].forEach((mode) => {
+            Object.entries(norm[mode]).forEach(([period, slots]) => {
+              periods.push(period);
+              slots.forEach((slot, idx) => {
+                if (slot.src) {
+                  photos++;
+                  if (thumbs.length < 4) thumbs.push(slot.src);
+                }
+                if (slot.label !== VISION_LABELS[idx]) labels++;
+              });
+            });
+          });
+          return {
+            photos,
+            labels,
+            periods,
+            thumbs,
+            hasData: photos > 0 || labels > 0,
+          };
+        },
+        visionBoardsEqual = (a, b) =>
+          JSON.stringify(normalizeVisionMap(a)) ===
+          JSON.stringify(normalizeVisionMap(b)),
+        visionBoardSig = (boards) => {
+          const str = JSON.stringify(normalizeVisionMap(boards));
+          let h = 2166136261;
+          for (let i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+          }
+          return `${(h >>> 0).toString(36)}_${str.length}`;
+        },
+        getSyncedVisionSig = (targetUid) => {
+          try {
+            return targetUid ? localStorage.getItem(`${KEY}_vsig_${targetUid}`) || "" : "";
+          } catch {
+            return "";
+          }
+        },
+        setSyncedVisionSig = (targetUid, boards) => {
+          if (!targetUid) return;
+          try {
+            localStorage.setItem(`${KEY}_vsig_${targetUid}`, visionBoardSig(boards));
+          } catch {}
+        },
+        mergeVisionBoards = (primary, secondary) => {
+          const pNorm = normalizeVisionMap(primary),
+            sNorm = normalizeVisionMap(secondary),
+            out = { monthly: {}, yearly: {} };
+          ["monthly", "yearly"].forEach((mode) => {
+            const periods = new Set([
+              ...Object.keys(pNorm[mode]),
+              ...Object.keys(sNorm[mode]),
+            ]);
+            periods.forEach((period) => {
+              const pSlots = pNorm[mode][period] || normalizeVisionSlots([]),
+                sSlots = sNorm[mode][period] || normalizeVisionSlots([]);
+              out[mode][period] = VISION_LABELS.map((defLbl, idx) => {
+                const ps = pSlots[idx],
+                  ss = sSlots[idx];
+                return {
+                  id: id(),
+                  label:
+                    ps.label !== defLbl
+                      ? ps.label
+                      : ss.label !== defLbl
+                        ? ss.label
+                        : defLbl,
+                  src: ps.src || ss.src || "",
+                };
+              });
+            });
+          });
+          return out;
+        },
+        triggerVisionConflict = (targetUid, localBoards, cloudBoards, source = "firebase") => {
+          const cleanLocal = clean(localBoards || { monthly: {}, yearly: {} }),
+            cleanCloud = clean(cloudBoards || { monthly: {}, yearly: {} });
+          pendingVisionConflict = {
+            uid: targetUid,
+            localBoards: cleanLocal,
+            cloudBoards: cleanCloud,
+            localStats: visionBoardStats(cleanLocal),
+            cloudStats: visionBoardStats(cleanCloud),
+            source,
+          };
+          syncState("Vision board data conflict — choose keep or overwrite");
+          openVisionConflictPop();
+          if (curF === vVisionBoard) R();
+        },
+        openVisionConflictPop = () => {
+          const c = pendingVisionConflict;
+          if (!c) return;
+          const renderSide = (title, stats) => `
+            <div class="vision-conflict-side">
+              <b>${title}</b>
+              <small>${stats.photos} photo${stats.photos === 1 ? "" : "s"}${stats.periods.length ? ` · ${esc(stats.periods.slice(0, 3).join(", "))}${stats.periods.length > 3 ? "…" : ""}` : ""}</small>
+              ${
+                stats.thumbs.length
+                  ? `<div class="vision-conflict-thumbs">${stats.thumbs.map((src) => `<img src="${src}" alt="Vision preview">`).join("")}</div>`
+                  : `<small style="margin:0;opacity:.75">${stats.labels} custom label${stats.labels === 1 ? "" : "s"}</small>`
+              }
+            </div>`;
+          openQuickPop(`
+            <div class="guide-pop vision-lightbox" role="dialog" aria-modal="true" aria-label="Vision board data conflict">
+              <div class="guide-pop-head">
+                <div>
+                  <div class="guide-pop-kicker">Vision Board · Sync check</div>
+                  <b>Existing data detected</b>
+                </div>
+                <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Decide later">✕</button>
+              </div>
+              <p class="guide-pop-detail" style="margin:6px 0 8px">Both your device and Firebase already have different Vision Board data. Choose whether to overwrite or keep the same data:</p>
+              <div class="vision-conflict-cols">
+                ${renderSide("📱 This Device (Current)", c.localStats)}
+                ${renderSide("☁️ Firebase (Saved)", c.cloudStats)}
+              </div>
+              <div class="vision-conflict-stack">
+                <button type="button" class="g-btn pri" onclick="A.resolveVisionConflict('keep_local')">Keep this device's data (Overwrite Firebase)</button>
+                <button type="button" class="g-btn" onclick="A.resolveVisionConflict('keep_cloud')">Keep Firebase data (Overwrite this device)</button>
+                <button type="button" class="g-btn gold" onclick="A.resolveVisionConflict('merge')">Keep both (Merge all photos)</button>
+              </div>
+            </div>
+          `, true);
+        },
         readVisionBoards = async (targetUid) => {
           const snapshot = await fb.s.getDocs(
               fb.s.collection(fb.db, "users", targetUid, "visionBoards"),
@@ -324,7 +484,7 @@
           const vs = $("#vision-sync-st");
           if (vs) vs.textContent = m;
         },
-        push = (forceBoards = false) => {
+        push = (forceBoards = false, opts = {}) => {
           if (!uid || !fb) return Promise.resolve(false);
           if (Array.isArray(S.visionPics)) ensureVisionBoards();
           const removed = prune();
@@ -332,8 +492,11 @@
             revision++;
             if (!persistLocal()) return Promise.resolve(false);
           }
+          const allowOverwrite = !!opts.allowOverwrite;
+          const manualVisionSync = !!opts.manualVisionSync;
           const syncBoards =
-            !!forceBoards || visionBoardsDirty || !!S.visionBoardsPending;
+            (!!forceBoards || visionBoardsDirty || !!S.visionBoardsPending) &&
+            (!pendingVisionConflict || allowOverwrite);
           const cloudState = { ...S, uid };
           delete cloudState.visionBoards;
           delete cloudState.visionBoardsPending;
@@ -352,11 +515,48 @@
           return (async () => {
             try {
               let usedInlineFallback = false;
+              let boardConflictFound = false;
               if (syncBoards) {
-                const res = await syncVisionBoards(pushedUid, boardSnapshot);
-                if (res?.inlineFallback) {
-                  usedInlineFallback = true;
-                  cloudState.visionBoardsInline = boardSnapshot;
+                if (!allowOverwrite) {
+                  let existingCloud = null;
+                  try {
+                    const subCloud = await readVisionBoards(pushedUid);
+                    if (visionBoardStats(subCloud).hasData) existingCloud = subCloud;
+                  } catch {}
+                  if (!existingCloud) {
+                    try {
+                      const userSnap = await fb.s.getDoc(
+                        fb.s.doc(fb.db, "users", pushedUid),
+                      );
+                      const inline = userSnap.data()?.visionBoardsInline;
+                      if (inline && visionBoardStats(inline).hasData)
+                        existingCloud = inline;
+                    } catch {}
+                  }
+                  if (
+                    existingCloud &&
+                    visionBoardStats(existingCloud).hasData &&
+                    !visionBoardsEqual(existingCloud, boardSnapshot) &&
+                    (manualVisionSync ||
+                      getSyncedVisionSig(pushedUid) !== visionBoardSig(existingCloud))
+                  ) {
+                    boardConflictFound = true;
+                    triggerVisionConflict(
+                      pushedUid,
+                      boardSnapshot,
+                      existingCloud,
+                      "push",
+                    );
+                  }
+                }
+                if (!boardConflictFound) {
+                  const res = await syncVisionBoards(pushedUid, boardSnapshot);
+                  if (res?.inlineFallback) {
+                    usedInlineFallback = true;
+                    cloudState.visionBoardsInline = boardSnapshot;
+                  }
+                } else {
+                  delete cloudState.visionUpdatedAt;
                 }
               }
               const snapshot = clean(cloudState);
@@ -370,24 +570,27 @@
               }
               await fb.s.setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot);
               if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push(syncBoards);
-              if (syncBoards) {
+              if (revision !== pushedRevision) return push(syncBoards, opts);
+              if (syncBoards && !boardConflictFound) {
                 visionBoardsDirty = false;
                 S.visionBoardsPending = false;
+                setSyncedVisionSig(pushedUid, boardSnapshot);
                 persistLocal();
               }
               dirty = 0;
               const archiveSynced = await flushArchive();
               if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push();
+              if (revision !== pushedRevision) return push(false, opts);
               syncState(
-                archiveSynced
-                  ? (usedInlineFallback
-                      ? "Synced (profile fallback) "
-                      : "Synced ") + new Date().toLocaleTimeString()
-                  : "Main data synced; archive pending.",
+                boardConflictFound
+                  ? "Vision board conflict — choose keep or overwrite"
+                  : archiveSynced
+                    ? (usedInlineFallback
+                        ? "Synced (profile fallback) "
+                        : "Synced ") + new Date().toLocaleTimeString()
+                    : "Main data synced; archive pending.",
               );
-              return archiveSynced;
+              return archiveSynced && !boardConflictFound;
             } catch (e) {
               console.error("Firebase sync failed:", e);
               syncState("Sync failed: " + e.message);
@@ -1788,10 +1991,24 @@
             .join("");
         const vSyncText = !uid
           ? "Not signed in — sign in under Settings to sync."
-          : visionBoardsDirty || S.visionBoardsPending
-            ? "Pending Firebase sync…"
-            : syncMsg || "Synced";
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · <span id="vision-sync-st">${esc(vSyncText)}</span></small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.sync()">↻ Sync</button>` : ""}<span>${filled}/10</span></div></div><div class="vision-grid">${slots}</div></section>`;
+          : pendingVisionConflict
+            ? "Existing data found — choose keep or overwrite."
+            : visionBoardsDirty || S.visionBoardsPending
+              ? "Pending Firebase sync…"
+              : syncMsg || "Synced";
+        const conflictBanner = pendingVisionConflict
+          ? `<div class="vision-conflict-box">
+              <b>⚠️ Existing Vision Board Data Detected</b>
+              <div class="vision-conflict-meta">This device has ${pendingVisionConflict.localStats.photos} photo(s) and Firebase has ${pendingVisionConflict.cloudStats.photos} photo(s). Choose whether to keep or overwrite:</div>
+              <div class="vision-conflict-acts">
+                <button type="button" class="g-btn sm pri" onclick="A.resolveVisionConflict('keep_local')">Keep Same (This Device)</button>
+                <button type="button" class="g-btn sm" onclick="A.resolveVisionConflict('keep_cloud')">Overwrite With Firebase</button>
+                <button type="button" class="g-btn sm gold" onclick="A.resolveVisionConflict('merge')">Merge Both</button>
+                <button type="button" class="g-btn sm" onclick="A.openVisionConflictPop()">Compare Previews</button>
+              </div>
+            </div>`
+          : "";
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · <span id="vision-sync-st">${esc(vSyncText)}</span></small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardSync()">↻ Sync</button>` : ""}<span>${filled}/10</span></div></div>${conflictBanner}<div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -5645,6 +5862,42 @@
           } else visionYear = String(+visionYear + delta);
           R();
         },
+        vboardSync: () => {
+          if (!uid || !fb) return alert("Sign in first to sync.");
+          if (pendingVisionConflict) return openVisionConflictPop();
+          push(true, { manualVisionSync: true });
+        },
+        openVisionConflictPop: () => openVisionConflictPop(),
+        resolveVisionConflict: (choice) => {
+          const c = pendingVisionConflict;
+          if (!c) return;
+          if (choice === "keep_cloud") {
+            S.visionBoards = clean(c.cloudBoards || { monthly: {}, yearly: {} });
+            delete S.visionPics;
+            pendingVisionConflict = null;
+            visionBoardsDirty = false;
+            S.visionBoardsPending = false;
+            setSyncedVisionSig(uid || c.uid, S.visionBoards);
+            closeQuickPop();
+            persistLocal(S);
+            syncState("Kept Firebase data · " + new Date().toLocaleTimeString());
+            R();
+            return;
+          }
+          if (choice === "merge") {
+            S.visionBoards = mergeVisionBoards(c.localBoards, c.cloudBoards);
+          } else {
+            S.visionBoards = clean(c.localBoards || { monthly: {}, yearly: {} });
+          }
+          delete S.visionPics;
+          pendingVisionConflict = null;
+          visionBoardsDirty = true;
+          S.visionBoardsPending = true;
+          closeQuickPop();
+          persistLocal(S);
+          R();
+          push(true, { allowOverwrite: true });
+        },
         fadd: () => {
           const n = v("fn").trim();
           if (!n) return;
@@ -7860,8 +8113,11 @@
         },
         sync: () => {
           if (!uid || !fb) return alert("Sign in first to sync.");
+          if (pendingVisionConflict) return openVisionConflictPop();
           const hasLocalBoards = visionBoardEntries(S.visionBoards).length > 0;
-          push(hasLocalBoards || visionBoardsDirty || !!S.visionBoardsPending);
+          push(hasLocalBoards || visionBoardsDirty || !!S.visionBoardsPending, {
+            manualVisionSync: true,
+          });
         },
         // storage housekeeping
         slim: () => {
@@ -8000,9 +8256,10 @@
           // Replace local state with the cloud copy for this account.
           const adopt = async (r) => {
             const localBoardsBefore = clean(S.visionBoards || { monthly: {}, yearly: {} });
-            const localHadBoards =
+            const localStatsBefore = visionBoardStats(localBoardsBefore);
+            const localHadUnsynced =
               (visionBoardsDirty || S.visionBoardsPending) &&
-              visionBoardEntries(localBoardsBefore).length > 0;
+              localStatsBefore.hasData;
             const inlineCloudBoards =
               r?.visionBoardsInline && typeof r.visionBoardsInline === "object"
                 ? r.visionBoardsInline
@@ -8015,7 +8272,7 @@
             next.doneTasks = (next.doneTasks || []).slice(-50);
             next.claimedRewards = (next.claimedRewards || []).slice(-50);
             const rootHasVision =
-              visionBoardEntries(next.visionBoards).length > 0 ||
+              visionBoardStats(next.visionBoards).hasData ||
               (Array.isArray(next.visionPics) &&
                 next.visionPics.some((picture) => picture?.src));
             let cloudBoards = null,
@@ -8027,26 +8284,38 @@
               console.error("Firebase vision boards could not be loaded:", e);
             }
             const subHasCloudVision =
-              cloudBoards && visionBoardEntries(cloudBoards).length > 0;
+              cloudBoards && visionBoardStats(cloudBoards).hasData;
             const inlineHasCloudVision =
-              inlineCloudBoards && visionBoardEntries(inlineCloudBoards).length > 0;
-            const hasCloudVision = subHasCloudVision || inlineHasCloudVision;
-            if (subHasCloudVision) {
-              next.visionBoards = cloudBoards;
-              delete next.visionPics;
+              inlineCloudBoards && visionBoardStats(inlineCloudBoards).hasData;
+            const chosenCloudBoards = subHasCloudVision
+              ? cloudBoards
+              : inlineHasCloudVision
+                ? inlineCloudBoards
+                : null;
+            let conflictFound = false;
+            if (chosenCloudBoards) {
               visionLoadError = null;
-            } else if (inlineHasCloudVision) {
-              next.visionBoards = inlineCloudBoards;
-              delete next.visionPics;
-              visionLoadError = null;
-            } else if (localHadBoards) {
+              if (
+                localStatsBefore.hasData &&
+                !visionBoardsEqual(localBoardsBefore, chosenCloudBoards)
+              ) {
+                conflictFound = true;
+                next.visionBoards = localBoardsBefore;
+                delete next.visionPics;
+              } else {
+                next.visionBoards = chosenCloudBoards;
+                delete next.visionPics;
+                setSyncedVisionSig(uid, chosenCloudBoards);
+              }
+            } else if (localHadUnsynced || localStatsBefore.hasData) {
               next.visionBoards = localBoardsBefore;
               delete next.visionPics;
             } else ensureVisionBoards(next);
             const boardsNeedSync =
-              localHadBoards ||
+              conflictFound ||
+              localHadUnsynced ||
               !!visionLoadError ||
-              (!!cloudBoards && !hasCloudVision && rootHasVision);
+              (!!cloudBoards && !chosenCloudBoards && (rootHasVision || localStatsBefore.hasData));
             next.visionBoardsPending = boardsNeedSync;
             if (!persistLocal(next)) return;
             S = next;
@@ -8066,10 +8335,14 @@
             syncState(
               visionLoadError
                 ? "Vision board sync failed: " + visionLoadError.message
-                : "Synced " + new Date().toLocaleTimeString(),
+                : conflictFound
+                  ? "Vision board conflict — choose keep or overwrite"
+                  : "Synced " + new Date().toLocaleTimeString(),
             );
             if (!document.activeElement.matches("input,textarea")) R();
-            if (trimmed || boardsNeedSync) {
+            if (conflictFound) {
+              triggerVisionConflict(uid, localBoardsBefore, chosenCloudBoards, "adopt");
+            } else if (trimmed || boardsNeedSync) {
               dirty = 1;
               clearTimeout(tm);
               tm = setTimeout(() => push(boardsNeedSync), 600);
@@ -8078,6 +8351,7 @@
           p.onAuthStateChanged(fb.auth, (us) => {
             uid = us?.uid || null;
             acct = us?.email || "";
+            pendingVisionConflict = null;
             if (unsub) {
               unsub();
               unsub = null;
@@ -8137,19 +8411,24 @@
                 } else if (first && mine && !visionBoardsDirty && !S.visionBoardsPending) {
                   readVisionBoards(uid)
                     .then((cloudBoards) => {
-                      const hasSub = visionBoardEntries(cloudBoards).length > 0;
+                      const hasSub = visionBoardStats(cloudBoards).hasData;
                       const fallbackBoards = hasSub
                         ? cloudBoards
-                        : r?.visionBoardsInline && visionBoardEntries(r.visionBoardsInline).length > 0
+                        : r?.visionBoardsInline && visionBoardStats(r.visionBoardsInline).hasData
                           ? r.visionBoardsInline
                           : null;
                       if (
                         fallbackBoards &&
-                        JSON.stringify(fallbackBoards) !== JSON.stringify(S.visionBoards)
+                        !visionBoardsEqual(fallbackBoards, S.visionBoards)
                       ) {
-                        S.visionBoards = fallbackBoards;
-                        persistLocal(S);
-                        if (!document.activeElement.matches("input,textarea")) R();
+                        if (visionBoardStats(S.visionBoards).hasData) {
+                          triggerVisionConflict(uid, S.visionBoards, fallbackBoards, "reload");
+                        } else {
+                          S.visionBoards = fallbackBoards;
+                          setSyncedVisionSig(uid, fallbackBoards);
+                          persistLocal(S);
+                          if (!document.activeElement.matches("input,textarea")) R();
+                        }
                       }
                     })
                     .catch(() => {});
@@ -8180,13 +8459,23 @@
                   }
                 });
                 if (
-                  visionBoardEntries(boards).length > 0 &&
-                  JSON.stringify(boards) !== JSON.stringify(S.visionBoards)
+                  visionBoardStats(boards).hasData &&
+                  !visionBoardsEqual(boards, S.visionBoards)
                 ) {
-                  S.visionBoards = boards;
-                  persistLocal(S);
-                  syncState("Synced " + new Date().toLocaleTimeString());
-                  if (!document.activeElement.matches("input,textarea")) R();
+                  if (visionBoardStats(S.visionBoards).hasData) {
+                    if (
+                      !pendingVisionConflict ||
+                      !visionBoardsEqual(pendingVisionConflict.cloudBoards, boards)
+                    ) {
+                      triggerVisionConflict(uid, S.visionBoards, boards, "snapshot");
+                    }
+                  } else {
+                    S.visionBoards = boards;
+                    setSyncedVisionSig(uid, boards);
+                    persistLocal(S);
+                    syncState("Synced " + new Date().toLocaleTimeString());
+                    if (!document.activeElement.matches("input,textarea")) R();
+                  }
                 }
               },
               () => {},
