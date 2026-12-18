@@ -1,11 +1,11 @@
-const CACHE = "wonderland-v30";
+const CACHE = "wonderland-v31";
 const PRECACHE = [
   "./",
   "index.html",
   "css/style.css",
-  "js/app.js?v=30",
-  "js/gym.js?v=30",
-  "addon.js?v=30",
+  "js/app.js?v=31",
+  "js/gym.js?v=31",
+  "addon.js?v=31",
   "assets/gym.png",
   "assets/gym_tv.png",
   "assets/treadmil.png",
@@ -56,8 +56,15 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).origin !== location.origin)
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== location.origin) return;
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.endsWith("/firebase-config.js") ||
+    url.pathname.endsWith("/firebase-drive-config.js")
+  ) {
     return;
+  }
 
   event.respondWith(
     fetch(request)

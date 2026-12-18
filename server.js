@@ -35,13 +35,12 @@ app.get("/firebase-config.js", (_req, res) => {
   );
 });
 
-app.get("/firebase-drive-config.js", (_req, res) => {
-  let config = {};
+function readDriveClientConfig() {
   try {
     const raw = JSON.parse(
       fs.readFileSync(path.join(rootDir, "firebase-applet-config.json"), "utf8"),
     );
-    config = {
+    return {
       apiKey: raw.apiKey || "",
       authDomain: raw.authDomain || "",
       projectId: raw.projectId || "",
@@ -51,11 +50,20 @@ app.get("/firebase-drive-config.js", (_req, res) => {
       oAuthClientId: raw.oAuthClientId || "",
     };
   } catch {
-    config = {};
+    return {};
   }
+}
+
+app.get("/firebase-drive-config.js", (_req, res) => {
+  const config = readDriveClientConfig();
   res.type("application/javascript; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
   res.send(`window.FIREBASE_DRIVE_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
+});
+
+app.get("/api/drive-config", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(readDriveClientConfig());
 });
 
 app.use("/api", (_req, res, next) => {

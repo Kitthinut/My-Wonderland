@@ -1713,8 +1713,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         S = blankState();
         if (targetUid) S.uid = targetUid;
         S.t = Date.now();
-        visionBoardsDirty = true;
-        S.visionBoardsPending = true;
         window.guard();
         if (!(await saveReset()) && targetUid && fb)
           throw new Error("The cleared data could not be synced to Firebase.");

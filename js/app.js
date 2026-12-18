@@ -84,6 +84,7 @@
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
         visionBoards: { monthly: {}, yearly: {} },
+        driveAutoSync: true,
         ifThen: [],
         manifestations: [],
         wishCart: [],
@@ -126,7 +127,18 @@
         driveBusy = false,
         driveSigningIn = false,
         driveMsg = "",
-        pendingDriveAction = null;
+        driveLastSync = "",
+        drivePushTimer = null,
+        driveVisionTimer = null,
+        driveSyncInFlight = false,
+        driveSyncPending = false,
+        driveVisionPending = false,
+        pendingDriveAction = null,
+        cloudCleanMsg = "",
+        cloudCleanBusy = false;
+      try {
+        driveLastSync = localStorage.getItem(KEY + "_gdrive_sync") || "";
+      } catch {}
       const ensureHomePreferences = () => {
         S.prof = { ...D.prof, ...(S.prof || {}) };
         S.weatherLoc = { ...D.weatherLoc, ...(S.weatherLoc || {}) };
@@ -365,21 +377,45 @@
           });
           return count;
         },
-        // ---- Google Drive integration (drive.file scope; access token cached strictly in memory)
-        DRIVE_CFG = window.FIREBASE_DRIVE_CONFIG || {},
+        // ---- Google Drive integration (100% free 15 GB user Drive via drive.file scope; token strictly in memory)
         DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"],
         DRIVE_ROOT_FOLDER = "My Wonderland",
         DRIVE_VISION_FOLDER = "Vision Board",
         DRIVE_MANIFEST_NAME = "vision-board-manifest.json",
         DRIVE_BACKUP_NAME = "wonderland-backup.json",
+        DRIVE_INLINE_VISION_FIELDS = [
+          "visionBoards",
+          "visionBoardsInline",
+          "visionBoardsPending",
+          "visionPics",
+          "visionUpdatedAt",
+          "visionBoardsHd",
+          "visionHd",
+        ],
         driveStatusEls = () => {
           document.querySelectorAll("[data-gdrive-msg]").forEach((el) => {
-            el.textContent = driveMsg || (driveUser ? `Connected as ${driveUser.email || "Google user"}` : "Not connected to Google Drive");
+            el.textContent =
+              driveMsg ||
+              (driveUser && driveAccessToken
+                ? `Connected as ${driveUser.email || "Google user"}${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
+                : "Free cloud sync for ALL app data & full-quality Vision Board photos in your own Google Drive (15 GB free, no 1 MB limit).");
           });
         },
         setDriveMsg = (m) => {
           driveMsg = m;
           driveStatusEls();
+        },
+        setCloudCleanMsg = (m) => {
+          cloudCleanMsg = m;
+          const el = $("#cloud-clean-msg");
+          if (el) el.textContent = m;
+        },
+        markDriveSynced = () => {
+          const ts = new Date().toLocaleTimeString();
+          driveLastSync = ts;
+          try {
+            localStorage.setItem(KEY + "_gdrive_sync", ts);
+          } catch {}
         },
         driveOpenConfirm = (title, detail, confirmLabel, onConfirm) => {
           pendingDriveAction = onConfirm;
@@ -417,38 +453,62 @@
         </button>`,
         driveCardHtml = (compact = false) => {
           const connected = !!(driveAccessToken && driveUser);
-          const status = driveMsg || (connected ? `Connected as ${driveUser.email || "Google user"}` : "Vision Board photos stay local on each device. Connect Google Drive to back up & restore full-quality photos and app data.");
+          const autoOn = S.driveAutoSync !== false;
+          const status =
+            driveMsg ||
+            (connected
+              ? `Connected as ${driveUser.email || "Google user"}${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
+              : `Free cloud sync for ALL app data & full-quality Vision Board photos in your own Google Drive (15 GB free, no 1 MB limit).${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
           if (!connected) {
             return `<div class="gdrive-card">
-              <div class="gdrive-head"><b>☁️ Google Drive Backup</b></div>
+              <div class="gdrive-head"><b>☁️ Google Drive Sync (Free)</b></div>
               <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
               <div class="gdrive-acts">${googleSignInBtnHtml("Sign in with Google")}</div>
             </div>`;
           }
           return `<div class="gdrive-card">
-            <div class="gdrive-head"><b>☁️ Google Drive</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
+            <div class="gdrive-head"><b>☁️ Google Drive Sync${autoOn ? " · Auto" : ""}</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
             <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
             <div class="gdrive-acts">
-              <button type="button" class="g-btn sm pri" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Vision Photos</button>
-              <button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Vision Photos</button>
-              ${compact ? "" : `<button type="button" class="g-btn sm" onclick="A.driveBackupAll()" ${driveBusy ? "disabled" : ""}>↑ Backup App Data</button><button type="button" class="g-btn sm" onclick="A.driveRestoreAll()" ${driveBusy ? "disabled" : ""}>↓ Restore App Data</button>`}
+              <button type="button" class="g-btn sm pri" onclick="A.driveSyncAll()" ${driveBusy ? "disabled" : ""}>↻ Sync All Now</button>
+              <button type="button" class="g-btn sm" onclick="A.driveToggleAutoSync()">${autoOn ? "Auto-sync: ON" : "Auto-sync: OFF"}</button>
+              ${compact ? `<button type="button" class="g-btn sm" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Photos</button><button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Photos</button>` : `<button type="button" class="g-btn sm" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Vision Photos</button><button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Vision Photos</button><button type="button" class="g-btn sm" onclick="A.driveBackupAll()" ${driveBusy ? "disabled" : ""}>↑ Push App Data</button><button type="button" class="g-btn sm" onclick="A.driveRestoreAll()" ${driveBusy ? "disabled" : ""}>↓ Restore App Data</button>`}
             </div>
           </div>`;
         },
+        resolveDriveConfig = async () => {
+          const curCfg = window.FIREBASE_DRIVE_CONFIG || {};
+          if (curCfg && curCfg.apiKey) return curCfg;
+          try {
+            const url = new URL("api/drive-config", document.baseURI);
+            const res = await fetch(url.toString(), { cache: "no-store" });
+            if (res.ok) {
+              const fetched = await res.json();
+              if (fetched && fetched.apiKey) {
+                window.FIREBASE_DRIVE_CONFIG = fetched;
+                return fetched;
+              }
+            }
+          } catch (e) {
+            console.warn("Could not fetch /api/drive-config:", e);
+          }
+          return null;
+        },
         initDriveAuth = async () => {
           if (driveAuthObj) return driveAuthObj;
-          if (!DRIVE_CFG.apiKey) return null;
+          const cfg = await resolveDriveConfig();
+          if (!cfg || !cfg.apiKey) return null;
           const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
           const [a, p] = await Promise.all(["app", "auth"].map((m) => import(u + m + ".js")));
           let appInst;
-          if (FB.projectId && FB.projectId === DRIVE_CFG.projectId) {
+          if (FB.projectId && FB.projectId === cfg.projectId) {
             const apps = a.getApps();
-            appInst = apps.find((x) => x.name === "[DEFAULT]") || a.initializeApp(DRIVE_CFG);
+            appInst = apps.find((x) => x.name === "[DEFAULT]") || a.initializeApp(cfg);
           } else {
             const apps = a.getApps();
             appInst =
               apps.find((x) => x.name === "wonderland-drive") ||
-              a.initializeApp(DRIVE_CFG, "wonderland-drive");
+              a.initializeApp(cfg, "wonderland-drive");
           }
           const auth = p.getAuth(appInst);
           driveAuthObj = { a: p, auth };
@@ -472,7 +532,7 @@
           const res = await fetch(url, { ...opts, headers });
           if (res.status === 401) {
             driveAccessToken = null;
-            setDriveMsg("Google Drive session expired — please reconnect.");
+            setDriveMsg("Google Drive session expired — please sign in again.");
             R();
             throw new Error("Google Drive session expired. Please sign in with Google again.");
           }
@@ -601,27 +661,249 @@
           if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
           return res.json();
         },
-        deleteCloudVisionBoards = async (targetUid) => {
-          if (!targetUid || !fb) return { deleted: 0 };
-          const col = fb.s.collection(fb.db, "users", targetUid, "visionBoards");
-          const snap = await fb.s.getDocs(col);
-          let deleted = 0;
-          const refs = snap.docs.map((d) => d.ref);
-          for (let i = 0; i < refs.length; i += 20) {
-            await Promise.all(refs.slice(i, i + 20).map((r) => fb.s.deleteDoc(r)));
-            deleted += refs.slice(i, i + 20).length;
+        buildDriveBackupPayload = () => {
+          const copy = clean({ ...S });
+          DRIVE_INLINE_VISION_FIELDS.forEach((k) => delete copy[k]);
+          return {
+            app: "wonderland",
+            exportedAt: new Date().toISOString(),
+            clientUpdatedAt: Number(S.t || 0),
+            data: copy,
+          };
+        },
+        driveApplyAppBackup = (payload, quiet = false) => {
+          if (!payload?.data || typeof payload.data !== "object") return false;
+          const localBoards = S.visionBoards;
+          const next = {
+            ...D,
+            ...payload.data,
+            uid: uid || payload.data.uid || "",
+            visionBoards: localBoards,
+          };
+          DRIVE_INLINE_VISION_FIELDS.forEach((k) => delete next[k]);
+          next.t = Math.max(Number(payload.clientUpdatedAt || 0), Date.now());
+          if (!persistLocal(next)) return false;
+          S = next;
+          ensureHomePreferences();
+          ensureBrainDump(S);
+          revision++;
+          dirty = 0;
+          try { window.guard && window.guard(); } catch {}
+          applyPos();
+          badge();
+          renderOneThingBar();
+          renderGuide();
+          if (!quiet) R();
+          return true;
+        },
+        driveUploadAppDataSilent = async () => {
+          if (!driveAccessToken) return false;
+          const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+          const existing = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
+          const payload = buildDriveBackupPayload();
+          const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+          const meta = {
+            name: DRIVE_BACKUP_NAME,
+            appProperties: { app: "wonderland", kind: "app_backup" },
+            ...(existing ? {} : { parents: [rootId] }),
+          };
+          await driveUploadMultipart(meta, blob, existing?.id || "");
+          markDriveSynced();
+          return true;
+        },
+        driveSyncVisionSilent = async (pullMissing = true) => {
+          if (!driveAccessToken) return { uploaded: 0, downloaded: 0, total: 0 };
+          const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+          const visFolderId = await driveEnsureFolder(DRIVE_VISION_FOLDER, rootId, "vision");
+          const existingManifestFile = await driveFindFile(DRIVE_MANIFEST_NAME, rootId, "vision_manifest");
+          let prevItems = [];
+          const prevMap = {};
+          if (existingManifestFile) {
+            try {
+              const prev = await driveDownloadJson(existingManifestFile.id);
+              prevItems = Array.isArray(prev?.items) ? prev.items : [];
+              prevItems.forEach((it) => {
+                if (it.hdId && it.driveFileId) prevMap[it.hdId] = it.driveFileId;
+              });
+            } catch {}
           }
-          try {
-            const fieldsToDrop = {};
-            if (fb.s.deleteField) {
-              fieldsToDrop.visionBoardsInline = fb.s.deleteField();
-              fieldsToDrop.visionUpdatedAt = fb.s.deleteField();
-              fieldsToDrop.visionBoards = fb.s.deleteField();
-              fieldsToDrop.visionBoardsPending = fb.s.deleteField();
-              await fb.s.updateDoc(fb.s.doc(fb.db, "users", targetUid), fieldsToDrop);
+          const items = [];
+          const localSeenKeys = new Set();
+          let uploaded = 0;
+          for (const mode of ["monthly", "yearly"]) {
+            const periods = S.visionBoards?.[mode] || {};
+            for (const [period, pics] of Object.entries(periods)) {
+              if (!Array.isArray(pics)) continue;
+              for (let i = 0; i < pics.length; i++) {
+                const pic = pics[i];
+                if (!pic) continue;
+                const label = String(pic.label || VISION_LABELS[i] || "Vision");
+                const hdId = pic.hdId || (pic.src ? `legacy_${mode}_${period}_${i}` : "");
+                if (!pic.src && !pic.hdId) {
+                  if (label !== VISION_LABELS[i]) {
+                    localSeenKeys.add(`${mode}:${period}:${i}`);
+                    items.push({ mode, period, slot: i, label, hdId: "", driveFileId: "" });
+                  }
+                  continue;
+                }
+                localSeenKeys.add(`${mode}:${period}:${i}`);
+                let driveFileId = hdId ? prevMap[hdId] || "" : "";
+                if (!driveFileId) {
+                  const rawUrl = (pic.hdId ? await getVisionHdLocal(pic.hdId) : "") || pic.src || "";
+                  if (!rawUrl) continue;
+                  const blob = driveDataUrlToBlob(rawUrl);
+                  const ext = driveExtForMime(blob.type);
+                  const fileName = `vision_${mode}_${period}_${i + 1}.${ext}`;
+                  const meta = {
+                    name: fileName,
+                    parents: [visFolderId],
+                    appProperties: { app: "wonderland", kind: "vision_photo", hdId },
+                  };
+                  const up = await driveUploadMultipart(meta, blob);
+                  driveFileId = up.id;
+                  uploaded++;
+                }
+                items.push({ mode, period, slot: i, label, hdId, driveFileId });
+              }
             }
-          } catch {}
-          return { deleted };
+          }
+          let downloaded = 0;
+          if (pullMissing && prevItems.length) {
+            let changedBoards = false;
+            for (const it of prevItems) {
+              if (!it?.driveFileId) continue;
+              const mode = it.mode === "yearly" ? "yearly" : "monthly";
+              const period = String(it.period || "");
+              const slotIdx = Number(it.slot);
+              if (!period || Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx >= VISION_LABELS.length) continue;
+              const key = `${mode}:${period}:${slotIdx}`;
+              if (localSeenKeys.has(key)) continue;
+              const slots = ensureVisionPics(mode, period);
+              const slot = slots[slotIdx];
+              if (!slot || slot.src || slot.hdId) continue;
+              const hdId = it.hdId || `hd_${id()}`;
+              let dataUrl = await getVisionHdLocal(hdId);
+              if (!dataUrl) {
+                const res = await driveFetch(
+                  `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(it.driveFileId)}?alt=media`,
+                );
+                if (!res.ok) continue;
+                const blob = await res.blob();
+                dataUrl = await driveBlobToDataUrl(blob);
+                await putVisionHdLocal(hdId, dataUrl);
+              }
+              slot.label = String(it.label || VISION_LABELS[slotIdx]);
+              slot.hdId = hdId;
+              slot.src = await driveMakeThumbFromDataUrl(dataUrl);
+              items.push({ mode, period, slot: slotIdx, label: slot.label, hdId, driveFileId: it.driveFileId });
+              changedBoards = true;
+              downloaded++;
+            }
+            if (changedBoards) {
+              persistLocal();
+              hydrateVisionBoardHd(S.visionBoards);
+            }
+          }
+          const manifest = { app: "wonderland", version: 1, updatedAt: new Date().toISOString(), items };
+          const manifestBlob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+          const manifestMeta = {
+            name: DRIVE_MANIFEST_NAME,
+            appProperties: { app: "wonderland", kind: "vision_manifest" },
+            ...(existingManifestFile ? {} : { parents: [rootId] }),
+          };
+          await driveUploadMultipart(manifestMeta, manifestBlob, existingManifestFile?.id || "");
+          markDriveSynced();
+          return { uploaded, downloaded, total: items.filter((x) => x.driveFileId).length };
+        },
+        runDriveBackgroundSync = async () => {
+          if (!driveAccessToken || S.driveAutoSync === false) return;
+          if (driveSyncInFlight) {
+            driveSyncPending = true;
+            return;
+          }
+          driveSyncInFlight = true;
+          try {
+            await driveUploadAppDataSilent();
+            if (driveVisionPending) {
+              driveVisionPending = false;
+              await driveSyncVisionSilent(false);
+            }
+            setDriveMsg(`Auto-synced to Google Drive (${driveLastSync}).`);
+          } catch (e) {
+            console.warn("Google Drive auto-sync failed:", e);
+            setDriveMsg(`Auto-sync paused: ${e.message}`);
+          } finally {
+            driveSyncInFlight = false;
+            if (driveSyncPending && driveAccessToken && S.driveAutoSync !== false) {
+              driveSyncPending = false;
+              scheduleDrivePush(1500);
+            }
+          }
+        },
+        scheduleDrivePush = (delay = 3500) => {
+          if (!driveAccessToken || S.driveAutoSync === false) return;
+          clearTimeout(drivePushTimer);
+          drivePushTimer = setTimeout(() => {
+            runDriveBackgroundSync();
+          }, delay);
+        },
+        scheduleDriveVisionSync = (delay = 2500) => {
+          if (!driveAccessToken || S.driveAutoSync === false) return;
+          driveVisionPending = true;
+          clearTimeout(driveVisionTimer);
+          driveVisionTimer = setTimeout(() => {
+            runDriveBackgroundSync();
+          }, delay);
+        },
+        deleteCloudVisionBoards = async (targetUid) => {
+          if (!targetUid || !fb) {
+            throw new Error("Not signed in to Firebase.");
+          }
+          let docsDeleted = 0;
+          const subCols = ["visionBoards", "visionBoardsHd", "vision"];
+          for (let ci = 0; ci < subCols.length; ci++) {
+            const colName = subCols[ci];
+            try {
+              const col = fb.s.collection(fb.db, "users", targetUid, colName);
+              const snap = await fb.s.getDocs(col);
+              const refs = snap.docs.map((d) => d.ref);
+              for (let i = 0; i < refs.length; i += 20) {
+                const chunk = refs.slice(i, i + 20);
+                await Promise.all(chunk.map((r) => fb.s.deleteDoc(r)));
+                docsDeleted += chunk.length;
+              }
+            } catch (e) {
+              if (ci === 0) throw e;
+              console.warn(`Legacy subcollection ${colName} cleanup skipped:`, e?.message || e);
+            }
+          }
+          let fieldsRemoved = 0;
+          const removedFields = [];
+          const userRef = fb.s.doc(fb.db, "users", targetUid);
+          try {
+            const userSnap = fb.s.getDoc ? await fb.s.getDoc(userRef) : null;
+            const exists = userSnap ? (typeof userSnap.exists === "function" ? userSnap.exists() : !!userSnap.exists) : true;
+            if (exists) {
+              const data = userSnap && userSnap.data ? userSnap.data() || {} : null;
+              const fieldsToDrop = {};
+              if (fb.s.deleteField) {
+                DRIVE_INLINE_VISION_FIELDS.forEach((field) => {
+                  if (!data || Object.prototype.hasOwnProperty.call(data, field)) {
+                    fieldsToDrop[field] = fb.s.deleteField();
+                    if (data) removedFields.push(field);
+                  }
+                });
+                const keys = Object.keys(fieldsToDrop);
+                if (keys.length) {
+                  await fb.s.updateDoc(userRef, fieldsToDrop);
+                  fieldsRemoved = data ? removedFields.length : keys.length;
+                }
+              }
+            }
+          } catch (e) {
+            if (e?.code !== "not-found") throw e;
+          }
+          return { docsDeleted, fieldsRemoved, removedFields };
         },
         syncState = (m) => {
           syncMsg = m;
@@ -1366,7 +1648,10 @@
         renderOneThingBar();
         renderGuide();
         clearTimeout(tm);
-        if (touch) tm = setTimeout(push, 600);
+        if (touch) {
+          if (uid && fb) tm = setTimeout(push, 600);
+          scheduleDrivePush(3500);
+        }
       };
       const R = () => {
           if (cur) cur();
@@ -2067,7 +2352,7 @@
             })
             .join("");
         hydrateVisionHdIds(pictures.map((p) => p.hdId).filter(Boolean));
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Saved locally on this device · tap any photo for full size</small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardDeleteCloud()" title="Delete old Vision Board photos stored in Firebase">🗑 Clear Cloud</button>` : ""}<span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Full quality · saved locally &amp; synced via Google Drive when connected</small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardDeleteCloud()" title="Delete old Vision Board photos stored in Firebase" ${cloudCleanBusy ? "disabled" : ""}>${cloudCleanBusy ? "Clearing…" : "🗑 Clear Cloud"}</button>` : ""}<span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -4572,12 +4857,13 @@
       const vSet = () => {
         const loc = ensureWeatherLoc(),
           z = zodiacFromDate(S.prof.birthday);
-        return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small><p>${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in. Your data stays on this device."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p><small>Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p>
+        return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small>
+<h4>☁️ Google Drive Sync (All Data &amp; Photos · Free)</h4>${driveCardHtml(false)}
+<h4>🔥 Optional / Legacy Firebase Account</h4><div class=card><p style="margin-top:0">${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in (optional — Google Drive above handles free sync for all data & photos)."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p style="margin-bottom:0"><small>Firebase Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p></div>
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}<label style="display:block;margin-top:8px"><small class="g-sub">Optional hosted AI server URL (only needed if opening on static GitHub Pages &amp; you host your own backend)</small><input id="set-apibase" placeholder="Leave empty on main app (e.g. https://your-server.run.app)" value="${esc(S.briefApiBase || "")}" onchange="A.briefApiSave(this.value)"></label></div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
-<h4>☁️ Google Drive (Photos &amp; Backup)</h4>${driveCardHtml(false)}
-<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div>${uid ? `<div class=row style="margin-top:6px"><button type="button" class="g-btn sm danger" onclick="A.vboardDeleteCloud()">🗑 Delete old Vision Board photos from Firebase</button></div>` : ""}<small>Vision Board photos stay local on each device (or in Google Drive). Firebase only syncs lightweight data under the 1 MB limit.</small></div>
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div>${uid ? `<div class=row style="margin-top:6px"><button type="button" class="g-btn sm danger" onclick="A.vboardDeleteCloud()" ${cloudCleanBusy ? "disabled" : ""}>${cloudCleanBusy ? "Deleting…" : "🗑 Delete old Vision Board photos from Firebase"}</button></div><div id="cloud-clean-msg" class="g-sub" style="margin-top:4px">${esc(cloudCleanMsg)}</div>` : ""}<small>Vision Board photos stay local on each device and sync at full quality to Google Drive. Firebase never receives Vision Board photos.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       };
@@ -5857,6 +6143,7 @@
               slot.hdId = hdId;
               slot.src = thumbSrc;
               save(false);
+              scheduleDriveVisionSync(2000);
               if (oldHdId && oldHdId !== hdId) {
                 if (!collectVisionHdIds(S.visionBoards).has(oldHdId))
                   deleteVisionHdLocal(oldHdId);
@@ -5915,6 +6202,7 @@
           if (!slot) return;
           slot.label = x.trim() || VISION_LABELS[i] || "Vision";
           save(false);
+          scheduleDriveVisionSync(2500);
           R();
         },
         vpicSlotDel: (i) => {
@@ -5925,6 +6213,7 @@
             slot.src = "";
             delete slot.hdId;
             save(false);
+            scheduleDriveVisionSync(2000);
             if (oldHdId && !collectVisionHdIds(S.visionBoards).has(oldHdId))
               deleteVisionHdLocal(oldHdId);
           }
@@ -5945,23 +6234,38 @@
         },
         vboardDeleteCloud: () => {
           if (!uid || !fb) {
+            setCloudCleanMsg("Sign in to Firebase first to clear old cloud photos.");
             setDriveMsg("Sign in to Firebase first to clear old cloud photos.");
             syncState("Sign in to Firebase first.");
             return;
           }
           driveOpenConfirm(
             "Delete old Firebase Vision Board photos?",
-            "This permanently removes any Vision Board photos previously uploaded to Firebase (your local photos on this device and Google Drive backups will NOT be deleted).",
+            "This permanently removes any Vision Board photos & fields previously uploaded to Firebase (your local photos on this device and Google Drive backups will NOT be deleted).",
             "Delete from Firebase",
             async () => {
+              cloudCleanBusy = true;
+              setCloudCleanMsg("Deleting old Vision Board photos from Firebase…");
+              setDriveMsg("Deleting old Vision Board photos from Firebase…");
+              syncState("Deleting old Vision Board photos from Firebase…");
+              R();
               try {
                 const res = await deleteCloudVisionBoards(uid);
-                syncState(`Removed ${res.deleted} old Vision Board item(s) from Firebase.`);
-                setDriveMsg(`Removed ${res.deleted} old Vision Board doc(s) from Firebase.`);
-                R();
+                const msg =
+                  res.docsDeleted === 0 && res.fieldsRemoved === 0
+                    ? "No old Vision Board photos or fields found in Firebase (already clean)."
+                    : `Deleted ${res.docsDeleted} Vision Board doc(s) and cleared ${res.fieldsRemoved} field(s)${res.removedFields?.length ? ` (${res.removedFields.join(", ")})` : ""} from Firebase.`;
+                setCloudCleanMsg(msg);
+                syncState(msg);
+                setDriveMsg(msg);
               } catch (e) {
-                syncState(`Could not delete Firebase vision photos: ${e.message}`);
-                setDriveMsg(`Could not delete Firebase vision photos: ${e.message}`);
+                console.error("Firebase vision cleanup failed:", e);
+                const errMsg = `Could not delete Firebase vision photos: ${e?.code ? `${e.code}: ` : ""}${e?.message || e}`;
+                setCloudCleanMsg(errMsg);
+                syncState(errMsg);
+                setDriveMsg(errMsg);
+              } finally {
+                cloudCleanBusy = false;
                 R();
               }
             },
@@ -5973,6 +6277,19 @@
           closeQuickPop();
           if (typeof fn === "function") await fn();
         },
+        driveToggleAutoSync: () => {
+          S.driveAutoSync = S.driveAutoSync === false ? true : false;
+          save(false);
+          if (S.driveAutoSync && driveAccessToken) {
+            setDriveMsg("Auto-sync turned ON — changes save to Google Drive automatically.");
+            scheduleDrivePush(1500);
+          } else {
+            clearTimeout(drivePushTimer);
+            clearTimeout(driveVisionTimer);
+            setDriveMsg("Auto-sync turned OFF — use Sync All Now whenever you want.");
+          }
+          R();
+        },
         driveConnect: async () => {
           if (driveBusy) return;
           driveBusy = true;
@@ -5981,7 +6298,11 @@
           R();
           try {
             const da = await initDriveAuth();
-            if (!da) throw new Error("Google Drive sign-in is not configured on this server.");
+            if (!da) {
+              throw new Error(
+                "Could not load Google Drive configuration from server. Please refresh the page and try again.",
+              );
+            }
             const provider = new da.a.GoogleAuthProvider();
             DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
             provider.setCustomParameters({ prompt: "select_account" });
@@ -5990,14 +6311,22 @@
             if (!cred?.accessToken) throw new Error("No Google Drive access token received.");
             driveAccessToken = cred.accessToken;
             driveUser = result.user;
-            setDriveMsg(`Connected as ${driveUser.email || "Google user"}`);
+            setDriveMsg(`Connected as ${driveUser.email || "Google user"} — checking Drive files…`);
+            driveBusy = false;
+            driveSigningIn = false;
+            R();
+            await A.driveSyncAll({ silentFirstCheck: true });
           } catch (e) {
             console.error("Google Drive sign-in failed:", e);
-            setDriveMsg(
-              e?.code === "auth/popup-closed-by-user"
-                ? "Sign-in cancelled."
-                : `Could not connect Google Drive: ${e.message}`,
-            );
+            let msg = `Could not connect Google Drive: ${e?.message || e}`;
+            if (e?.code === "auth/popup-closed-by-user") msg = "Sign-in cancelled.";
+            else if (e?.code === "auth/popup-blocked")
+              msg = "Popup was blocked by your browser — allow popups for this site and try again.";
+            else if (e?.code === "auth/unauthorized-domain")
+              msg = "This domain is not yet authorized in Firebase Google Sign-In settings.";
+            else if (e?.code === "auth/operation-not-allowed")
+              msg = "Google Sign-In is not enabled in the Firebase project yet.";
+            setDriveMsg(msg);
           } finally {
             driveSigningIn = false;
             driveBusy = false;
@@ -6005,6 +6334,8 @@
           }
         },
         driveDisconnect: async () => {
+          clearTimeout(drivePushTimer);
+          clearTimeout(driveVisionTimer);
           try {
             if (driveAuthObj) await driveAuthObj.a.signOut(driveAuthObj.auth);
           } catch {}
@@ -6012,6 +6343,58 @@
           driveUser = null;
           setDriveMsg("Disconnected from Google Drive.");
           R();
+        },
+        driveSyncAll: async (opts = {}) => {
+          if (!driveAccessToken || driveBusy) return;
+          driveBusy = true;
+          setDriveMsg("Syncing all data & Vision Board photos with Google Drive…");
+          R();
+          try {
+            const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+            const backupFile = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
+            let remotePayload = null;
+            if (backupFile) {
+              try {
+                remotePayload = await driveDownloadJson(backupFile.id);
+              } catch {}
+            }
+            const localT = Number(S.t || 0);
+            const remoteT = Number(remotePayload?.clientUpdatedAt || 0);
+            let appStatus = "App data up to date";
+            if (!remotePayload?.data) {
+              await driveUploadAppDataSilent();
+              appStatus = "App data uploaded to Drive";
+            } else if (remoteT > localT + 2000) {
+              const visRes = await driveSyncVisionSilent(true);
+              driveBusy = false;
+              R();
+              driveOpenConfirm(
+                "Newer data found in Google Drive",
+                `Google Drive has a newer backup (${remotePayload.exportedAt ? new Date(remotePayload.exportedAt).toLocaleString() : "newer"}). Replace this device's data with the Google Drive copy? Your Vision Board photos are already synced (${visRes.total} total).`,
+                "Load from Drive",
+                async () => {
+                  if (driveApplyAppBackup(remotePayload, false)) {
+                    markDriveSynced();
+                    setDriveMsg(`Loaded newer app data + synced ${visRes.total} photo(s) from Drive (${driveLastSync}).`);
+                  }
+                },
+              );
+              return;
+            } else if (localT > remoteT || !opts.silentFirstCheck) {
+              await driveUploadAppDataSilent();
+              appStatus = "App data synced to Drive";
+            }
+            const visRes = await driveSyncVisionSilent(true);
+            setDriveMsg(
+              `Synced (${driveLastSync}) · ${appStatus} · ${visRes.total} Vision photo(s) (${visRes.uploaded} up, ${visRes.downloaded} down).`,
+            );
+          } catch (e) {
+            console.error("Google Drive sync failed:", e);
+            setDriveMsg(`Sync failed: ${e.message}`);
+          } finally {
+            driveBusy = false;
+            R();
+          }
         },
         driveSaveVision: async () => {
           if (!driveAccessToken || driveBusy) return;
@@ -6178,33 +6561,15 @@
           if (!driveAccessToken || driveBusy) return;
           driveOpenConfirm(
             "Back up app data to Google Drive?",
-            `This saves (or overwrites) "${DRIVE_BACKUP_NAME}" in your "My Wonderland" folder with your tasks, habits, journal, notes, planner, food, money, and settings (Vision Board photos are backed up separately with "Save Vision Photos").`,
+            `This saves (or overwrites) "${DRIVE_BACKUP_NAME}" in your "My Wonderland" folder with all your tasks, habits, journal, notes, planner, food, money, gym, and settings. Vision Board photos sync separately at full quality in the "Vision Board" subfolder.`,
             "Save backup",
             async () => {
               driveBusy = true;
               setDriveMsg("Backing up app data to Google Drive…");
               R();
               try {
-                const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
-                const existing = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
-                const copy = clean({ ...S });
-                delete copy.visionBoards;
-                delete copy.visionPics;
-                delete copy.visionBoardsPending;
-                delete copy.visionBoardsInline;
-                const payload = {
-                  app: "wonderland",
-                  exportedAt: new Date().toISOString(),
-                  data: copy,
-                };
-                const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
-                const meta = {
-                  name: DRIVE_BACKUP_NAME,
-                  appProperties: { app: "wonderland", kind: "app_backup" },
-                  ...(existing ? {} : { parents: [rootId] }),
-                };
-                await driveUploadMultipart(meta, blob, existing?.id || "");
-                setDriveMsg(`App data backed up to Drive (${new Date().toLocaleTimeString()}).`);
+                await driveUploadAppDataSilent();
+                setDriveMsg(`App data backed up to Drive (${driveLastSync}).`);
               } catch (e) {
                 console.error("Drive backup failed:", e);
                 setDriveMsg(`Backup failed: ${e.message}`);
@@ -6238,29 +6603,16 @@
             }
             driveOpenConfirm(
               "Restore app data from Google Drive?",
-              `Found backup from ${payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : "Google Drive"}. This will replace your current tasks, habits, journal, notes, and settings on this device (and sync to Firebase if signed in). Your local Vision Board photos stay untouched.`,
+              `Found backup from ${payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : "Google Drive"}. This will replace your current tasks, habits, journal, notes, and settings on this device. Your local Vision Board photos stay untouched.`,
               "Restore backup",
               async () => {
-                const localBoards = S.visionBoards;
-                const next = { ...D, ...payload.data, uid: uid || payload.data.uid || "", visionBoards: localBoards };
-                delete next.visionPics;
-                delete next.visionBoardsPending;
-                delete next.visionBoardsInline;
-                next.t = Date.now();
-                if (!persistLocal(next)) return;
-                S = next;
-                ensureHomePreferences();
-                ensureBrainDump(S);
-                revision++;
-                dirty = 1;
-                try { window.guard && window.guard(); } catch {}
-                applyPos();
-                badge();
-                renderOneThingBar();
-                renderGuide();
-                setDriveMsg(`App data restored (${new Date().toLocaleTimeString()}).`);
-                R();
-                if (uid && fb) push();
+                if (!driveApplyAppBackup(payload, false)) return;
+                markDriveSynced();
+                setDriveMsg(`App data restored from Drive (${driveLastSync}).`);
+                if (uid && fb) {
+                  dirty = 1;
+                  push();
+                }
               },
             );
           } catch (e) {
