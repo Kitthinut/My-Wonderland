@@ -2022,13 +2022,23 @@ input[type="range"] {
 .vision-head small {
   color: #8a7b90;
 }
-.vision-head > span {
+.vision-head > span,
+.vision-head-acts > span {
   flex: none;
   padding: 3px 10px;
   border-radius: 999px;
   background: var(--suit-heart-soft);
   color: var(--r);
   font: 700 12px/1.2 Quicksand, Mali, sans-serif;
+}
+.vision-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.vision-head small {
+  display: block;
 }
 .vision-grid {
   display: grid;
@@ -5684,6 +5694,28 @@ button:active,
   padding: 4px 8px;
   font-size: 12.5px;
   border-radius: 8px;
+}
+.br-hc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.br-hc-row {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.42;
+}
+.br-hc-row.pro {
+  background: #f0faf4;
+  border: 1px solid #c9ead7;
+  color: #21573b;
+}
+.br-hc-row.con {
+  background: #fff4f6;
+  border: 1px solid #f4ccd6;
+  color: #7c243c;
 }
 
 /* ---------- Vision Board Full-Size Lightbox ---------- */

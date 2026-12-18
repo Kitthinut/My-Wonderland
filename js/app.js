@@ -120,6 +120,7 @@
         dirty = 0,
         revision = 0,
         unsub = null,
+        unsubVision = null,
         visionBoardsDirty =
           !!S.visionBoardsPending || Array.isArray(S.visionPics),
         syncMsg = "";
@@ -264,34 +265,51 @@
           return boards;
         },
         syncVisionBoards = async (targetUid, boards) => {
-          const collection = fb.s.collection(
-              fb.db,
-              "users",
-              targetUid,
-              "visionBoards",
-            ),
-            snapshot = await fb.s.getDocs(collection),
-            entries = new Map(
-              visionBoardEntries(boards).map((entry) => [entry.id, entry.data]),
-            ),
-            writes = [];
-          snapshot.docs.forEach((doc) => {
-            const data = entries.get(doc.id);
-            if (data) {
-              writes.push(fb.s.setDoc(doc.ref, data));
-              entries.delete(doc.id);
-            } else writes.push(fb.s.deleteDoc(doc.ref));
-          });
-          entries.forEach((data, id) => {
-            writes.push(
-              fb.s.setDoc(
-                fb.s.doc(fb.db, "users", targetUid, "visionBoards", id),
-                data,
+          try {
+            const collection = fb.s.collection(
+                fb.db,
+                "users",
+                targetUid,
+                "visionBoards",
               ),
-            );
-          });
-          for (let i = 0; i < writes.length; i += 20)
-            await Promise.all(writes.slice(i, i + 20));
+              snapshot = await fb.s.getDocs(collection),
+              entries = new Map(
+                visionBoardEntries(boards).map((entry) => [entry.id, entry.data]),
+              ),
+              writes = [];
+            snapshot.docs.forEach((doc) => {
+              const data = entries.get(doc.id);
+              if (data) {
+                const payloadBytes = new Blob([JSON.stringify(data)]).size;
+                if (payloadBytes <= 980000) writes.push(fb.s.setDoc(doc.ref, data));
+                entries.delete(doc.id);
+              } else writes.push(fb.s.deleteDoc(doc.ref));
+            });
+            entries.forEach((data, entryId) => {
+              const payloadBytes = new Blob([JSON.stringify(data)]).size;
+              if (payloadBytes > 980000) {
+                throw new Error(
+                  `Vision board ${data.period} is too large (${Math.round(payloadBytes / 1024)} KB). Replace 1-2 photos with smaller ones.`,
+                );
+              }
+              writes.push(
+                fb.s.setDoc(
+                  fb.s.doc(fb.db, "users", targetUid, "visionBoards", entryId),
+                  data,
+                ),
+              );
+            });
+            for (let i = 0; i < writes.length; i += 20)
+              await Promise.all(writes.slice(i, i + 20));
+            return { inlineFallback: false };
+          } catch (e) {
+            const code = String(e?.code || ""),
+              msg = String(e?.message || "");
+            if (code.includes("permission-denied") || /permission/i.test(msg)) {
+              return { inlineFallback: true, error: e };
+            }
+            throw e;
+          }
         },
         syncState = (m) => {
           syncMsg = m;
@@ -299,8 +317,10 @@
           if (e) e.textContent = m;
           const b = $("#bd-sync");
           if (b) b.textContent = m;
+          const vs = $("#vision-sync-st");
+          if (vs) vs.textContent = m;
         },
-        push = () => {
+        push = (forceBoards = false) => {
           if (!uid || !fb) return Promise.resolve(false);
           if (Array.isArray(S.visionPics)) ensureVisionBoards();
           const removed = prune();
@@ -308,28 +328,45 @@
             revision++;
             if (!persistLocal()) return Promise.resolve(false);
           }
+          const syncBoards =
+            !!forceBoards || visionBoardsDirty || !!S.visionBoardsPending;
           const cloudState = { ...S, uid };
           delete cloudState.visionBoards;
           delete cloudState.visionBoardsPending;
           delete cloudState.visionPics;
-          const snapshot = clean(cloudState),
-            boardSnapshot = visionBoardsDirty
-              ? clean(S.visionBoards || { monthly: {}, yearly: {} })
-              : null;
-          if (new Blob([JSON.stringify(snapshot)]).size > limitBytes()) {
-            syncState("Sync blocked: data is too large; local data is kept.");
-            return Promise.resolve(false);
+          delete cloudState.visionBoardsInline;
+          if (syncBoards) {
+            S.visionUpdatedAt = Date.now();
+            cloudState.visionUpdatedAt = S.visionUpdatedAt;
           }
+          const boardSnapshot = syncBoards
+            ? clean(S.visionBoards || { monthly: {}, yearly: {} })
+            : null;
           const pushedUid = uid,
-            pushedRevision = revision,
-            syncBoards = visionBoardsDirty;
+            pushedRevision = revision;
           syncState("Syncing…");
-          return fb.s
-            .setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot)
-            .then(async () => {
-              if (syncBoards) await syncVisionBoards(pushedUid, boardSnapshot);
+          return (async () => {
+            try {
+              let usedInlineFallback = false;
+              if (syncBoards) {
+                const res = await syncVisionBoards(pushedUid, boardSnapshot);
+                if (res?.inlineFallback) {
+                  usedInlineFallback = true;
+                  cloudState.visionBoardsInline = boardSnapshot;
+                }
+              }
+              const snapshot = clean(cloudState);
+              if (new Blob([JSON.stringify(snapshot)]).size > limitBytes()) {
+                syncState(
+                  usedInlineFallback
+                    ? "Vision board rules missing or photos too large for single-doc fallback."
+                    : "Sync blocked: data is too large; local data is kept.",
+                );
+                return false;
+              }
+              await fb.s.setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot);
               if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push();
+              if (revision !== pushedRevision) return push(syncBoards);
               if (syncBoards) {
                 visionBoardsDirty = false;
                 S.visionBoardsPending = false;
@@ -341,16 +378,18 @@
               if (revision !== pushedRevision) return push();
               syncState(
                 archiveSynced
-                  ? "Synced " + new Date().toLocaleTimeString()
+                  ? (usedInlineFallback
+                      ? "Synced (profile fallback) "
+                      : "Synced ") + new Date().toLocaleTimeString()
                   : "Main data synced; archive pending.",
               );
               return archiveSynced;
-            })
-            .catch((e) => {
+            } catch (e) {
               console.error("Firebase sync failed:", e);
               syncState("Sync failed: " + e.message);
               return false;
-            });
+            }
+          })();
         };
       // ---- archive: entries the size guard removes are first queued, then saved to the account's private
       // archive in Firebase (users/{uid}/archive), so nothing is ever lost.
@@ -1743,7 +1782,12 @@
               return `<figure class="vision-slot">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
             })
             .join("");
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · syncs with Firebase (${filled}/10).</small></div><span>${filled}/10</span></div><div class="vision-grid">${slots}</div></section>`;
+        const vSyncText = !uid
+          ? "Not signed in — sign in under Settings to sync."
+          : visionBoardsDirty || S.visionBoardsPending
+            ? "Pending Firebase sync…"
+            : syncMsg || "Synced";
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · <span id="vision-sync-st">${esc(vSyncText)}</span></small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.sync()">↻ Sync</button>` : ""}<span>${filled}/10</span></div></div><div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -4652,13 +4696,31 @@
           pmStr = w.pmAdvice || "PM2.5 data unavailable.";
         if (section === "morning") {
           const z = zodiacFromDate(ctx.birthday),
-            daySeed = Number(ctx.today.replace(/-/g, "")) % 4,
+            dayNum = Number(ctx.today.replace(/-/g, "")),
+            signOffset = z ? z.name.charCodeAt(0) : 0,
             horoscopePool = [
-              "Keep your morning simple: pick one clear priority first instead of scattering attention.",
-              "Practical steady pacing beats sudden sprints today; say no to low-value distractions.",
-              "Notice your physical energy before committing to extra errands—protect quiet focus time.",
-              "Clear communication and small completed follow-throughs will bring the best calm today.",
-            ];
+              {
+                text: "Steady focus and calm routines favor deep work today over rushed multitasking.",
+                pros: "Working carefully on priority tasks brings good fortune and smooth results.",
+                cons: "Shouldn't push through intense physical activities; beware of laziness early on.",
+              },
+              {
+                text: "Clear communication opens helpful support, while scattered errands drain momentum.",
+                pros: "Organizing plans, messaging people, and finishing creative work go smoothly.",
+                cons: "Avoid starting too many tasks at once or skipping midday hydration and rest.",
+              },
+              {
+                text: "Practical, measured pacing beats sudden sprints; protect quiet thinking space.",
+                pros: "Reviewing notes, studying, and steady financial discipline reward you today.",
+                cons: "Shouldn't rush heavy chores or stay up late chasing extra perfection.",
+              },
+              {
+                text: "Small completed follow-throughs lift confidence and settle lingering mental clutter.",
+                pros: "Completing delayed responsibilities and keeping promises bring quiet good luck.",
+                cons: "Beware of procrastination after meals and avoid unnecessary arguments.",
+              },
+            ],
+            pick = horoscopePool[(dayNum + signOffset) % horoscopePool.length];
           return {
             mode: "local",
             fetchedAt: Date.now(),
@@ -4672,8 +4734,10 @@
               umbrellaAdvice: rainStr,
               pm25Advice: pmStr,
               horoscope: z
-                ? `${z.label}: ${horoscopePool[daySeed]}`
+                ? `${z.label}: ${pick.text}`
                 : "Set your Birthday above or in Settings to see your daily zodiac horoscope.",
+              horoscopePros: z ? pick.pros : "",
+              horoscopeCons: z ? pick.cons : "",
               morningSteps: (ctx.remainingToday.length
                 ? ctx.remainingToday.slice(0, 3)
                 : ["Drink water and log morning sleep/mood", "Pick Today's one thing on the home bar", "Take a deliberate rest break without guilt"]),
@@ -4734,7 +4798,12 @@
       const fetchBriefSection = async (section, forceRefresh = false) => {
         const today = td(),
           cache = (S.dailyBriefs[today] = S.dailyBriefs[today] || {});
-        if (!forceRefresh && cache[section]?.data) return;
+        if (
+          !forceRefresh &&
+          cache[section]?.data &&
+          !(section === "morning" && S.prof?.birthday && !cache[section].data.horoscopePros)
+        )
+          return;
         briefLoading = true;
         briefStatusErr = "";
         R();
@@ -4860,6 +4929,14 @@
                 ${S.prof?.birthday ? `<button type="button" class="s" onclick="A.pbday('')" aria-label="Clear birthday">✕</button>` : ""}
               </div>
               <p class="br-prose">${esc(d.horoscope || "Set your birthday above to unlock your daily horoscope.")}</p>
+              ${
+                d.horoscopePros || d.horoscopeCons
+                  ? `<div class="br-hc-box">
+                      ${d.horoscopePros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(d.horoscopePros)}</span></div>` : ""}
+                      ${d.horoscopeCons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(d.horoscopeCons)}</span></div>` : ""}
+                    </div>`
+                  : ""
+              }
               ${(d.morningSteps || []).length ? `<h4 style="margin-top:12px">🎯 Priorities</h4><ol class="br-steps">${d.morningSteps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}
             </div>
           </div>`;
@@ -4899,7 +4976,15 @@
                       md
                         ? `<p class="br-prose">${esc(md.overview || "")}</p>
                            <p class="br-prose" style="margin-top:6px"><b>☔ &amp; 💨:</b> ${esc(md.umbrellaAdvice || "")} ${esc(md.pm25Advice || "")}</p>
-                           <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>`
+                           <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>
+                           ${
+                             md.horoscopePros || md.horoscopeCons
+                               ? `<div class="br-hc-box">
+                                   ${md.horoscopePros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(md.horoscopePros)}</span></div>` : ""}
+                                   ${md.horoscopeCons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(md.horoscopeCons)}</span></div>` : ""}
+                                 </div>`
+                               : ""
+                           }`
                         : `<small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Syncing today's weather & horoscope outlook…"}</small>`
                     }
                   </div>`
@@ -5418,7 +5503,7 @@
                 try {
                   const scale = Math.min(
                       1,
-                      480 / Math.max(image.naturalWidth, image.naturalHeight),
+                      420 / Math.max(image.naturalWidth, image.naturalHeight),
                     ),
                     canvas = document.createElement("canvas");
                   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -5426,7 +5511,9 @@
                   const context = canvas.getContext("2d");
                   if (!context) throw new Error("Could not prepare this picture.");
                   context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                  resolve(canvas.toDataURL("image/jpeg", 0.58));
+                  let dataUrl = canvas.toDataURL("image/jpeg", 0.55);
+                  if (dataUrl.length > 72000) dataUrl = canvas.toDataURL("image/jpeg", 0.42);
+                  resolve(dataUrl);
                 } catch (error) {
                   reject(error);
                 }
@@ -7529,8 +7616,8 @@
         },
         logout: async () => {
           clearTimeout(tm);
-          if (uid && fb && (dirty || S.t)) {
-            const synced = await push();
+          if (uid && fb && (dirty || visionBoardsDirty || S.visionBoardsPending || S.t)) {
+            const synced = await push(!!(visionBoardsDirty || S.visionBoardsPending));
             if (!synced) {
               return alert(
                 "Sign-out canceled because the latest data could not sync. Your data is still saved on this device. Try again when online.",
@@ -7540,6 +7627,10 @@
           if (unsub) {
             unsub();
             unsub = null;
+          }
+          if (unsubVision) {
+            unsubVision();
+            unsubVision = null;
           }
           try {
             await fb.a.signOut(fb.auth);
@@ -7724,7 +7815,8 @@
         },
         sync: () => {
           if (!uid || !fb) return alert("Sign in first to sync.");
-          push();
+          const hasLocalBoards = visionBoardEntries(S.visionBoards).length > 0;
+          push(hasLocalBoards || visionBoardsDirty || !!S.visionBoardsPending);
         },
         // storage housekeeping
         slim: () => {
@@ -7862,7 +7954,16 @@
           fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
           // Replace local state with the cloud copy for this account.
           const adopt = async (r) => {
+            const localBoardsBefore = clean(S.visionBoards || { monthly: {}, yearly: {} });
+            const localHadBoards =
+              (visionBoardsDirty || S.visionBoardsPending) &&
+              visionBoardEntries(localBoardsBefore).length > 0;
+            const inlineCloudBoards =
+              r?.visionBoardsInline && typeof r.visionBoardsInline === "object"
+                ? r.visionBoardsInline
+                : null;
             const next = { ...D, ...r, uid };
+            delete next.visionBoardsInline;
             const trimmed =
               (next.doneTasks || []).length > 50 ||
               (next.claimedRewards || []).length > 50;
@@ -7879,15 +7980,26 @@
             } catch (e) {
               visionLoadError = e;
               console.error("Firebase vision boards could not be loaded:", e);
-              syncState("Vision board sync failed: " + e.message);
             }
-            const hasCloudVision =
+            const subHasCloudVision =
               cloudBoards && visionBoardEntries(cloudBoards).length > 0;
-            if (hasCloudVision) {
+            const inlineHasCloudVision =
+              inlineCloudBoards && visionBoardEntries(inlineCloudBoards).length > 0;
+            const hasCloudVision = subHasCloudVision || inlineHasCloudVision;
+            if (subHasCloudVision) {
               next.visionBoards = cloudBoards;
+              delete next.visionPics;
+              visionLoadError = null;
+            } else if (inlineHasCloudVision) {
+              next.visionBoards = inlineCloudBoards;
+              delete next.visionPics;
+              visionLoadError = null;
+            } else if (localHadBoards) {
+              next.visionBoards = localBoardsBefore;
               delete next.visionPics;
             } else ensureVisionBoards(next);
             const boardsNeedSync =
+              localHadBoards ||
               !!visionLoadError ||
               (!!cloudBoards && !hasCloudVision && rootHasVision);
             next.visionBoardsPending = boardsNeedSync;
@@ -7912,11 +8024,10 @@
                 : "Synced " + new Date().toLocaleTimeString(),
             );
             if (!document.activeElement.matches("input,textarea")) R();
-            if (trimmed) push();
-            else if (visionBoardsDirty) {
+            if (trimmed || boardsNeedSync) {
               dirty = 1;
               clearTimeout(tm);
-              tm = setTimeout(push, 600);
+              tm = setTimeout(() => push(boardsNeedSync), 600);
             }
           };
           p.onAuthStateChanged(fb.auth, (us) => {
@@ -7925,6 +8036,10 @@
             if (unsub) {
               unsub();
               unsub = null;
+            }
+            if (unsubVision) {
+              unsubVision();
+              unsubVision = null;
             }
             if (curF == vSet) R();
             if (!uid) return syncState("Not signed in");
@@ -7949,7 +8064,7 @@
                   S.t = Date.now();
                   revision++;
                   first = false;
-                  return push();
+                  return push(true);
                 }
                 if (d.metadata.hasPendingWrites) return; // echo of our own local write
                 if (first && !mine) {
@@ -7967,19 +8082,69 @@
                     console.error("Cloud data could not be adopted:", e);
                     syncState("Cloud data could not be loaded: " + e.message);
                   });
-                } else if (r.t > S.t)
+                } else if (r.t > S.t || (r.visionUpdatedAt || 0) > (S.visionUpdatedAt || 0)) {
                   adopt(r).catch((e) => {
                     console.error("Cloud data could not be adopted:", e);
                     syncState("Cloud data could not be loaded: " + e.message);
                   });
-                else if (r.t < S.t) push();
-                else if (!S.uid) S.uid = uid;
+                } else if (r.t < S.t || visionBoardsDirty || S.visionBoardsPending) {
+                  push(!!(visionBoardsDirty || S.visionBoardsPending));
+                } else if (first && mine && !visionBoardsDirty && !S.visionBoardsPending) {
+                  readVisionBoards(uid)
+                    .then((cloudBoards) => {
+                      const hasSub = visionBoardEntries(cloudBoards).length > 0;
+                      const fallbackBoards = hasSub
+                        ? cloudBoards
+                        : r?.visionBoardsInline && visionBoardEntries(r.visionBoardsInline).length > 0
+                          ? r.visionBoardsInline
+                          : null;
+                      if (
+                        fallbackBoards &&
+                        JSON.stringify(fallbackBoards) !== JSON.stringify(S.visionBoards)
+                      ) {
+                        S.visionBoards = fallbackBoards;
+                        persistLocal(S);
+                        if (!document.activeElement.matches("input,textarea")) R();
+                      }
+                    })
+                    .catch(() => {});
+                } else if (!S.uid) S.uid = uid;
                 first = false;
               },
               (e) => {
                 console.error("Firestore listener failed:", e);
                 syncState("Sync failed: " + e.message);
               },
+            );
+            unsubVision = s.onSnapshot(
+              s.collection(fb.db, "users", uid, "visionBoards"),
+              (snap) => {
+                if (snap.metadata.hasPendingWrites || visionBoardsDirty || S.visionBoardsPending)
+                  return;
+                const boards = { monthly: {}, yearly: {} };
+                snap.docs.forEach((doc) => {
+                  const data = doc.data();
+                  if (
+                    (data.mode === "monthly" &&
+                      /^\d{4}-(0[1-9]|1[0-2])$/.test(data.period)) ||
+                    (data.mode === "yearly" && /^\d{4}$/.test(data.period))
+                  ) {
+                    boards[data.mode][data.period] = Array.isArray(data.pictures)
+                      ? data.pictures
+                      : [];
+                  }
+                });
+                if (
+                  visionBoardEntries(boards).length > 0 &&
+                  JSON.stringify(boards) !== JSON.stringify(S.visionBoards)
+                ) {
+                  S.visionBoards = boards;
+                  persistLocal(S);
+                  syncState("Synced " + new Date().toLocaleTimeString());
+                  if (!document.activeElement.matches("input,textarea")) R();
+                }
+              },
+              () => {},
             );
           });
           return fb;

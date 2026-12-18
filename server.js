@@ -147,8 +147,8 @@ app.post("/api/gemini/brief", express.json({ limit: "256kb" }), async (req, res)
           "Summarize today's overall outlook in 2-3 practical sentences using temperature, rain chance, PM2.5, and sleep/schedule context.",
           "Give crisp umbrella / rain-gear guidance and PM2.5 / outdoor air guidance.",
           zodiac
-            ? `Write a concise, practical daily horoscope for ${zodiac} focused on focus, mindset, pacing, and relationships (never financial speculation or trading).`
-            : "Since birthday is not set yet, note briefly that setting a birthday unlocks the daily horoscope.",
+            ? `Write a concise, practical daily horoscope for ${zodiac} focused on focus, mindset, pacing, and relationships (never financial speculation or trading). Also provide specific daily Pros (horoscopePros: what brings good fortune or flows well today, e.g. "working will receive good fortune") and Cons (horoscopeCons: what to avoid or watch out for today, e.g. "shouldn't be doing heavy physical activities, beware of laziness").`
+            : "Since birthday is not set yet, note briefly that setting a birthday unlocks the daily horoscope, and return empty strings for horoscopePros and horoscopeCons.",
           "Provide 3 clear priority steps for 00:00-12:00.",
         ],
       });
@@ -169,6 +169,8 @@ app.post("/api/gemini/brief", express.json({ limit: "256kb" }), async (req, res)
               umbrellaAdvice: { type: "string" },
               pm25Advice: { type: "string" },
               horoscope: { type: "string" },
+              horoscopePros: { type: "string" },
+              horoscopeCons: { type: "string" },
               morningSteps: { type: "array", items: { type: "string" } },
             },
             required: [
@@ -177,6 +179,8 @@ app.post("/api/gemini/brief", express.json({ limit: "256kb" }), async (req, res)
               "umbrellaAdvice",
               "pm25Advice",
               "horoscope",
+              "horoscopePros",
+              "horoscopeCons",
               "morningSteps",
             ],
           },
