@@ -71,7 +71,6 @@
         briefApiBase: "",
         dailyBriefs: {},
         rereadNotes: [],
-        gymChat: [],
         bud: {},
         goals: { k: 2000, p: 100, c: 250, f: 65, w: 8 },
         tv: [],
@@ -133,9 +132,6 @@
         if (!S.dailyBriefs || typeof S.dailyBriefs !== "object") S.dailyBriefs = {};
         if (!Array.isArray(S.rereadNotes)) S.rereadNotes = [];
         else if (S.rereadNotes === D.rereadNotes) S.rereadNotes = [];
-        if (!Array.isArray(S.gymChat)) S.gymChat = [];
-        else if (S.gymChat === D.gymChat) S.gymChat = [];
-        if (S.gymChat.length > 24) S.gymChat = S.gymChat.slice(-24);
         S.guide = { ...D.guide, ...(S.guide || {}) };
         S.reminder = { ...D.reminder, ...(S.reminder || {}) };
         if (!Array.isArray(S.notesList)) S.notesList = [];
@@ -5131,7 +5127,6 @@
             </div>
           </div>
           <div class="br-w-acts">
-            <button type="button" class="g-btn sm" onclick="A.open('walkchat')">💬 Routine Chat</button>
             <button type="button" class="g-btn sm" onclick="A.briefToggleLoc()">${briefLocOpen ? "Close" : "City / GPS"}</button>
             <button type="button" class="g-btn sm pri" ${briefLoading ? "disabled" : ""} onclick="A.briefRefresh()">${briefLoading ? "Analyzing…" : "↻ Refresh"}</button>
           </div>

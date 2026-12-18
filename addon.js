@@ -895,34 +895,9 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   const jSleepGauge = (j) => {
     const val = j.sleep != null && j.sleep !== "" ? Math.max(0, Math.min(12, +j.sleep)) : null,
       q = sleepQuality(val),
-      cx = 140,
-      cy = 132,
-      R = 84,
-      ptAt = (rad, radius = R) => [cx + radius * Math.cos(rad), cy - radius * Math.sin(rad)];
-    const arcs = SLEEP_Q.map((seg) => {
-      const [x0, y0] = ptAt(seg.a0),
-        [x1, y1] = ptAt(seg.a1),
-        active = q && q.lbl === seg.lbl;
-      const midA = (seg.a0 + seg.a1) / 2,
-        [lx, ly] = ptAt(midA, R + 27);
-      return `<path class="slp-arc-seg" d="M${x0.toFixed(1)},${y0.toFixed(1)} A${R},${R} 0 0 1 ${x1.toFixed(1)},${y1.toFixed(1)}" fill="none" stroke="${seg.color}" stroke-width="${active ? 22 : 17}" stroke-linecap="butt" opacity="${q && !active ? 0.38 : 0.92}" onclick="event.stopPropagation();JN.sleepSet(${seg.preset})"/>
-        <text x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="${active ? "800" : "700"}" fill="${active ? seg.color : "#6a5c7a"}" style="cursor:pointer" onclick="event.stopPropagation();JN.sleepSet(${seg.preset})">${seg.lbl}</text>`;
-    }).join("");
-    const ticks = [0, 3, 6, 9, 12].map((h) => {
-      const a = Math.PI - (h / 12) * Math.PI,
-        [tx, ty] = ptAt(a, R - 18),
-        [bx0, by0] = ptAt(a, R - 10),
-        [bx1, by1] = ptAt(a, R + 10);
-      return `<line x1="${bx0.toFixed(1)}" y1="${by0.toFixed(1)}" x2="${bx1.toFixed(1)}" y2="${by1.toFixed(1)}" stroke="rgba(255,255,255,0.85)" stroke-width="1.6"/>
-        <text x="${tx.toFixed(1)}" y="${(ty + 3).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#847594">${h}h</text>`;
-    }).join("");
-    const shownVal = val ?? 0,
-      theta = Math.PI - (shownVal / 12) * Math.PI,
-      [kx, ky] = ptAt(theta, R),
-      [nx, ny] = ptAt(theta, R - 14);
-    const weekDays = jWeekDays(jd);
+      weekDays = jWeekDays(jd);
     return `<div class="q-card" style="--qc:${q ? q.color : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
-      <div class="q-title">🌙 Wake &amp; Sleep Log <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Tap arc or log time"}</span></div>
+      <div class="q-title">🌙 Wake &amp; Sleep Log <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Log sleep or times"}</span></div>
       <div class="slp-wake-bar">
         <button type="button" class="g-btn sm slp-btn-up" onclick="JN.markUp()">☀️ I'm up${j.wakeTime ? ` · ${esc(j.wakeTime)}` : ""}</button>
         <button type="button" class="g-btn sm slp-btn-bed" onclick="JN.markBed()">🌙 Going to bed${j.bedTime ? ` · ${esc(j.bedTime)}` : ""}</button>
@@ -930,23 +905,12 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       <div class="slp-time-inputs">
         <label><span>Wake time</span><input type="time" value="${esc(j.wakeTime || "")}" onchange="JN.setSleepTime('wakeTime',this.value)"></label>
         <label><span>Bedtime</span><input type="time" value="${esc(j.bedTime || "")}" onchange="JN.setSleepTime('bedTime',this.value)"></label>
-        ${j.wakeTime || j.bedTime ? `<button type="button" class="s" onclick="JN.clearSleepTimes()" title="Clear recorded times">Clear</button>` : ""}
+        <label><span>Sleep (hrs)</span><input type="number" min="0" max="12" step="0.5" placeholder="hrs" value="${val != null ? val : ""}" onchange="JN.sleepSet(this.value)"></label>
+        ${j.wakeTime || j.bedTime || val != null ? `<button type="button" class="s" onclick="JN.clearSleepTimes()" title="Clear recorded sleep &amp; times">Clear</button>` : ""}
       </div>
-      <div class="slp-wrap">
-        <svg id="slp-gauge" class="slp-svg" viewBox="0 0 280 154" role="slider" aria-label="Sleep hours" aria-valuemin="0" aria-valuemax="12" aria-valuenow="${val ?? 0}"
-             onpointerdown="JN.sleepPtr(event)" onpointermove="if(event.buttons===1)JN.sleepPtr(event)">
-          ${arcs}
-          ${ticks}
-          ${val != null ? `<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${q.color}" stroke-width="3" stroke-linecap="round"/><circle cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="7.5" fill="#fff" stroke="${q.color}" stroke-width="3"/>` : ""}
-          <circle cx="${cx}" cy="${cy}" r="5.5" fill="#fff" stroke="#8f6fe0" stroke-width="2.5"/>
-          <text id="slp-readout" x="${cx}" y="${cy - 18}" text-anchor="middle" font-size="22" font-weight="800" fill="#2f2a5a" style="font-variant-numeric:tabular-nums">${val != null ? `${val}h` : "—"}</text>
-          <text x="${cx}" y="${cy - 4}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${q ? q.color : "#847594"}">${q ? q.lbl : "Drag or tap arc"}</text>
-        </svg>
-        <div class="slp-ctrl">
-          <button type="button" class="g-btn sm" onclick="JN.sleepStep(-0.5)">−0.5h</button>
-          <div class="slp-qchips">${SLEEP_Q.map((seg) => `<button type="button" class="g-btn sm ${q && q.lbl === seg.lbl ? "pri" : ""}" onclick="JN.sleepSet(${seg.preset})">${seg.lbl}</button>`).join("")}</div>
-          <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
-        </div>
+      <div class="slp-ctrl">
+        <button type="button" class="g-btn sm" onclick="JN.sleepStep(-0.5)">−0.5h</button>
+        <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
       </div>
       ${jSleepWeekChart(weekDays, jd)}
     </div>`;
@@ -1010,8 +974,11 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     },
     sleepSet: (h) => {
       const j = (S.jr[jd] = S.jr[jd] || {});
-      const vNum = Math.max(0, Math.min(12, Math.round(+h * 2) / 2));
-      j.sleep = vNum;
+      if (h === "" || h == null || Number.isNaN(+h)) {
+        delete j.sleep;
+      } else {
+        j.sleep = Math.max(0, Math.min(12, Math.round(+h * 2) / 2));
+      }
       save();
       R();
     },
@@ -1019,20 +986,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       const cur = (S.jr[jd] || {}).sleep;
       const base = cur != null && cur !== "" ? +cur : 7;
       JN.sleepSet(base + dh);
-    },
-    sleepPtr: (e) => {
-      const svg = document.getElementById("slp-gauge");
-      if (!svg) return;
-      const r = svg.getBoundingClientRect();
-      const sx = ((e.clientX - r.left) / r.width) * 280;
-      const sy = ((e.clientY - r.top) / r.height) * 154;
-      const dx = sx - 140;
-      const dy = 132 - sy;
-      if (dy < -18) return;
-      let a = Math.atan2(Math.max(0, dy), dx);
-      a = Math.max(0, Math.min(Math.PI, a));
-      const hrs = Math.round(((Math.PI - a) / Math.PI) * 12 * 2) / 2;
-      JN.sleepSet(hrs);
     },
     markUp: () => {
       const j = (S.jr[jd] = S.jr[jd] || {});
@@ -1088,6 +1041,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       const j = (S.jr[jd] = S.jr[jd] || {});
       delete j.wakeTime;
       delete j.bedTime;
+      delete j.sleep;
       save();
       R();
     },

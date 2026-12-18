@@ -703,7 +703,6 @@
     S.hmade = S.hmade || {};
     S.habits = S.habits || [];
     S.hl = S.hl || {};
-    S.gymChat = Array.isArray(S.gymChat) ? S.gymChat : [];
     GYM_HABITS.forEach(([k, n]) => {
       if (!S.hmade[k]) {
         S.hmade[k] = 1;
@@ -1845,9 +1844,6 @@
   let activeQuestId = null; // null = list, id = workout detail
   let wmAdding = false;
   let editingQuestId = null; // quest ID currently being edited (list or detail)
-  let wmChatOpen = false;
-  let wmChatSending = false;
-  let wmChatError = "";
 
   const renderQuestForm = (q) => {
     const isEdit = !!q;
@@ -1937,14 +1933,6 @@
         </div>
         <div class="g-bar lt"><i style="width:${Math.min(100, (dayNum / total) * 100)}%"></i></div>
         ${weekStrip()}
-      </div>
-
-      <div class="wm-chat-cta">
-        <div class="wm-chat-cta-copy">
-          <b>✨ Gemini Routine Coach</b>
-          <small>Talk with Gemini to build or swap routines (e.g. Wonyoungism, Pilates, Walk Pad)</small>
-        </div>
-        <button type="button" class="g-btn sm pri" onclick="WM.openChat(true)">💬 Chat with Gemini</button>
       </div>
 
       <div class="g-seg" role="tablist">
@@ -2111,117 +2099,7 @@
     `;
   };
 
-  const vWalkChat = () => {
-    const qs = S.gym?.quests || [];
-    const msgs = Array.isArray(S.gymChat) ? S.gymChat : [];
-    const starters = [
-      "Build a Wonyoungism daily routine with ×10 water and pilates",
-      "30-min Walk Pad posture & fat-burn routine",
-      "Gentle morning stretch & confidence routine",
-      "Replace one of my current workouts with balanced light cardio",
-    ];
-
-    const renderMsg = (m) => {
-      const isUser = m.role === "user";
-      const r = !isUser && m.routine && m.routine.title && (m.routine.subtasks || []).length ? m.routine : null;
-      const st = r ? attrStyle(r.attr) : null;
-      let defaultReplaceId = qs[0]?.id || "";
-      if (r && m.replaceSuggestedTitle) {
-        const needle = m.replaceSuggestedTitle.toLowerCase();
-        const found = qs.find((q) => q.title.toLowerCase().includes(needle) || needle.includes(q.title.toLowerCase()));
-        if (found) defaultReplaceId = found.id;
-      }
-
-      const planHtml = r
-        ? `<div class="wm-plan-card">
-            <div class="wm-plan-head">
-              <b>${st.suit} ${esc(r.title)}</b>
-              <div class="wm-plan-tags">
-                <span>${esc(r.freq || "Daily")}</span>
-                <span>${esc(r.diff || "Medium")}</span>
-                <span>⏱ ${esc(r.duration || "30 min")}</span>
-                <span>+${r.xp || 110} XP</span>
-              </div>
-            </div>
-            <div class="wm-plan-subs">
-              ${r.subtasks
-                .map(
-                  (sub) => `<div class="wm-plan-sub">
-                    <span class="wm-plan-dot">•</span>
-                    <span class="wm-plan-name">${esc(sub.name)}</span>
-                    <small>${esc(sub.sets || "")}</small>
-                  </div>`,
-                )
-                .join("")}
-            </div>
-            ${
-              m.appliedMode
-                ? `<div class="wm-plan-applied">
-                    <span>✅ ${m.appliedMode === "replace" ? `Swapped with "${esc(m.appliedTargetTitle || "routine")}" in Walk Machine` : "Added to Walk Machine"}</span>
-                    <button type="button" class="g-btn sm" onclick="WM.openChat(false)">Open Walk Machine →</button>
-                  </div>`
-                : `<div class="wm-plan-ask">Want to add this routine to your Walk Machine, or swap an existing one?</div>`
-            }
-            <div class="wm-plan-acts">
-              <button type="button" class="g-btn sm pri" onclick="WM.applyChatRoutine('${esc(m.id)}','add')">＋ Add as New Routine</button>
-              ${
-                qs.length
-                  ? `<div class="wm-plan-swap">
-                      <select id="wm-rep-${esc(m.id)}" aria-label="Choose routine to replace">
-                        ${qs.map((q) => `<option value="${esc(q.id)}" ${q.id === defaultReplaceId ? "selected" : ""}>Replace: ${esc(q.title)}</option>`).join("")}
-                        <option value="__ALL__">Replace ALL (${qs.length}) current routines</option>
-                      </select>
-                      <button type="button" class="g-btn sm gold" onclick="WM.applyChatRoutine('${esc(m.id)}','replace')">⇄ Swap Routine</button>
-                    </div>`
-                  : ""
-              }
-            </div>
-          </div>`
-        : "";
-
-      return `<div class="wm-msg ${isUser ? "user" : "bot"}">
-        <div class="wm-bubble">${esc(m.text)}</div>
-        ${planHtml}
-      </div>`;
-    };
-
-    return `
-      <div class="ws-top">
-        <button type="button" class="g-btn" onclick="WM.openChat(false)">← Walk Machine</button>
-        <div class="ws-top-r">
-          ${msgs.length ? `<button type="button" class="g-btn sm" onclick="WM.clearChat()">↺ New chat</button>` : ""}
-        </div>
-      </div>
-
-      <div class="wm-chat-ctx">
-        <b>✨ Gemini Routine Coach</b>
-        <small>Active in Walk Machine (${qs.length}): ${qs.length ? qs.slice(0, 4).map((q) => esc(q.title)).join(" · ") : "none yet"}</small>
-      </div>
-
-      <div id="wm-chat-log" class="wm-chat-log">
-        ${
-          msgs.length
-            ? msgs.map(renderMsg).join("")
-            : `<div class="wm-chat-empty">
-                <p>Tell Gemini what kind of routine or vibe you want — once you like one, tap to add it as a new routine or swap out your current Walk Machine routine with all sub-bullets ready to tick.</p>
-                <div class="wm-starters">
-                  ${starters.map((s) => `<button type="button" class="g-btn sm" onclick="WM.sendPreset(${esc(JSON.stringify(s))})">${esc(s)}</button>`).join("")}
-                </div>
-              </div>`
-        }
-        ${wmChatSending ? `<div class="wm-msg bot"><div class="wm-bubble wm-typing">Gemini is thinking…</div></div>` : ""}
-      </div>
-
-      ${wmChatError ? `<div class="br-notice warn" style="margin:6px 0 0">${esc(wmChatError)}</div>` : ""}
-
-      <div class="wm-chat-bar">
-        <textarea id="wm-chat-in" rows="2" placeholder="Ask Gemini for a routine (e.g. Wonyoungism with ×10 water & pilates)…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();WM.sendChat();}"></textarea>
-        <button type="button" class="g-btn pri" ${wmChatSending ? "disabled" : ""} onclick="WM.sendChat()">${wmChatSending ? "…" : "Send"}</button>
-      </div>`;
-  };
-
   const vWalk = () => {
-    if (wmChatOpen) return vWalkChat();
     const q = activeQuestId ? S.gym.quests.find((x) => x.id === activeQuestId) : null;
     if (activeQuestId && !q) activeQuestId = null;
     return q ? vWalkDetail(q) : vWalkList();
@@ -2420,176 +2298,6 @@
       wmTab = "todo";
       syncAll();
     },
-    openChat: (on = true) => {
-      wmChatOpen = !!on;
-      if (wmChatOpen) {
-        wmChatError = "";
-        activeQuestId = null;
-        wmAdding = false;
-        editingQuestId = null;
-      } else {
-        wmTab = "todo";
-        activeQuestId = null;
-      }
-      R();
-      if (wmChatOpen) {
-        setTimeout(() => {
-          const log = document.getElementById("wm-chat-log");
-          if (log) log.scrollTop = log.scrollHeight;
-          document.getElementById("wm-chat-in")?.focus();
-        }, 30);
-      }
-    },
-    clearChat: () => {
-      S.gymChat = [];
-      wmChatError = "";
-      save();
-      R();
-      focusEl("wm-chat-in");
-    },
-    sendPreset: (text) => WM.sendChat(text),
-    sendChat: async (presetText) => {
-      if (wmChatSending) return;
-      const inp = document.getElementById("wm-chat-in");
-      const text = String(presetText != null ? presetText : inp?.value || "").trim();
-      if (!text) {
-        inp?.focus();
-        return;
-      }
-      if (inp) inp.value = "";
-      S.gymChat = Array.isArray(S.gymChat) ? S.gymChat : [];
-      S.gymChat.push({ id: id(), role: "user", text, ts: Date.now() });
-      if (S.gymChat.length > 24) S.gymChat = S.gymChat.slice(-24);
-      wmChatSending = true;
-      wmChatError = "";
-      save(false);
-      R();
-      setTimeout(() => {
-        const log = document.getElementById("wm-chat-log");
-        if (log) log.scrollTop = log.scrollHeight;
-      }, 20);
-
-      const apiBase = String(S.briefApiBase || "").trim().replace(/\/+$/, "");
-      const endpoint = apiBase ? `${apiBase}/api/gemini/routine-chat` : "/api/gemini/routine-chat";
-      const onGithubPages = /(?:^|\.)github\.io$/i.test(location.hostname || "");
-      if (onGithubPages && !apiBase) {
-        wmChatSending = false;
-        wmChatError = "Running on static GitHub Pages. Add your hosted server URL in Settings to chat with Gemini.";
-        R();
-        return;
-      }
-
-      try {
-        const currentRoutines = (S.gym?.quests || []).map((q) => ({
-          title: q.title,
-          freq: q.freq,
-          diff: q.diff,
-          attr: q.attr,
-          duration: q.session?.duration || "",
-          subtasks: (q.session?.moves || []).map((m) => ({ name: m.name, sets: m.sets })),
-        }));
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            messages: S.gymChat.slice(-16),
-            currentRoutines,
-            profile: { birthday: S.prof?.birthday || "" },
-          }),
-        });
-        const payload = await res.json().catch(() => null);
-        if (!res.ok || !payload?.ok || !payload?.data) {
-          const msg = payload?.error || `HTTP ${res.status}`;
-          wmChatError =
-            res.status === 403 || res.status === 503
-              ? `${msg} (Check Settings > Secrets for the Gemini API key.)`
-              : res.status === 429
-                ? `${msg} (Gemini quota reached — please retry shortly.)`
-                : msg;
-        } else {
-          const d = payload.data;
-          S.gymChat.push({
-            id: id(),
-            role: "assistant",
-            text: String(d.reply || "").trim() || "Here is a routine idea for you!",
-            askToApply: !!d.askToApply,
-            replaceSuggestedTitle: d.replaceSuggestedTitle || "",
-            routine: d.routine || null,
-            appliedMode: "",
-            appliedTargetTitle: "",
-            ts: Date.now(),
-          });
-          if (S.gymChat.length > 24) S.gymChat = S.gymChat.slice(-24);
-          save();
-        }
-      } catch (err) {
-        wmChatError = `Could not reach Gemini chat server (${err?.message || "network error"}).`;
-      } finally {
-        wmChatSending = false;
-        R();
-        setTimeout(() => {
-          const log = document.getElementById("wm-chat-log");
-          if (log) log.scrollTop = log.scrollHeight;
-        }, 30);
-      }
-    },
-    applyChatRoutine: (msgId, mode = "add") => {
-      const msg = (S.gymChat || []).find((m) => m.id === msgId);
-      const r = msg?.routine;
-      if (!r || !r.title) return;
-      const moves = (r.subtasks || [])
-        .map((s) => ({
-          id: id(),
-          name: String(s?.name || "").trim(),
-          sets: String(s?.sets || "1×").trim() || "1×",
-        }))
-        .filter((m) => m.name);
-      if (!moves.length) moves.push({ id: id(), name: r.title, sets: r.duration || "1×" });
-
-      const newQuest = {
-        id: id(),
-        title: String(r.title).trim(),
-        freq: ["Daily", "3x/week", "4x/week", "5x/week", "Weekly"].includes(r.freq) ? r.freq : "Daily",
-        diff: ["Easy", "Medium", "Hard"].includes(r.diff) ? r.diff : "Medium",
-        target: Math.max(1, moves.length),
-        unit: moves.length > 1 ? String(r.unit || "steps").trim() || "steps" : "session",
-        attr: ATTR_STYLE[r.attr] ? r.attr : "CON",
-        xp: Math.max(10, +r.xp || 110),
-        doneDates: {},
-        skippedDates: {},
-        moveLog: {},
-        progressDates: {},
-        session: {
-          name: String(r.title).trim(),
-          duration: String(r.duration || "30 min").trim() || "30 min",
-          moves,
-        },
-      };
-
-      S.gym.quests = S.gym.quests || [];
-      if (mode === "replace" && S.gym.quests.length) {
-        const selEl = document.getElementById(`wm-rep-${msgId}`);
-        const targetId = selEl ? selEl.value : S.gym.quests[0]?.id;
-        if (targetId === "__ALL__") {
-          msg.appliedTargetTitle = `all ${S.gym.quests.length} routines`;
-          S.gym.quests = [newQuest];
-        } else {
-          const idx = S.gym.quests.findIndex((q) => q.id === targetId);
-          const swapIdx = idx >= 0 ? idx : 0;
-          msg.appliedTargetTitle = S.gym.quests[swapIdx].title;
-          S.gym.quests.splice(swapIdx, 1, newQuest);
-        }
-        msg.appliedMode = "replace";
-      } else {
-        S.gym.quests.unshift(newQuest);
-        msg.appliedMode = "add";
-        msg.appliedTargetTitle = "";
-      }
-
-      wmTab = "todo";
-      activeQuestId = null;
-      syncAll(true);
-    },
     quickPreset: (type) => {
       const q = findQ(activeQuestId);
       if (!q || !TEMPLATES[type]) return;
@@ -2607,7 +2315,6 @@
   const GYM_VIEWS = {
     gymtv: ["📺 Progress & Insight TV", vGymTv],
     walk: ["🏃 Move me · Quests", vWalk],
-    walkchat: ["✨ Gemini Routine Coach", vWalk],
   };
 
   A.open = (k) => {
@@ -2615,26 +2322,11 @@
     if (GYM_VIEWS[k]) {
       syncDailyQuests();
       if (k === "walk") {
-        wmChatOpen = false;
-        activeQuestId = null;
-        wmAdding = false;
-        editingQuestId = null;
-      } else if (k === "walkchat") {
-        wmChatOpen = true;
-        wmChatError = "";
         activeQuestId = null;
         wmAdding = false;
         editingQuestId = null;
       }
-      const res = show(...GYM_VIEWS[k]);
-      if (k === "walkchat") {
-        setTimeout(() => {
-          const log = document.getElementById("wm-chat-log");
-          if (log) log.scrollTop = log.scrollHeight;
-          document.getElementById("wm-chat-in")?.focus();
-        }, 30);
-      }
-      return res;
+      return show(...GYM_VIEWS[k]);
     }
     return prevOpen(k);
   };
