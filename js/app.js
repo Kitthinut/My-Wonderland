@@ -132,11 +132,15 @@
         driveSyncInFlight = false,
         driveSyncPending = false,
         driveVisionPending = false,
+        driveTokenClient = null,
+        driveSilentTried = false,
+        driveLinked = false,
         pendingDriveAction = null,
         cloudCleanMsg = "",
         cloudCleanBusy = false;
       try {
         driveLastSync = localStorage.getItem(KEY + "_gdrive_sync") || "";
+        driveLinked = localStorage.getItem(KEY + "_gdrive_linked") === "1";
       } catch {}
       const ensureHomePreferences = () => {
         S.prof = { ...D.prof, ...(S.prof || {}) };
@@ -377,7 +381,7 @@
         },
         // ---- Google Drive integration (100% free 15 GB user Drive via drive.file scope; token strictly in memory)
         DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"],
-        DRIVE_ROOT_FOLDER = "My Wonderland",
+        DRIVE_ROOT_FOLDER = "Wonderland data",
         DRIVE_VISION_FOLDER = "Vision Board",
         DRIVE_MANIFEST_NAME = "vision-board-manifest.json",
         DRIVE_BACKUP_NAME = "wonderland-backup.json",
@@ -450,14 +454,18 @@
           </div>
         </button>`,
         driveCardHtml = (compact = false) => {
-          const connected = !!(driveAccessToken && driveUser);
+          const signedIn = !!(driveUser || driveLinked);
+          const hasToken = !!driveAccessToken;
           const autoOn = S.driveAutoSync !== false;
+          const emailLabel = driveUser?.email || "Google user";
           const status =
             driveMsg ||
-            (connected
-              ? `Connected as ${driveUser.email || "Google user"}${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
-              : `Free cloud sync for ALL app data & full-quality Vision Board photos in your own Google Drive (15 GB free, no 1 MB limit).${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
-          if (!connected) {
+            (hasToken && driveUser
+              ? `Connected as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
+              : signedIn
+                ? `Signed in as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}. Tap Sync All Now to refresh Drive access.`
+                : `Free cloud sync into your Google Drive folder "Wonderland data" (15 GB free, no 1 MB limit).${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
+          if (!signedIn) {
             return `<div class="gdrive-card">
               <div class="gdrive-head"><b>☁️ Google Drive Sync (Free)</b></div>
               <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
@@ -465,10 +473,10 @@
             </div>`;
           }
           return `<div class="gdrive-card">
-            <div class="gdrive-head"><b>☁️ Google Drive Sync${autoOn ? " · Auto" : ""}</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
+            <div class="gdrive-head"><b>☁️ Google Drive · Wonderland data${autoOn ? " · Auto" : ""}</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
             <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
             <div class="gdrive-acts">
-              <button type="button" class="g-btn sm pri" onclick="A.driveSyncAll()" ${driveBusy ? "disabled" : ""}>↻ Sync All Now</button>
+              <button type="button" class="g-btn sm pri" onclick="A.driveSyncAll()" ${driveBusy ? "disabled" : ""}>${hasToken ? "↻ Sync All Now" : "↻ Reconnect & Sync"}</button>
               <button type="button" class="g-btn sm" onclick="A.driveToggleAutoSync()">${autoOn ? "Auto-sync: ON" : "Auto-sync: OFF"}</button>
               ${compact ? `<button type="button" class="g-btn sm" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Photos</button><button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Photos</button>` : `<button type="button" class="g-btn sm" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Vision Photos</button><button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Vision Photos</button><button type="button" class="g-btn sm" onclick="A.driveBackupAll()" ${driveBusy ? "disabled" : ""}>↑ Push App Data</button><button type="button" class="g-btn sm" onclick="A.driveRestoreAll()" ${driveBusy ? "disabled" : ""}>↓ Restore App Data</button>`}
             </div>
@@ -493,6 +501,89 @@
           }
           return null;
         },
+        loadGisScript = () =>
+          new Promise((resolve) => {
+            if (window.google?.accounts?.oauth2) return resolve(true);
+            const existing = document.querySelector('script[data-gis="1"]');
+            if (existing) {
+              existing.addEventListener("load", () => resolve(!!window.google?.accounts?.oauth2), { once: true });
+              existing.addEventListener("error", () => resolve(false), { once: true });
+              return;
+            }
+            const s = document.createElement("script");
+            s.src = "https://accounts.google.com/gsi/client";
+            s.async = true;
+            s.defer = true;
+            s.dataset.gis = "1";
+            s.onload = () => resolve(!!window.google?.accounts?.oauth2);
+            s.onerror = () => resolve(false);
+            document.head.appendChild(s);
+          }),
+        requestDriveToken = async (interactive = false) => {
+          if (driveAccessToken) return driveAccessToken;
+          const cfg = await resolveDriveConfig();
+          if (!cfg?.oAuthClientId) return null;
+          const ok = await loadGisScript();
+          if (!ok || !window.google?.accounts?.oauth2) return null;
+          return new Promise((resolve) => {
+            let settled = false;
+            const finish = (tok) => {
+              if (!settled) {
+                settled = true;
+                resolve(tok || null);
+              }
+            };
+            const timer = setTimeout(() => finish(null), interactive ? 60000 : 8000);
+            try {
+              driveTokenClient = window.google.accounts.oauth2.initTokenClient({
+                client_id: cfg.oAuthClientId,
+                scope: DRIVE_SCOPES.join(" "),
+                callback: (resp) => {
+                  clearTimeout(timer);
+                  if (resp?.access_token) {
+                    driveAccessToken = resp.access_token;
+                    finish(driveAccessToken);
+                  } else {
+                    finish(null);
+                  }
+                },
+                error_callback: () => {
+                  clearTimeout(timer);
+                  finish(null);
+                },
+              });
+              const reqOpts = { prompt: interactive ? "" : "none" };
+              if (driveUser?.email) reqOpts.login_hint = driveUser.email;
+              driveTokenClient.requestAccessToken(reqOpts);
+            } catch {
+              clearTimeout(timer);
+              finish(null);
+            }
+          });
+        },
+        ensureDriveAccess = async (interactive = true) => {
+          if (driveAccessToken) return true;
+          const tok = await requestDriveToken(false);
+          if (tok) return true;
+          if (!interactive) return false;
+          if (driveUser?.email) {
+            const tokHint = await requestDriveToken(true);
+            if (tokHint) return true;
+          }
+          const da = await initDriveAuth();
+          if (!da) return false;
+          const provider = new da.a.GoogleAuthProvider();
+          DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
+          if (driveUser?.email) provider.setCustomParameters({ login_hint: driveUser.email });
+          const result = await da.a.signInWithPopup(da.auth, provider);
+          const cred = da.a.GoogleAuthProvider.credentialFromResult(result);
+          if (!cred?.accessToken) return false;
+          driveAccessToken = cred.accessToken;
+          driveUser = result.user;
+          driveLinked = true;
+          try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+          return true;
+        },
         initDriveAuth = async () => {
           if (driveAuthObj) return driveAuthObj;
           const cfg = await resolveDriveConfig();
@@ -510,30 +601,50 @@
               a.initializeApp(cfg, "wonderland-drive");
           }
           const auth = p.getAuth(appInst);
+          try {
+            if (p.setPersistence && p.browserLocalPersistence) {
+              await p.setPersistence(auth, p.browserLocalPersistence);
+            }
+          } catch {}
           driveAuthObj = { a: p, auth };
-          p.onAuthStateChanged(auth, (uObj) => {
+          p.onAuthStateChanged(auth, async (uObj) => {
             if (!uObj) {
               driveAccessToken = null;
               driveUser = null;
               if (curF === vVisionBoard || curF === vSet) R();
             } else {
               driveUser = uObj;
-              if (!driveAccessToken && !driveSigningIn) {
-                driveAccessToken = null;
+              driveLinked = true;
+              try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+              if (curF === vVisionBoard || curF === vSet) R();
+              if (!driveAccessToken && !driveSigningIn && !driveSilentTried) {
+                driveSilentTried = true;
+                const tok = await requestDriveToken(false);
+                if (tok) {
+                  setDriveMsg(`Connected as ${driveUser.email || "Google user"} · Folder: "Wonderland data"`);
+                  if (S.driveAutoSync !== false) {
+                    await A.driveSyncAll({ silentFirstCheck: true });
+                  } else if (curF === vVisionBoard || curF === vSet) {
+                    R();
+                  }
+                }
               }
             }
           });
           return driveAuthObj;
         },
         driveFetch = async (url, opts = {}) => {
-          if (!driveAccessToken) throw new Error("Please connect Google Drive first.");
+          if (!driveAccessToken) {
+            const ok = await requestDriveToken(false);
+            if (!ok) throw new Error("Drive access expired — tap Reconnect & Sync.");
+          }
           const headers = { ...(opts.headers || {}), Authorization: `Bearer ${driveAccessToken}` };
           const res = await fetch(url, { ...opts, headers });
           if (res.status === 401) {
             driveAccessToken = null;
-            setDriveMsg("Google Drive session expired — please sign in again.");
+            setDriveMsg("Drive access token expired — tap Reconnect & Sync.");
             R();
-            throw new Error("Google Drive session expired. Please sign in with Google again.");
+            throw new Error("Drive access token expired. Tap Reconnect & Sync to continue.");
           }
           return res;
         },
@@ -552,7 +663,22 @@
           );
           if (!listRes.ok) throw new Error(`Drive folder lookup failed (${listRes.status})`);
           const listData = await listRes.json();
-          if (listData.files && listData.files.length) return listData.files[0].id;
+          if (listData.files && listData.files.length) {
+            const existing = listData.files[0];
+            if (existing.name !== name) {
+              try {
+                await driveFetch(
+                  `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existing.id)}?fields=id,name`,
+                  {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name }),
+                  },
+                );
+              } catch {}
+            }
+            return existing.id;
+          }
           const meta = {
             name,
             mimeType: "application/vnd.google-apps.folder",
@@ -6307,7 +6433,9 @@
             if (!cred?.accessToken) throw new Error("No Google Drive access token received.");
             driveAccessToken = cred.accessToken;
             driveUser = result.user;
-            setDriveMsg(`Connected as ${driveUser.email || "Google user"} — checking Drive files…`);
+            driveLinked = true;
+            try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+            setDriveMsg(`Connected as ${driveUser.email || "Google user"} · Folder: "Wonderland data"`);
             driveBusy = false;
             driveSigningIn = false;
             R();
@@ -6332,20 +6460,36 @@
         driveDisconnect: async () => {
           clearTimeout(drivePushTimer);
           clearTimeout(driveVisionTimer);
+          const oldToken = driveAccessToken;
+          driveAccessToken = null;
+          driveUser = null;
+          driveLinked = false;
+          driveSilentTried = false;
+          try { localStorage.removeItem(KEY + "_gdrive_linked"); } catch {}
+          try {
+            if (oldToken && window.google?.accounts?.oauth2?.revoke) {
+              window.google.accounts.oauth2.revoke(oldToken, () => {});
+            }
+          } catch {}
           try {
             if (driveAuthObj) await driveAuthObj.a.signOut(driveAuthObj.auth);
           } catch {}
-          driveAccessToken = null;
-          driveUser = null;
           setDriveMsg("Disconnected from Google Drive.");
           R();
         },
         driveSyncAll: async (opts = {}) => {
-          if (!driveAccessToken || driveBusy) return;
+          if (driveBusy) return;
           driveBusy = true;
-          setDriveMsg("Syncing all data & Vision Board photos with Google Drive…");
+          setDriveMsg('Syncing all data & Vision Board photos to "Wonderland data"…');
           R();
           try {
+            if (!driveAccessToken) {
+              const ok = await ensureDriveAccess(true);
+              if (!ok) {
+                setDriveMsg("Could not refresh Google Drive access — please try again.");
+                return;
+              }
+            }
             const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
             const backupFile = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
             let remotePayload = null;
@@ -6393,11 +6537,12 @@
           }
         },
         driveSaveVision: async () => {
-          if (!driveAccessToken || driveBusy) return;
+          if (driveBusy) return;
+          if (!driveAccessToken && !(await ensureDriveAccess(true))) return;
           const localCount = countLocalVisionPhotos(S.visionBoards);
           driveOpenConfirm(
             "Save Vision Board photos to Google Drive?",
-            `This will back up ${localCount} photo(s) at full original quality to the "My Wonderland / Vision Board" folder in your Google Drive and update vision-board-manifest.json.`,
+            `This will back up ${localCount} photo(s) at full original quality to the "Wonderland data / Vision Board" folder in your Google Drive and update vision-board-manifest.json.`,
             "Save to Drive",
             async () => {
               driveBusy = true;
@@ -6473,7 +6618,8 @@
           );
         },
         driveRestoreVision: async () => {
-          if (!driveAccessToken || driveBusy) return;
+          if (driveBusy) return;
+          if (!driveAccessToken && !(await ensureDriveAccess(true))) return;
           driveBusy = true;
           setDriveMsg("Checking Google Drive for Vision Board backup…");
           R();
@@ -6554,10 +6700,11 @@
           }
         },
         driveBackupAll: async () => {
-          if (!driveAccessToken || driveBusy) return;
+          if (driveBusy) return;
+          if (!driveAccessToken && !(await ensureDriveAccess(true))) return;
           driveOpenConfirm(
             "Back up app data to Google Drive?",
-            `This saves (or overwrites) "${DRIVE_BACKUP_NAME}" in your "My Wonderland" folder with all your tasks, habits, journal, notes, planner, food, money, gym, and settings. Vision Board photos sync separately at full quality in the "Vision Board" subfolder.`,
+            `This saves (or overwrites) "${DRIVE_BACKUP_NAME}" in your "Wonderland data" folder with all your tasks, habits, journal, notes, planner, food, money, gym, and settings. Vision Board photos sync separately at full quality in the "Vision Board" subfolder.`,
             "Save backup",
             async () => {
               driveBusy = true;
@@ -6577,7 +6724,8 @@
           );
         },
         driveRestoreAll: async () => {
-          if (!driveAccessToken || driveBusy) return;
+          if (driveBusy) return;
+          if (!driveAccessToken && !(await ensureDriveAccess(true))) return;
           driveBusy = true;
           setDriveMsg("Checking Google Drive for app backup…");
           R();
@@ -9061,6 +9209,9 @@
           return null;
         }
       })();
+      if (driveLinked) {
+        initDriveAuth().catch((e) => console.warn("Drive session restore skipped:", e));
+      }
       // ---------- optional background image for the room and the page (dimmed; default if missing)
       (function () {
         const candidates = [
