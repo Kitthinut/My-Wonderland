@@ -68,7 +68,6 @@
         water: {},
         prof: { name: "", img: "", birthday: "" },
         weatherLoc: { name: "Bangkok", lat: 13.7563, lon: 100.5018, useGps: false },
-        briefApiBase: "",
         dailyBriefs: {},
         rereadNotes: [],
         bud: {},
@@ -142,7 +141,6 @@
       const ensureHomePreferences = () => {
         S.prof = { ...D.prof, ...(S.prof || {}) };
         S.weatherLoc = { ...D.weatherLoc, ...(S.weatherLoc || {}) };
-        S.briefApiBase = String(S.briefApiBase || "").trim();
         if (!S.dailyBriefs || typeof S.dailyBriefs !== "object") S.dailyBriefs = {};
         if (!Array.isArray(S.rereadNotes)) S.rereadNotes = [];
         else if (S.rereadNotes === D.rereadNotes) S.rereadNotes = [];
@@ -479,6 +477,7 @@
         resolveDriveConfig = async () => {
           const curCfg = window.FIREBASE_DRIVE_CONFIG || {};
           if (curCfg && curCfg.apiKey) return curCfg;
+          if (/(?:^|\.)github\.io$/i.test(location.hostname || "")) return null;
           try {
             const url = new URL("api/drive-config", document.baseURI);
             const res = await fetch(url.toString(), { cache: "no-store" });
@@ -4860,7 +4859,7 @@
         return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small>
 <h4>☁️ Google Drive Sync (All Data &amp; Photos · Free)</h4>${driveCardHtml(false)}
 <h4>🔥 Optional / Legacy Firebase Account</h4><div class=card><p style="margin-top:0">${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in (optional — Google Drive above handles free sync for all data & photos)."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p style="margin-bottom:0"><small>Firebase Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p></div>
-<h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}<label style="display:block;margin-top:8px"><small class="g-sub">Optional hosted AI server URL (only needed if opening on static GitHub Pages &amp; you host your own backend)</small><input id="set-apibase" placeholder="Leave empty on main app (e.g. https://your-server.run.app)" value="${esc(S.briefApiBase || "")}" onchange="A.briefApiSave(this.value)"></label></div>
+<h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
 <h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div>${uid ? `<div class=row style="margin-top:6px"><button type="button" class="g-btn sm danger" onclick="A.vboardDeleteCloud()" ${cloudCleanBusy ? "disabled" : ""}>${cloudCleanBusy ? "Deleting…" : "🗑 Delete old Vision Board photos from Firebase"}</button></div><div id="cloud-clean-msg" class="g-sub" style="margin-top:4px">${esc(cloudCleanMsg)}</div>` : ""}<small>Vision Board photos stay local on each device and sync at full quality to Google Drive. Firebase never receives Vision Board photos.</small></div>
@@ -5403,13 +5402,12 @@
         R();
         const weather = await fetchWeatherSnapshot(forceRefresh);
         const ctx = buildBriefContext(weather);
-        const apiBase = String(S.briefApiBase || "").trim().replace(/\/+$/, "");
-        const endpoint = apiBase ? `${apiBase}/api/gemini/brief` : "/api/gemini/brief";
+        const endpoint = "/api/gemini/brief";
         const onGithubPages = /(?:^|\.)github\.io$/i.test(location.hostname || "");
-        if (onGithubPages && !apiBase) {
+        if (onGithubPages) {
           cache[section] = buildLocalFallbackBrief(section, ctx);
           cache[section].staticNote =
-            "Running directly on GitHub Pages (Live Weather + PM2.5 + Local Analysis). Add a hosted server URL in Settings to enable server Gemini insights.";
+            "Running on GitHub Pages (Live Weather + PM2.5 + Local Analysis).";
           briefLoading = false;
           save(false);
           R();
@@ -5446,9 +5444,7 @@
         } catch (err) {
           const fb = buildLocalFallbackBrief(section, ctx);
           fb.serverNotice =
-            onGithubPages
-              ? "Could not reach hosted AI server URL — showing Live Weather & local analysis."
-              : `Offline or server unavailable (${err?.message || "network error"}) — showing local analysis.`;
+            `Offline or server unavailable (${err?.message || "network error"}) — showing local analysis.`;
           cache[section] = fb;
           save(false);
         } finally {
@@ -6323,7 +6319,7 @@
             else if (e?.code === "auth/popup-blocked")
               msg = "Popup was blocked by your browser — allow popups for this site and try again.";
             else if (e?.code === "auth/unauthorized-domain")
-              msg = "This domain is not yet authorized in Firebase Google Sign-In settings.";
+              msg = `Domain "${location.hostname}" is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
             else if (e?.code === "auth/operation-not-allowed")
               msg = "Google Sign-In is not enabled in the Firebase project yet.";
             setDriveMsg(msg);
@@ -8497,16 +8493,6 @@
           if (curF === vBrief) {
             fetchBriefSection("morning", true);
           }
-        },
-        briefApiSave: (url) => {
-          const clean = String(url || "").trim().replace(/\/+$/, "");
-          if (clean && !/^https?:\/\//i.test(clean)) {
-            alert("Server URL must start with http:// or https://");
-            return;
-          }
-          S.briefApiBase = clean;
-          save();
-          R();
         },
         briefTab: (tab) => {
           briefTab = tab === "discipline" ? "discipline" : "brief";
