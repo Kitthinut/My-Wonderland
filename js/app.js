@@ -231,6 +231,7 @@
                 !pictures.some(
                   (picture, index) =>
                     picture?.src ||
+                    picture?.hdId ||
                     (picture?.label && picture.label !== VISION_LABELS[index]),
                 )
               )
@@ -247,13 +248,177 @@
           });
           return entries;
         },
+        // ---- Full-resolution Vision Board photo store (IndexedDB + in-memory cache)
+        VISION_HD_DB = "wonderland_vision_hd",
+        VISION_HD_STORE = "photos",
+        VISION_HD_CHUNK = 700000,
+        VISION_HD_MAX_FILE_BYTES = 12 * 1024 * 1024,
+        visionHdCache = new Map(),
+        visionHdLoading = new Set(),
+        visionHdDbPromise = () =>
+          new Promise((resolve, reject) => {
+            if (typeof indexedDB === "undefined") {
+              return reject(new Error("IndexedDB unavailable"));
+            }
+            const req = indexedDB.open(VISION_HD_DB, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains(VISION_HD_STORE))
+                db.createObjectStore(VISION_HD_STORE);
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error("IndexedDB error"));
+          }),
+        putVisionHdLocal = async (hdId, dataUrl) => {
+          if (!hdId || !dataUrl) return;
+          visionHdCache.set(hdId, dataUrl);
+          try {
+            const db = await visionHdDbPromise();
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction(VISION_HD_STORE, "readwrite");
+              tx.objectStore(VISION_HD_STORE).put(dataUrl, hdId);
+              tx.oncomplete = resolve;
+              tx.onerror = () => reject(tx.error);
+            });
+          } catch (e) {
+            console.warn("Vision HD local cache write failed:", e);
+          }
+        },
+        getVisionHdLocal = async (hdId) => {
+          if (!hdId) return "";
+          if (visionHdCache.has(hdId)) return visionHdCache.get(hdId);
+          try {
+            const db = await visionHdDbPromise();
+            const val = await new Promise((resolve, reject) => {
+              const tx = db.transaction(VISION_HD_STORE, "readonly");
+              const req = tx.objectStore(VISION_HD_STORE).get(hdId);
+              req.onsuccess = () => resolve(req.result || "");
+              req.onerror = () => reject(req.error);
+            });
+            if (val) visionHdCache.set(hdId, val);
+            return val;
+          } catch {
+            return "";
+          }
+        },
+        deleteVisionHdLocal = async (hdId) => {
+          if (!hdId) return;
+          visionHdCache.delete(hdId);
+          try {
+            const db = await visionHdDbPromise();
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction(VISION_HD_STORE, "readwrite");
+              tx.objectStore(VISION_HD_STORE).delete(hdId);
+              tx.oncomplete = resolve;
+              tx.onerror = () => reject(tx.error);
+            });
+          } catch {}
+        },
+        pruneVisionHdLocal = async (boards) => {
+          const keep = collectVisionHdIds(boards);
+          try {
+            const db = await visionHdDbPromise();
+            const keys = await new Promise((resolve, reject) => {
+              const tx = db.transaction(VISION_HD_STORE, "readonly");
+              const req = tx.objectStore(VISION_HD_STORE).getAllKeys();
+              req.onsuccess = () => resolve(req.result || []);
+              req.onerror = () => reject(req.error);
+            });
+            const stale = keys.filter((k) => !keep.has(String(k)));
+            if (!stale.length) return;
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction(VISION_HD_STORE, "readwrite");
+              const st = tx.objectStore(VISION_HD_STORE);
+              stale.forEach((k) => {
+                visionHdCache.delete(String(k));
+                st.delete(k);
+              });
+              tx.oncomplete = resolve;
+              tx.onerror = () => reject(tx.error);
+            });
+          } catch {}
+        },
+        collectVisionHdIds = (boards) => {
+          const ids = new Set();
+          ["monthly", "yearly"].forEach((mode) => {
+            Object.values(boards?.[mode] || {}).forEach((pictures) => {
+              if (!Array.isArray(pictures)) return;
+              pictures.forEach((pic) => {
+                if (pic?.hdId) ids.add(String(pic.hdId));
+              });
+            });
+          });
+          return ids;
+        },
+        getVisionRenderSrc = (pic) => {
+          if (!pic) return "";
+          if (pic.hdId && visionHdCache.has(pic.hdId))
+            return visionHdCache.get(pic.hdId);
+          return pic.src || "";
+        },
+        applyVisionHdDom = (hdId, dataUrl) => {
+          if (!hdId || !dataUrl) return;
+          document.querySelectorAll(`img[data-vhd="${hdId}"]`).forEach((img) => {
+            if (img.getAttribute("src") !== dataUrl) img.setAttribute("src", dataUrl);
+          });
+        },
+        loadVisionHdFromCloud = async (targetUid, hdId) => {
+          if (!targetUid || !fb || !hdId) return "";
+          try {
+            const q = fb.s.query(
+              fb.s.collection(fb.db, "users", targetUid, "visionBoards"),
+              fb.s.where("hdId", "==", hdId),
+            );
+            const snap = await fb.s.getDocs(q);
+            const chunks = snap.docs
+              .map((d) => d.data())
+              .filter((d) => d && d.kind === "vision_photo_chunk" && typeof d.data === "string")
+              .sort((a, b) => (a.index || 0) - (b.index || 0));
+            if (!chunks.length) return "";
+            const total = chunks[0].total || chunks.length;
+            if (chunks.length !== total) return "";
+            for (let i = 0; i < total; i++) {
+              if (chunks[i].index !== i) return "";
+            }
+            const joined = chunks.map((c) => c.data).join("");
+            if (joined) await putVisionHdLocal(hdId, joined);
+            return joined;
+          } catch {
+            return "";
+          }
+        },
+        hydrateVisionHdIds = (hdIds) => {
+          if (!Array.isArray(hdIds) || !hdIds.length) return;
+          hdIds.forEach((rawId) => {
+            const hdId = String(rawId || "");
+            if (!hdId || visionHdCache.has(hdId) || visionHdLoading.has(hdId))
+              return;
+            visionHdLoading.add(hdId);
+            (async () => {
+              try {
+                let dataUrl = await getVisionHdLocal(hdId);
+                if (!dataUrl && uid && fb) {
+                  dataUrl = await loadVisionHdFromCloud(uid, hdId);
+                }
+                if (dataUrl) applyVisionHdDom(hdId, dataUrl);
+              } finally {
+                visionHdLoading.delete(hdId);
+              }
+            })();
+          });
+        },
+        hydrateVisionBoardHd = (boards = S.visionBoards) => {
+          hydrateVisionHdIds([...collectVisionHdIds(boards)]);
+        },
         normalizeVisionSlots = (pictures) =>
           VISION_LABELS.map((label, i) => {
             const item = Array.isArray(pictures) ? pictures[i] : null;
-            return {
+            const slot = {
               label: String(item?.label || label).trim() || label,
               src: String(item?.src || ""),
             };
+            if (item?.hdId) slot.hdId = String(item.hdId);
+            return slot;
           }),
         normalizeVisionMap = (boards) => {
           const out = { monthly: {}, yearly: {} };
@@ -268,7 +433,8 @@
                 if (!validPeriod || !Array.isArray(pictures)) return;
                 const slots = normalizeVisionSlots(pictures);
                 const hasCustom = slots.some(
-                  (slot, idx) => slot.src || slot.label !== VISION_LABELS[idx],
+                  (slot, idx) =>
+                    slot.src || slot.hdId || slot.label !== VISION_LABELS[idx],
                 );
                 if (hasCustom) out[mode][period] = slots;
               });
@@ -285,9 +451,9 @@
             Object.entries(norm[mode]).forEach(([period, slots]) => {
               periods.push(period);
               slots.forEach((slot, idx) => {
-                if (slot.src) {
+                if (slot.src || slot.hdId) {
                   photos++;
-                  if (thumbs.length < 4) thumbs.push(slot.src);
+                  if (thumbs.length < 4) thumbs.push(slot);
                 }
                 if (slot.label !== VISION_LABELS[idx]) labels++;
               });
@@ -341,7 +507,8 @@
               out[mode][period] = VISION_LABELS.map((defLbl, idx) => {
                 const ps = pSlots[idx],
                   ss = sSlots[idx];
-                return {
+                const picked = ps.src || ps.hdId ? ps : ss;
+                const merged = {
                   id: id(),
                   label:
                     ps.label !== defLbl
@@ -349,8 +516,10 @@
                       : ss.label !== defLbl
                         ? ss.label
                         : defLbl,
-                  src: ps.src || ss.src || "",
+                  src: picked.src || "",
                 };
+                if (picked.hdId) merged.hdId = String(picked.hdId);
+                return merged;
               });
             });
           });
@@ -380,10 +549,17 @@
               <small>${stats.photos} photo${stats.photos === 1 ? "" : "s"}${stats.periods.length ? ` · ${esc(stats.periods.slice(0, 3).join(", "))}${stats.periods.length > 3 ? "…" : ""}` : ""}</small>
               ${
                 stats.thumbs.length
-                  ? `<div class="vision-conflict-thumbs">${stats.thumbs.map((src) => `<img src="${src}" alt="Vision preview">`).join("")}</div>`
+                  ? `<div class="vision-conflict-thumbs">${stats.thumbs.map((slot) => {
+                      const s = getVisionRenderSrc(slot);
+                      return `<img${s ? ` src="${s}"` : ""}${slot.hdId ? ` data-vhd="${esc(slot.hdId)}"` : ""} alt="Vision preview">`;
+                    }).join("")}</div>`
                   : `<small style="margin:0;opacity:.75">${stats.labels} custom label${stats.labels === 1 ? "" : "s"}</small>`
               }
             </div>`;
+          hydrateVisionHdIds([
+            ...c.localStats.thumbs.map((s) => s.hdId).filter(Boolean),
+            ...c.cloudStats.thumbs.map((s) => s.hdId).filter(Boolean),
+          ]);
           openQuickPop(`
             <div class="guide-pop vision-lightbox" role="dialog" aria-modal="true" aria-label="Vision board data conflict">
               <div class="guide-pop-head">
@@ -436,8 +612,22 @@
               entries = new Map(
                 visionBoardEntries(boards).map((entry) => [entry.id, entry.data]),
               ),
+              referencedHdIds = collectVisionHdIds(boards),
+              existingChunkMap = new Map(),
               writes = [];
             snapshot.docs.forEach((doc) => {
+              const docData = doc.data() || {};
+              if (docData.kind === "vision_photo_chunk") {
+                const hdId = String(docData.hdId || "");
+                if (!hdId || !referencedHdIds.has(hdId)) {
+                  writes.push(fb.s.deleteDoc(doc.ref));
+                } else {
+                  if (!existingChunkMap.has(hdId))
+                    existingChunkMap.set(hdId, new Map());
+                  existingChunkMap.get(hdId).set(Number(docData.index), docData.total);
+                }
+                return;
+              }
               const data = entries.get(doc.id);
               if (data) {
                 const payloadBytes = new Blob([JSON.stringify(data)]).size;
@@ -459,8 +649,50 @@
                 ),
               );
             });
+            // Upload missing full-resolution photo chunks inside visionBoards
+            const chunkWrites = [];
+            for (const hdId of referencedHdIds) {
+              const have = existingChunkMap.get(hdId);
+              if (have && have.size > 0) {
+                const expectedTotal = [...have.values()][0];
+                if (expectedTotal && have.size === expectedTotal) continue;
+              }
+              const fullDataUrl = await getVisionHdLocal(hdId);
+              if (!fullDataUrl) continue;
+              const total = Math.max(
+                1,
+                Math.ceil(fullDataUrl.length / VISION_HD_CHUNK),
+              );
+              for (let idx = 0; idx < total; idx++) {
+                if (have && have.get(idx) === total) continue;
+                const slice = fullDataUrl.slice(
+                  idx * VISION_HD_CHUNK,
+                  (idx + 1) * VISION_HD_CHUNK,
+                );
+                chunkWrites.push(
+                  fb.s.setDoc(
+                    fb.s.doc(
+                      fb.db,
+                      "users",
+                      targetUid,
+                      "visionBoards",
+                      `img_${hdId}_${idx}`,
+                    ),
+                    {
+                      kind: "vision_photo_chunk",
+                      hdId,
+                      index: idx,
+                      total,
+                      data: slice,
+                    },
+                  ),
+                );
+              }
+            }
             for (let i = 0; i < writes.length; i += 20)
               await Promise.all(writes.slice(i, i + 20));
+            for (let i = 0; i < chunkWrites.length; i += 8)
+              await Promise.all(chunkWrites.slice(i, i + 8));
             return { inlineFallback: false };
           } catch (e) {
             const code = String(e?.code || ""),
@@ -1936,11 +2168,13 @@
           const item = current[i];
           if (!item || typeof item !== "object")
             return { id: id(), label, src: "" };
-          return {
+          const slot = {
             id: item.id || id(),
             label: String(item.label || label),
             src: item.src || "",
           };
+          if (item.hdId) slot.hdId = String(item.hdId);
+          return slot;
         });
         if (JSON.stringify(slots) !== JSON.stringify(current)) shelf[period] = slots;
         return shelf[period];
@@ -1979,12 +2213,15 @@
             : period,
           slots = pictures
             .map((pic, i) => {
-              const box = pic.src
-                ? `<div class="vision-pic has-pic" role="button" tabindex="0" onclick="A.vpicOpen(${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.vpicOpen(${i});}" aria-label="View full ${esc(pic.label)} picture"><img src="${pic.src}" alt="${esc(pic.label)} vision picture"></div>`
+              const renderSrc = getVisionRenderSrc(pic);
+              const hasPic = !!(renderSrc || pic.hdId);
+              const box = hasPic
+                ? `<div class="vision-pic has-pic" role="button" tabindex="0" onclick="A.vpicOpen(${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.vpicOpen(${i});}" aria-label="View full ${esc(pic.label)} picture"><img${renderSrc ? ` src="${renderSrc}"` : ""}${pic.hdId ? ` data-vhd="${esc(pic.hdId)}"` : ""} alt="${esc(pic.label)} vision picture"></div>`
                 : `<label class="vision-pic" aria-label="Add picture for ${esc(pic.label)}"><span class="vision-placeholder"><b>＋</b>Add photo</span><input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label>`;
-              return `<figure class="vision-slot">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${pic.src ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
+              return `<figure class="vision-slot">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${hasPic ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
             })
             .join("");
+        hydrateVisionHdIds(pictures.map((p) => p.hdId).filter(Boolean));
         const vSyncText = !uid
           ? "Not signed in — sign in under Settings to sync."
           : pendingVisionConflict
@@ -5741,10 +5978,20 @@
             return alert("Please wait for the current picture to finish processing.");
           if (!file.type.startsWith("image/"))
             return alert("Please choose an image file.");
+          if (file.size > VISION_HD_MAX_FILE_BYTES)
+            return alert("Please choose a photo smaller than 12 MB.");
           visionBusy = true;
           R();
           try {
-            const src = await new Promise((resolve, reject) => {
+            // Keep the exact original file bytes & pixels (zero downsampling or re-encoding loss)
+            const fullSrc = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ""));
+              reader.onerror = () => reject(new Error("Could not read this picture."));
+              reader.readAsDataURL(file);
+            });
+            // Create a lightweight preview only for localStorage/instant fallback while full-res loads
+            const thumbSrc = await new Promise((resolve) => {
               const image = new Image(),
                 url = URL.createObjectURL(file);
               image.onload = () => {
@@ -5752,33 +5999,43 @@
                 try {
                   const scale = Math.min(
                       1,
-                      420 / Math.max(image.naturalWidth, image.naturalHeight),
+                      320 / Math.max(image.naturalWidth, image.naturalHeight),
                     ),
                     canvas = document.createElement("canvas");
                   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
                   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
                   const context = canvas.getContext("2d");
-                  if (!context) throw new Error("Could not prepare this picture.");
+                  if (!context) return resolve("");
+                  context.imageSmoothingEnabled = true;
+                  context.imageSmoothingQuality = "high";
                   context.drawImage(image, 0, 0, canvas.width, canvas.height);
-                  let dataUrl = canvas.toDataURL("image/jpeg", 0.55);
-                  if (dataUrl.length > 72000) dataUrl = canvas.toDataURL("image/jpeg", 0.42);
+                  let dataUrl = canvas.toDataURL("image/jpeg", 0.68);
+                  if (dataUrl.length > 28000) dataUrl = canvas.toDataURL("image/jpeg", 0.56);
                   resolve(dataUrl);
-                } catch (error) {
-                  reject(error);
+                } catch {
+                  resolve("");
                 }
               };
               image.onerror = () => {
                 URL.revokeObjectURL(url);
-                reject(new Error("Could not read this picture."));
+                resolve("");
               };
               image.src = url;
             });
+            const hdId = `hd_${id()}`;
+            await putVisionHdLocal(hdId, fullSrc);
             const slot = ensureVisionPics(mode, period)[i];
             if (slot) {
-              slot.src = src;
+              const oldHdId = slot.hdId;
+              slot.hdId = hdId;
+              slot.src = thumbSrc;
               visionBoardsDirty = true;
               S.visionBoardsPending = true;
               save();
+              if (oldHdId && oldHdId !== hdId) {
+                if (!collectVisionHdIds(S.visionBoards).has(oldHdId))
+                  deleteVisionHdLocal(oldHdId);
+              }
             }
           } catch (error) {
             console.error("Vision picture could not be added:", error);
@@ -5795,8 +6052,11 @@
             period = mode === "monthly" ? visionMonth : visionYear,
             pics = ensureVisionPics(mode, period),
             pic = pics[i];
-          if (!pic || !pic.src) return;
-          const filledIdx = pics.map((p, idx) => (p.src ? idx : -1)).filter((x) => x >= 0),
+          if (!pic || (!pic.src && !pic.hdId)) return;
+          const renderSrc = getVisionRenderSrc(pic);
+          const filledIdx = pics
+              .map((p, idx) => (p.src || p.hdId ? idx : -1))
+              .filter((x) => x >= 0),
             pos = filledIdx.indexOf(i),
             prevIdx = filledIdx.length > 1 ? filledIdx[(pos - 1 + filledIdx.length) % filledIdx.length] : -1,
             nextIdx = filledIdx.length > 1 ? filledIdx[(pos + 1) % filledIdx.length] : -1;
@@ -5811,7 +6071,7 @@
               </div>
               <div class="vlb-stage">
                 ${prevIdx >= 0 ? `<button type="button" class="vlb-nav prev" onclick="A.vpicOpen(${prevIdx})" aria-label="Previous picture">◀</button>` : ""}
-                <img class="vlb-img" src="${pic.src}" alt="${esc(pic.label)}">
+                <img class="vlb-img"${renderSrc ? ` src="${renderSrc}"` : ""}${pic.hdId ? ` data-vhd="${esc(pic.hdId)}"` : ""} alt="${esc(pic.label)}">
                 ${nextIdx >= 0 ? `<button type="button" class="vlb-nav next" onclick="A.vpicOpen(${nextIdx})" aria-label="Next picture">▶</button>` : ""}
               </div>
               <div class="vlb-acts">
@@ -5823,6 +6083,7 @@
               </div>
             </div>
           `);
+          if (pic.hdId) hydrateVisionHdIds([pic.hdId]);
         },
         vplabel: (i, x) => {
           const slot = ensureVisionPics()[i];
@@ -5837,10 +6098,14 @@
           if (!sure(visionConfirmKey(i))) return;
           const slot = ensureVisionPics()[i];
           if (slot) {
+            const oldHdId = slot.hdId;
             slot.src = "";
+            delete slot.hdId;
             visionBoardsDirty = true;
             S.visionBoardsPending = true;
             save();
+            if (oldHdId && !collectVisionHdIds(S.visionBoards).has(oldHdId))
+              deleteVisionHdLocal(oldHdId);
           }
           R();
         },
@@ -5875,6 +6140,8 @@
             setSyncedVisionSig(uid || c.uid, S.visionBoards);
             closeQuickPop();
             persistLocal(S);
+            pruneVisionHdLocal(S.visionBoards);
+            hydrateVisionBoardHd(S.visionBoards);
             syncState("Kept Firebase data · " + new Date().toLocaleTimeString());
             R();
             return;
@@ -5890,6 +6157,7 @@
           S.visionBoardsPending = true;
           closeQuickPop();
           persistLocal(S);
+          hydrateVisionBoardHd(S.visionBoards);
           R();
           push(true, { allowOverwrite: true });
         },
@@ -8335,6 +8603,7 @@
                   : "Synced " + new Date().toLocaleTimeString(),
             );
             if (!document.activeElement.matches("input,textarea")) R();
+            hydrateVisionBoardHd(S.visionBoards);
             if (conflictFound) {
               triggerVisionConflict(uid, localBoardsBefore, chosenCloudBoards, "adopt");
             } else if (trimmed || boardsNeedSync) {
@@ -8422,6 +8691,7 @@
                           S.visionBoards = fallbackBoards;
                           setSyncedVisionSig(uid, fallbackBoards);
                           persistLocal(S);
+                          hydrateVisionBoardHd(fallbackBoards);
                           if (!document.activeElement.matches("input,textarea")) R();
                         }
                       }
@@ -8468,6 +8738,7 @@
                     S.visionBoards = boards;
                     setSyncedVisionSig(uid, boards);
                     persistLocal(S);
+                    hydrateVisionBoardHd(boards);
                     syncState("Synced " + new Date().toLocaleTimeString());
                     if (!document.activeElement.matches("input,textarea")) R();
                   }
