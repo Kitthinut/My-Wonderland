@@ -4511,7 +4511,7 @@
       // ---------- Daily Brief (00:00-12:00 / 12:01-23:59), Weather & PM2.5, Discipline & Reread Space
       let briefTab = "brief",
         briefLocOpen = false,
-        briefOutlookOpen = false,
+        briefOutlookOpen = true,
         briefLoading = false,
         briefStatusErr = "";
       const defaultBriefTab = () => {
@@ -4687,6 +4687,58 @@
           },
         };
       };
+      const horoscopeFallbackEntry = (today, birthday) => {
+        const z = zodiacFromDate(birthday);
+        if (!z) return null;
+        const dayNum = Number(String(today || td()).replace(/-/g, "")) || 0,
+          signOffset = z.name.charCodeAt(0),
+          horoscopePool = [
+            {
+              text: "Steady focus and calm routines favor deep work today over rushed multitasking.",
+              pros: "Working carefully on priority tasks brings good fortune and smooth results.",
+              cons: "Shouldn't push through intense physical activities; beware of laziness early on.",
+            },
+            {
+              text: "Clear communication opens helpful support, while scattered errands drain momentum.",
+              pros: "Organizing plans, messaging people, and finishing creative work go smoothly.",
+              cons: "Avoid starting too many tasks at once or skipping midday hydration and rest.",
+            },
+            {
+              text: "Practical, measured pacing beats sudden sprints; protect quiet thinking space.",
+              pros: "Reviewing notes, studying, and steady financial discipline reward you today.",
+              cons: "Shouldn't rush heavy chores or stay up late chasing extra perfection.",
+            },
+            {
+              text: "Small completed follow-throughs lift confidence and settle lingering mental clutter.",
+              pros: "Completing delayed responsibilities and keeping promises bring quiet good luck.",
+              cons: "Beware of procrastination after meals and avoid unnecessary arguments.",
+            },
+          ];
+        return { z, ...horoscopePool[(dayNum + signOffset) % horoscopePool.length] };
+      };
+      const resolveHoroscopeDisplay = (d, today, birthday) => {
+        const data = d || {};
+        let text = String(data.horoscope || "").trim(),
+          pros = String(data.horoscopePros || "").trim(),
+          cons = String(data.horoscopeCons || "").trim();
+        if (!pros) {
+          const pm = text.match(/Pros\s*:\s*([^\n]+?)(?=\s*(?:Cons\s*:|$))/i);
+          if (pm && pm[1]) pros = pm[1].trim();
+        }
+        if (!cons) {
+          const cm = text.match(/Cons\s*:\s*([^\n]+)/i);
+          if (cm && cm[1]) cons = cm[1].trim();
+        }
+        if (birthday && (!pros || !cons)) {
+          const fb = horoscopeFallbackEntry(today, birthday);
+          if (fb) {
+            if (!text) text = `${fb.z.label}: ${fb.text}`;
+            if (!pros) pros = fb.pros;
+            if (!cons) cons = fb.cons;
+          }
+        }
+        return { text, pros, cons };
+      };
       const buildLocalFallbackBrief = (section, ctx) => {
         const w = ctx.weather || {},
           tempStr = w.tempC != null ? `${Math.round(w.tempC)}°C (${w.condition})` : "Weather data unavailable",
@@ -4695,32 +4747,7 @@
             : `No umbrella urgently needed (${w.rainProb != null ? `${w.rainProb}% rain chance` : "dry conditions"}).`,
           pmStr = w.pmAdvice || "PM2.5 data unavailable.";
         if (section === "morning") {
-          const z = zodiacFromDate(ctx.birthday),
-            dayNum = Number(ctx.today.replace(/-/g, "")),
-            signOffset = z ? z.name.charCodeAt(0) : 0,
-            horoscopePool = [
-              {
-                text: "Steady focus and calm routines favor deep work today over rushed multitasking.",
-                pros: "Working carefully on priority tasks brings good fortune and smooth results.",
-                cons: "Shouldn't push through intense physical activities; beware of laziness early on.",
-              },
-              {
-                text: "Clear communication opens helpful support, while scattered errands drain momentum.",
-                pros: "Organizing plans, messaging people, and finishing creative work go smoothly.",
-                cons: "Avoid starting too many tasks at once or skipping midday hydration and rest.",
-              },
-              {
-                text: "Practical, measured pacing beats sudden sprints; protect quiet thinking space.",
-                pros: "Reviewing notes, studying, and steady financial discipline reward you today.",
-                cons: "Shouldn't rush heavy chores or stay up late chasing extra perfection.",
-              },
-              {
-                text: "Small completed follow-throughs lift confidence and settle lingering mental clutter.",
-                pros: "Completing delayed responsibilities and keeping promises bring quiet good luck.",
-                cons: "Beware of procrastination after meals and avoid unnecessary arguments.",
-              },
-            ],
-            pick = horoscopePool[(dayNum + signOffset) % horoscopePool.length];
+          const pick = horoscopeFallbackEntry(ctx.today, ctx.birthday);
           return {
             mode: "local",
             fetchedAt: Date.now(),
@@ -4733,11 +4760,11 @@
                 : "Outdoor temperature could not be loaded right now.",
               umbrellaAdvice: rainStr,
               pm25Advice: pmStr,
-              horoscope: z
-                ? `${z.label}: ${pick.text}`
+              horoscope: pick
+                ? `${pick.z.label}: ${pick.text}`
                 : "Set your Birthday above or in Settings to see your daily zodiac horoscope.",
-              horoscopePros: z ? pick.pros : "",
-              horoscopeCons: z ? pick.cons : "",
+              horoscopePros: pick ? pick.pros : "",
+              horoscopeCons: pick ? pick.cons : "",
               morningSteps: (ctx.remainingToday.length
                 ? ctx.remainingToday.slice(0, 3)
                 : ["Drink water and log morning sleep/mood", "Pick Today's one thing on the home bar", "Take a deliberate rest break without guilt"]),
@@ -4914,7 +4941,8 @@
         if (briefLoading && !entry?.data) {
           bodyHtml = `<div class="card" style="text-align:center;padding:24px"><b style="color:#6c4ec4">Analyzing today's data…</b><div class="g-sub" style="margin-top:4px">Checking outdoor weather, PM2.5, and your daily logs.</div></div>`;
         } else if (section === "morning") {
-          const d = entry?.data || {};
+          const d = entry?.data || {},
+            hc = resolveHoroscopeDisplay(d, today, S.prof?.birthday);
           bodyHtml = `<div class="br-cols">
             <div class="br-panel">
               <h4>🌤 Overall Day Analysis</h4>
@@ -4928,12 +4956,12 @@
                 <label>🎂 Birthday <input type="date" aria-label="Birthday" value="${esc(S.prof?.birthday || "")}" onchange="A.pbday(this.value)"></label>
                 ${S.prof?.birthday ? `<button type="button" class="s" onclick="A.pbday('')" aria-label="Clear birthday">✕</button>` : ""}
               </div>
-              <p class="br-prose">${esc(d.horoscope || "Set your birthday above to unlock your daily horoscope.")}</p>
+              <p class="br-prose">${esc(hc.text || "Set your birthday above to unlock your daily horoscope.")}</p>
               ${
-                d.horoscopePros || d.horoscopeCons
+                hc.pros || hc.cons
                   ? `<div class="br-hc-box">
-                      ${d.horoscopePros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(d.horoscopePros)}</span></div>` : ""}
-                      ${d.horoscopeCons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(d.horoscopeCons)}</span></div>` : ""}
+                      ${hc.pros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(hc.pros)}</span></div>` : ""}
+                      ${hc.cons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(hc.cons)}</span></div>` : ""}
                     </div>`
                   : ""
               }
@@ -4942,7 +4970,8 @@
           </div>`;
         } else if (section === "evening") {
           const d = entry?.data || {},
-            md = morningEntry?.data;
+            md = morningEntry?.data,
+            hc = resolveHoroscopeDisplay(md, today, S.prof?.birthday);
           bodyHtml = `<div class="br-cols">
             <div class="br-panel">
               <h4>✓ Done Until Now</h4>
@@ -4976,16 +5005,16 @@
                       md
                         ? `<p class="br-prose">${esc(md.overview || "")}</p>
                            <p class="br-prose" style="margin-top:6px"><b>☔ &amp; 💨:</b> ${esc(md.umbrellaAdvice || "")} ${esc(md.pm25Advice || "")}</p>
-                           <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(md.horoscope || "")}</p>
+                           <p class="br-prose" style="margin-top:6px"><b>✨ Horoscope:</b> ${esc(hc.text || "")}</p>
                            ${
-                             md.horoscopePros || md.horoscopeCons
+                             hc.pros || hc.cons
                                ? `<div class="br-hc-box">
-                                   ${md.horoscopePros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(md.horoscopePros)}</span></div>` : ""}
-                                   ${md.horoscopeCons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(md.horoscopeCons)}</span></div>` : ""}
+                                   ${hc.pros ? `<div class="br-hc-row pro"><b>Pros :</b> <span>${esc(hc.pros)}</span></div>` : ""}
+                                   ${hc.cons ? `<div class="br-hc-row con"><b>Cons :</b> <span>${esc(hc.cons)}</span></div>` : ""}
                                  </div>`
                                : ""
                            }`
-                        : `<small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Syncing today's weather & horoscope outlook…"}</small>`
+                        : `<small class="g-sub">${briefLoading ? "Loading outlook & horoscope…" : "Tap ↻ Refresh above to sync today's weather & horoscope."}</small>`
                     }
                   </div>`
                 : ""
@@ -5049,7 +5078,10 @@
                 brief: () => {
                   briefTab = "brief";
                   show("✨ Daily Brief & Consistency", vBrief);
-                  fetchBriefSection(activeBriefSection(), false);
+                  const sec = activeBriefSection();
+                  fetchBriefSection(sec, false).then(() => {
+                    if (sec === "evening") fetchBriefSection("morning", false);
+                  });
                 },
                 guide: () => openGuidePop(false),
               timer: () => show("⏱ Focus timer", vTimer),
@@ -7497,17 +7529,25 @@
         briefTab: (tab) => {
           briefTab = tab === "discipline" ? "discipline" : "brief";
           R();
-          fetchBriefSection(activeBriefSection(), false);
+          const sec = activeBriefSection();
+          fetchBriefSection(sec, false).then(() => {
+            if (sec === "evening") fetchBriefSection("morning", false);
+          });
         },
         briefRefresh: () => {
-          fetchBriefSection(activeBriefSection(), true);
+          const sec = activeBriefSection();
+          fetchBriefSection(sec, true).then(() => {
+            if (sec === "evening") fetchBriefSection("morning", true);
+          });
         },
         briefToggleOutlook: () => {
           briefOutlookOpen = !briefOutlookOpen;
           R();
-          const today = td();
-          if (briefOutlookOpen && !S.dailyBriefs?.[today]?.morning?.data && !briefLoading) {
-            fetchBriefSection("morning", false);
+          const today = td(),
+            mData = S.dailyBriefs?.[today]?.morning?.data,
+            needsPros = S.prof?.birthday && !mData?.horoscopePros;
+          if (briefOutlookOpen && (!mData || needsPros) && !briefLoading) {
+            fetchBriefSection("morning", !!needsPros);
           }
         },
         briefToggleLoc: () => {
