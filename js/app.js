@@ -84,7 +84,6 @@
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
         visionBoards: { monthly: {}, yearly: {} },
-        visionBoardsPending: false,
         ifThen: [],
         manifestations: [],
         wishCart: [],
@@ -120,11 +119,14 @@
         dirty = 0,
         revision = 0,
         unsub = null,
-        unsubVision = null,
-        pendingVisionConflict = null,
-        visionBoardsDirty =
-          !!S.visionBoardsPending || Array.isArray(S.visionPics),
-        syncMsg = "";
+        syncMsg = "",
+        driveAuthObj = null,
+        driveAccessToken = null,
+        driveUser = null,
+        driveBusy = false,
+        driveSigningIn = false,
+        driveMsg = "",
+        pendingDriveAction = null;
       const ensureHomePreferences = () => {
         S.prof = { ...D.prof, ...(S.prof || {}) };
         S.weatherLoc = { ...D.weatherLoc, ...(S.weatherLoc || {}) };
@@ -218,40 +220,9 @@
             );
           return o;
         },
-        visionBoardEntries = (boards) => {
-          const entries = [];
-          ["monthly", "yearly"].forEach((mode) => {
-            Object.entries(boards?.[mode] || {}).forEach(([period, pictures]) => {
-              const validPeriod =
-                mode === "monthly"
-                  ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period)
-                  : /^\d{4}$/.test(period);
-              if (!validPeriod || !Array.isArray(pictures)) return;
-              if (
-                !pictures.some(
-                  (picture, index) =>
-                    picture?.src ||
-                    picture?.hdId ||
-                    (picture?.label && picture.label !== VISION_LABELS[index]),
-                )
-              )
-                return;
-              entries.push({
-                id: `${mode}_${period}`,
-                data: {
-                  mode,
-                  period,
-                  pictures: clean(pictures),
-                },
-              });
-            });
-          });
-          return entries;
-        },
-        // ---- Full-resolution Vision Board photo store (IndexedDB + in-memory cache)
+        // ---- Full-resolution local Vision Board photo store (IndexedDB + in-memory cache)
         VISION_HD_DB = "wonderland_vision_hd",
         VISION_HD_STORE = "photos",
-        VISION_HD_CHUNK = 700000,
         VISION_HD_MAX_FILE_BYTES = 12 * 1024 * 1024,
         visionHdCache = new Map(),
         visionHdLoading = new Set(),
@@ -362,31 +333,6 @@
             if (img.getAttribute("src") !== dataUrl) img.setAttribute("src", dataUrl);
           });
         },
-        loadVisionHdFromCloud = async (targetUid, hdId) => {
-          if (!targetUid || !fb || !hdId) return "";
-          try {
-            const q = fb.s.query(
-              fb.s.collection(fb.db, "users", targetUid, "visionBoards"),
-              fb.s.where("hdId", "==", hdId),
-            );
-            const snap = await fb.s.getDocs(q);
-            const chunks = snap.docs
-              .map((d) => d.data())
-              .filter((d) => d && d.kind === "vision_photo_chunk" && typeof d.data === "string")
-              .sort((a, b) => (a.index || 0) - (b.index || 0));
-            if (!chunks.length) return "";
-            const total = chunks[0].total || chunks.length;
-            if (chunks.length !== total) return "";
-            for (let i = 0; i < total; i++) {
-              if (chunks[i].index !== i) return "";
-            }
-            const joined = chunks.map((c) => c.data).join("");
-            if (joined) await putVisionHdLocal(hdId, joined);
-            return joined;
-          } catch {
-            return "";
-          }
-        },
         hydrateVisionHdIds = (hdIds) => {
           if (!Array.isArray(hdIds) || !hdIds.length) return;
           hdIds.forEach((rawId) => {
@@ -396,10 +342,7 @@
             visionHdLoading.add(hdId);
             (async () => {
               try {
-                let dataUrl = await getVisionHdLocal(hdId);
-                if (!dataUrl && uid && fb) {
-                  dataUrl = await loadVisionHdFromCloud(uid, hdId);
-                }
+                const dataUrl = await getVisionHdLocal(hdId);
                 if (dataUrl) applyVisionHdDom(hdId, dataUrl);
               } finally {
                 visionHdLoading.delete(hdId);
@@ -410,298 +353,275 @@
         hydrateVisionBoardHd = (boards = S.visionBoards) => {
           hydrateVisionHdIds([...collectVisionHdIds(boards)]);
         },
-        normalizeVisionSlots = (pictures) =>
-          VISION_LABELS.map((label, i) => {
-            const item = Array.isArray(pictures) ? pictures[i] : null;
-            const slot = {
-              label: String(item?.label || label).trim() || label,
-              src: String(item?.src || ""),
-            };
-            if (item?.hdId) slot.hdId = String(item.hdId);
-            return slot;
-          }),
-        normalizeVisionMap = (boards) => {
-          const out = { monthly: {}, yearly: {} };
+        countLocalVisionPhotos = (boards = S.visionBoards) => {
+          let count = 0;
           ["monthly", "yearly"].forEach((mode) => {
-            Object.entries(boards?.[mode] || {})
-              .sort(([a], [b]) => a.localeCompare(b))
-              .forEach(([period, pictures]) => {
-                const validPeriod =
-                  mode === "monthly"
-                    ? /^\d{4}-(0[1-9]|1[0-2])$/.test(period)
-                    : /^\d{4}$/.test(period);
-                if (!validPeriod || !Array.isArray(pictures)) return;
-                const slots = normalizeVisionSlots(pictures);
-                const hasCustom = slots.some(
-                  (slot, idx) =>
-                    slot.src || slot.hdId || slot.label !== VISION_LABELS[idx],
-                );
-                if (hasCustom) out[mode][period] = slots;
-              });
-          });
-          return out;
-        },
-        visionBoardStats = (boards) => {
-          const norm = normalizeVisionMap(boards);
-          let photos = 0,
-            labels = 0;
-          const periods = [],
-            thumbs = [];
-          ["monthly", "yearly"].forEach((mode) => {
-            Object.entries(norm[mode]).forEach(([period, slots]) => {
-              periods.push(period);
-              slots.forEach((slot, idx) => {
-                if (slot.src || slot.hdId) {
-                  photos++;
-                  if (thumbs.length < 4) thumbs.push(slot);
-                }
-                if (slot.label !== VISION_LABELS[idx]) labels++;
+            Object.values(boards?.[mode] || {}).forEach((pictures) => {
+              if (!Array.isArray(pictures)) return;
+              pictures.forEach((p) => {
+                if (p?.src || p?.hdId) count++;
               });
             });
           });
-          return {
-            photos,
-            labels,
-            periods,
-            thumbs,
-            hasData: photos > 0 || labels > 0,
-          };
+          return count;
         },
-        visionBoardsEqual = (a, b) =>
-          JSON.stringify(normalizeVisionMap(a)) ===
-          JSON.stringify(normalizeVisionMap(b)),
-        visionBoardSig = (boards) => {
-          const str = JSON.stringify(normalizeVisionMap(boards));
-          let h = 2166136261;
-          for (let i = 0; i < str.length; i++) {
-            h ^= str.charCodeAt(i);
-            h = Math.imul(h, 16777619);
-          }
-          return `${(h >>> 0).toString(36)}_${str.length}`;
-        },
-        getSyncedVisionSig = (targetUid) => {
-          try {
-            return targetUid ? localStorage.getItem(`${KEY}_vsig_${targetUid}`) || "" : "";
-          } catch {
-            return "";
-          }
-        },
-        setSyncedVisionSig = (targetUid, boards) => {
-          if (!targetUid) return;
-          try {
-            localStorage.setItem(`${KEY}_vsig_${targetUid}`, visionBoardSig(boards));
-          } catch {}
-        },
-        mergeVisionBoards = (primary, secondary) => {
-          const pNorm = normalizeVisionMap(primary),
-            sNorm = normalizeVisionMap(secondary),
-            out = { monthly: {}, yearly: {} };
-          ["monthly", "yearly"].forEach((mode) => {
-            const periods = new Set([
-              ...Object.keys(pNorm[mode]),
-              ...Object.keys(sNorm[mode]),
-            ]);
-            periods.forEach((period) => {
-              const pSlots = pNorm[mode][period] || normalizeVisionSlots([]),
-                sSlots = sNorm[mode][period] || normalizeVisionSlots([]);
-              out[mode][period] = VISION_LABELS.map((defLbl, idx) => {
-                const ps = pSlots[idx],
-                  ss = sSlots[idx];
-                const picked = ps.src || ps.hdId ? ps : ss;
-                const merged = {
-                  id: id(),
-                  label:
-                    ps.label !== defLbl
-                      ? ps.label
-                      : ss.label !== defLbl
-                        ? ss.label
-                        : defLbl,
-                  src: picked.src || "",
-                };
-                if (picked.hdId) merged.hdId = String(picked.hdId);
-                return merged;
-              });
-            });
+        // ---- Google Drive integration (drive.file scope; access token cached strictly in memory)
+        DRIVE_CFG = window.FIREBASE_DRIVE_CONFIG || {},
+        DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"],
+        DRIVE_ROOT_FOLDER = "My Wonderland",
+        DRIVE_VISION_FOLDER = "Vision Board",
+        DRIVE_MANIFEST_NAME = "vision-board-manifest.json",
+        DRIVE_BACKUP_NAME = "wonderland-backup.json",
+        driveStatusEls = () => {
+          document.querySelectorAll("[data-gdrive-msg]").forEach((el) => {
+            el.textContent = driveMsg || (driveUser ? `Connected as ${driveUser.email || "Google user"}` : "Not connected to Google Drive");
           });
-          return out;
         },
-        triggerVisionConflict = (targetUid, localBoards, cloudBoards, source = "firebase") => {
-          const cleanLocal = clean(localBoards || { monthly: {}, yearly: {} }),
-            cleanCloud = clean(cloudBoards || { monthly: {}, yearly: {} });
-          pendingVisionConflict = {
-            uid: targetUid,
-            localBoards: cleanLocal,
-            cloudBoards: cleanCloud,
-            localStats: visionBoardStats(cleanLocal),
-            cloudStats: visionBoardStats(cleanCloud),
-            source,
-          };
-          syncState("Vision board data conflict — choose keep or overwrite");
-          openVisionConflictPop();
-          if (curF === vVisionBoard) R();
+        setDriveMsg = (m) => {
+          driveMsg = m;
+          driveStatusEls();
         },
-        openVisionConflictPop = () => {
-          const c = pendingVisionConflict;
-          if (!c) return;
-          const renderSide = (title, stats) => `
-            <div class="vision-conflict-side">
-              <b>${title}</b>
-              <small>${stats.photos} photo${stats.photos === 1 ? "" : "s"}${stats.periods.length ? ` · ${esc(stats.periods.slice(0, 3).join(", "))}${stats.periods.length > 3 ? "…" : ""}` : ""}</small>
-              ${
-                stats.thumbs.length
-                  ? `<div class="vision-conflict-thumbs">${stats.thumbs.map((slot) => {
-                      const s = getVisionRenderSrc(slot);
-                      return `<img${s ? ` src="${s}"` : ""}${slot.hdId ? ` data-vhd="${esc(slot.hdId)}"` : ""} alt="Vision preview">`;
-                    }).join("")}</div>`
-                  : `<small style="margin:0;opacity:.75">${stats.labels} custom label${stats.labels === 1 ? "" : "s"}</small>`
-              }
-            </div>`;
-          hydrateVisionHdIds([
-            ...c.localStats.thumbs.map((s) => s.hdId).filter(Boolean),
-            ...c.cloudStats.thumbs.map((s) => s.hdId).filter(Boolean),
-          ]);
+        driveOpenConfirm = (title, detail, confirmLabel, onConfirm) => {
+          pendingDriveAction = onConfirm;
           openQuickPop(`
-            <div class="guide-pop vision-lightbox" role="dialog" aria-modal="true" aria-label="Vision board data conflict">
+            <div class="guide-pop" role="dialog" aria-modal="true" aria-label="${esc(title)}">
               <div class="guide-pop-head">
                 <div>
-                  <div class="guide-pop-kicker">Vision Board · Sync check</div>
-                  <b>Existing data detected</b>
+                  <div class="guide-pop-kicker">Confirm action</div>
+                  <b>${esc(title)}</b>
                 </div>
-                <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Decide later">✕</button>
+                <button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Cancel">✕</button>
               </div>
-              <p class="guide-pop-detail" style="margin:6px 0 8px">Both your device and Firebase already have different Vision Board data. Choose whether to overwrite or keep the same data:</p>
-              <div class="vision-conflict-cols">
-                ${renderSide("📱 This Device (Current)", c.localStats)}
-                ${renderSide("☁️ Firebase (Saved)", c.cloudStats)}
-              </div>
-              <div class="vision-conflict-stack">
-                <button type="button" class="g-btn pri" onclick="A.resolveVisionConflict('keep_local')">Keep this device's data (Overwrite Firebase)</button>
-                <button type="button" class="g-btn" onclick="A.resolveVisionConflict('keep_cloud')">Keep Firebase data (Overwrite this device)</button>
-                <button type="button" class="g-btn gold" onclick="A.resolveVisionConflict('merge')">Keep both (Merge all photos)</button>
+              <p class="guide-pop-detail" style="margin:8px 0">${esc(detail)}</p>
+              <div class="gdrive-confirm-acts">
+                <button type="button" class="g-btn sm" onclick="A.closeQuickPop()">Cancel</button>
+                <button type="button" class="g-btn sm pri" onclick="A.driveConfirmOk()">${esc(confirmLabel)}</button>
               </div>
             </div>
           `, true);
         },
-        readVisionBoards = async (targetUid) => {
-          const snapshot = await fb.s.getDocs(
-              fb.s.collection(fb.db, "users", targetUid, "visionBoards"),
-            ),
-            boards = { monthly: {}, yearly: {} };
-          snapshot.docs.forEach((doc) => {
-            const data = doc.data();
-            if (
-              (data.mode === "monthly" &&
-                /^\d{4}-(0[1-9]|1[0-2])$/.test(data.period)) ||
-              (data.mode === "yearly" && /^\d{4}$/.test(data.period))
-            )
-              boards[data.mode][data.period] = Array.isArray(data.pictures)
-                ? data.pictures
-                : [];
-          });
-          return boards;
-        },
-        syncVisionBoards = async (targetUid, boards) => {
-          try {
-            const collection = fb.s.collection(
-                fb.db,
-                "users",
-                targetUid,
-                "visionBoards",
-              ),
-              snapshot = await fb.s.getDocs(collection),
-              entries = new Map(
-                visionBoardEntries(boards).map((entry) => [entry.id, entry.data]),
-              ),
-              referencedHdIds = collectVisionHdIds(boards),
-              existingChunkMap = new Map(),
-              writes = [];
-            snapshot.docs.forEach((doc) => {
-              const docData = doc.data() || {};
-              if (docData.kind === "vision_photo_chunk") {
-                const hdId = String(docData.hdId || "");
-                if (!hdId || !referencedHdIds.has(hdId)) {
-                  writes.push(fb.s.deleteDoc(doc.ref));
-                } else {
-                  if (!existingChunkMap.has(hdId))
-                    existingChunkMap.set(hdId, new Map());
-                  existingChunkMap.get(hdId).set(Number(docData.index), docData.total);
-                }
-                return;
-              }
-              const data = entries.get(doc.id);
-              if (data) {
-                const payloadBytes = new Blob([JSON.stringify(data)]).size;
-                if (payloadBytes <= 980000) writes.push(fb.s.setDoc(doc.ref, data));
-                entries.delete(doc.id);
-              } else writes.push(fb.s.deleteDoc(doc.ref));
-            });
-            entries.forEach((data, entryId) => {
-              const payloadBytes = new Blob([JSON.stringify(data)]).size;
-              if (payloadBytes > 980000) {
-                throw new Error(
-                  `Vision board ${data.period} is too large (${Math.round(payloadBytes / 1024)} KB). Replace 1-2 photos with smaller ones.`,
-                );
-              }
-              writes.push(
-                fb.s.setDoc(
-                  fb.s.doc(fb.db, "users", targetUid, "visionBoards", entryId),
-                  data,
-                ),
-              );
-            });
-            // Upload missing full-resolution photo chunks inside visionBoards
-            const chunkWrites = [];
-            for (const hdId of referencedHdIds) {
-              const have = existingChunkMap.get(hdId);
-              if (have && have.size > 0) {
-                const expectedTotal = [...have.values()][0];
-                if (expectedTotal && have.size === expectedTotal) continue;
-              }
-              const fullDataUrl = await getVisionHdLocal(hdId);
-              if (!fullDataUrl) continue;
-              const total = Math.max(
-                1,
-                Math.ceil(fullDataUrl.length / VISION_HD_CHUNK),
-              );
-              for (let idx = 0; idx < total; idx++) {
-                if (have && have.get(idx) === total) continue;
-                const slice = fullDataUrl.slice(
-                  idx * VISION_HD_CHUNK,
-                  (idx + 1) * VISION_HD_CHUNK,
-                );
-                chunkWrites.push(
-                  fb.s.setDoc(
-                    fb.s.doc(
-                      fb.db,
-                      "users",
-                      targetUid,
-                      "visionBoards",
-                      `img_${hdId}_${idx}`,
-                    ),
-                    {
-                      kind: "vision_photo_chunk",
-                      hdId,
-                      index: idx,
-                      total,
-                      data: slice,
-                    },
-                  ),
-                );
-              }
-            }
-            for (let i = 0; i < writes.length; i += 20)
-              await Promise.all(writes.slice(i, i + 20));
-            for (let i = 0; i < chunkWrites.length; i += 8)
-              await Promise.all(chunkWrites.slice(i, i + 8));
-            return { inlineFallback: false };
-          } catch (e) {
-            const code = String(e?.code || ""),
-              msg = String(e?.message || "");
-            if (code.includes("permission-denied") || /permission/i.test(msg)) {
-              return { inlineFallback: true, error: e };
-            }
-            throw e;
+        googleSignInBtnHtml = (label = "Sign in with Google") => `<button type="button" class="gsi-material-button" onclick="A.driveConnect()" ${driveBusy ? "disabled" : ""}>
+          <div class="gsi-material-button-state"></div>
+          <div class="gsi-material-button-content-wrapper">
+            <div class="gsi-material-button-icon">
+              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" style="display:block">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"></path>
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"></path>
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"></path>
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"></path>
+                <path fill="none" d="M0 0h48v48H0z"></path>
+              </svg>
+            </div>
+            <span class="gsi-material-button-contents">${esc(label)}</span>
+          </div>
+        </button>`,
+        driveCardHtml = (compact = false) => {
+          const connected = !!(driveAccessToken && driveUser);
+          const status = driveMsg || (connected ? `Connected as ${driveUser.email || "Google user"}` : "Vision Board photos stay local on each device. Connect Google Drive to back up & restore full-quality photos and app data.");
+          if (!connected) {
+            return `<div class="gdrive-card">
+              <div class="gdrive-head"><b>☁️ Google Drive Backup</b></div>
+              <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
+              <div class="gdrive-acts">${googleSignInBtnHtml("Sign in with Google")}</div>
+            </div>`;
           }
+          return `<div class="gdrive-card">
+            <div class="gdrive-head"><b>☁️ Google Drive</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
+            <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
+            <div class="gdrive-acts">
+              <button type="button" class="g-btn sm pri" onclick="A.driveSaveVision()" ${driveBusy ? "disabled" : ""}>↑ Save Vision Photos</button>
+              <button type="button" class="g-btn sm" onclick="A.driveRestoreVision()" ${driveBusy ? "disabled" : ""}>↓ Restore Vision Photos</button>
+              ${compact ? "" : `<button type="button" class="g-btn sm" onclick="A.driveBackupAll()" ${driveBusy ? "disabled" : ""}>↑ Backup App Data</button><button type="button" class="g-btn sm" onclick="A.driveRestoreAll()" ${driveBusy ? "disabled" : ""}>↓ Restore App Data</button>`}
+            </div>
+          </div>`;
+        },
+        initDriveAuth = async () => {
+          if (driveAuthObj) return driveAuthObj;
+          if (!DRIVE_CFG.apiKey) return null;
+          const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
+          const [a, p] = await Promise.all(["app", "auth"].map((m) => import(u + m + ".js")));
+          let appInst;
+          if (FB.projectId && FB.projectId === DRIVE_CFG.projectId) {
+            const apps = a.getApps();
+            appInst = apps.find((x) => x.name === "[DEFAULT]") || a.initializeApp(DRIVE_CFG);
+          } else {
+            const apps = a.getApps();
+            appInst =
+              apps.find((x) => x.name === "wonderland-drive") ||
+              a.initializeApp(DRIVE_CFG, "wonderland-drive");
+          }
+          const auth = p.getAuth(appInst);
+          driveAuthObj = { a: p, auth };
+          p.onAuthStateChanged(auth, (uObj) => {
+            if (!uObj) {
+              driveAccessToken = null;
+              driveUser = null;
+              if (curF === vVisionBoard || curF === vSet) R();
+            } else {
+              driveUser = uObj;
+              if (!driveAccessToken && !driveSigningIn) {
+                driveAccessToken = null;
+              }
+            }
+          });
+          return driveAuthObj;
+        },
+        driveFetch = async (url, opts = {}) => {
+          if (!driveAccessToken) throw new Error("Please connect Google Drive first.");
+          const headers = { ...(opts.headers || {}), Authorization: `Bearer ${driveAccessToken}` };
+          const res = await fetch(url, { ...opts, headers });
+          if (res.status === 401) {
+            driveAccessToken = null;
+            setDriveMsg("Google Drive session expired — please reconnect.");
+            R();
+            throw new Error("Google Drive session expired. Please sign in with Google again.");
+          }
+          return res;
+        },
+        driveEscapeQ = (s) => String(s || "").replace(/'/g, "\\'"),
+        driveEnsureFolder = async (name, parentId, role) => {
+          const parts = [
+            "mimeType='application/vnd.google-apps.folder'",
+            "trashed=false",
+            "appProperties has { key='app' and value='wonderland' }",
+            `appProperties has { key='role' and value='${driveEscapeQ(role)}' }`,
+          ];
+          if (parentId) parts.push(`'${driveEscapeQ(parentId)}' in parents`);
+          const q = encodeURIComponent(parts.join(" and "));
+          const listRes = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
+          );
+          if (!listRes.ok) throw new Error(`Drive folder lookup failed (${listRes.status})`);
+          const listData = await listRes.json();
+          if (listData.files && listData.files.length) return listData.files[0].id;
+          const meta = {
+            name,
+            mimeType: "application/vnd.google-apps.folder",
+            appProperties: { app: "wonderland", role },
+          };
+          if (parentId) meta.parents = [parentId];
+          const createRes = await driveFetch("https://www.googleapis.com/drive/v3/files?fields=id", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(meta),
+          });
+          if (!createRes.ok) throw new Error(`Drive folder creation failed (${createRes.status})`);
+          return (await createRes.json()).id;
+        },
+        driveFindFile = async (name, parentId, kind) => {
+          const parts = [
+            `name='${driveEscapeQ(name)}'`,
+            `'${driveEscapeQ(parentId)}' in parents`,
+            "trashed=false",
+            "appProperties has { key='app' and value='wonderland' }",
+          ];
+          if (kind) parts.push(`appProperties has { key='kind' and value='${driveEscapeQ(kind)}' }`);
+          const q = encodeURIComponent(parts.join(" and "));
+          const res = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size)&pageSize=5`,
+          );
+          if (!res.ok) throw new Error(`Drive search failed (${res.status})`);
+          const data = await res.json();
+          return data.files?.[0] || null;
+        },
+        driveUploadMultipart = async (metadata, blob, existingFileId = "") => {
+          const boundary = `wl_${id()}_${Date.now()}`;
+          const head = new Blob([
+            `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${blob.type || "application/octet-stream"}\r\n\r\n`,
+          ]);
+          const tail = new Blob([`\r\n--${boundary}--`]);
+          const body = new Blob([head, blob, tail], {
+            type: `multipart/related; boundary=${boundary}`,
+          });
+          const url = existingFileId
+            ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=multipart&fields=id,name,modifiedTime`
+            : "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime";
+          const res = await driveFetch(url, {
+            method: existingFileId ? "PATCH" : "POST",
+            headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
+            body,
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            throw new Error(`Drive upload failed (${res.status}): ${errText.slice(0, 120)}`);
+          }
+          return res.json();
+        },
+        driveDataUrlToBlob = (dataUrl) => {
+          const m = /^data:([^;,]+)?(;base64)?,(.*)$/.exec(String(dataUrl || ""));
+          if (!m) throw new Error("Invalid image format");
+          const mime = m[1] || "image/jpeg";
+          if (!m[2]) return new Blob([decodeURIComponent(m[3])], { type: mime });
+          const bin = atob(m[3]);
+          const bytesArr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytesArr[i] = bin.charCodeAt(i);
+          return new Blob([bytesArr], { type: mime });
+        },
+        driveBlobToDataUrl = (blob) =>
+          new Promise((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result || ""));
+            r.onerror = () => reject(new Error("Could not read file from Drive."));
+            r.readAsDataURL(blob);
+          }),
+        driveMakeThumbFromDataUrl = (dataUrl) =>
+          new Promise((resolve) => {
+            const image = new Image();
+            image.onload = () => {
+              try {
+                const scale = Math.min(1, 320 / Math.max(image.naturalWidth, image.naturalHeight));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                const ctx = canvas.getContext("2d");
+                if (!ctx) return resolve("");
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = "high";
+                ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+                let out = canvas.toDataURL("image/jpeg", 0.68);
+                if (out.length > 28000) out = canvas.toDataURL("image/jpeg", 0.56);
+                resolve(out);
+              } catch {
+                resolve("");
+              }
+            };
+            image.onerror = () => resolve("");
+            image.src = dataUrl;
+          }),
+        driveExtForMime = (mime) => {
+          if (/png/i.test(mime)) return "png";
+          if (/webp/i.test(mime)) return "webp";
+          if (/gif/i.test(mime)) return "gif";
+          return "jpg";
+        },
+        driveDownloadJson = async (fileId) => {
+          const res = await driveFetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+          );
+          if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
+          return res.json();
+        },
+        deleteCloudVisionBoards = async (targetUid) => {
+          if (!targetUid || !fb) return { deleted: 0 };
+          const col = fb.s.collection(fb.db, "users", targetUid, "visionBoards");
+          const snap = await fb.s.getDocs(col);
+          let deleted = 0;
+          const refs = snap.docs.map((d) => d.ref);
+          for (let i = 0; i < refs.length; i += 20) {
+            await Promise.all(refs.slice(i, i + 20).map((r) => fb.s.deleteDoc(r)));
+            deleted += refs.slice(i, i + 20).length;
+          }
+          try {
+            const fieldsToDrop = {};
+            if (fb.s.deleteField) {
+              fieldsToDrop.visionBoardsInline = fb.s.deleteField();
+              fieldsToDrop.visionUpdatedAt = fb.s.deleteField();
+              fieldsToDrop.visionBoards = fb.s.deleteField();
+              fieldsToDrop.visionBoardsPending = fb.s.deleteField();
+              await fb.s.updateDoc(fb.s.doc(fb.db, "users", targetUid), fieldsToDrop);
+            }
+          } catch {}
+          return { deleted };
         },
         syncState = (m) => {
           syncMsg = m;
@@ -709,10 +629,8 @@
           if (e) e.textContent = m;
           const b = $("#bd-sync");
           if (b) b.textContent = m;
-          const vs = $("#vision-sync-st");
-          if (vs) vs.textContent = m;
         },
-        push = (forceBoards = false, opts = {}) => {
+        push = () => {
           if (!uid || !fb) return Promise.resolve(false);
           if (Array.isArray(S.visionPics)) ensureVisionBoards();
           const removed = prune();
@@ -720,105 +638,36 @@
             revision++;
             if (!persistLocal()) return Promise.resolve(false);
           }
-          const allowOverwrite = !!opts.allowOverwrite;
-          const manualVisionSync = !!opts.manualVisionSync;
-          const syncBoards =
-            (!!forceBoards || visionBoardsDirty || !!S.visionBoardsPending) &&
-            (!pendingVisionConflict || allowOverwrite);
+          // Vision Board photos stay local on each device (and optional Google Drive) — never sent to Firebase
           const cloudState = { ...S, uid };
           delete cloudState.visionBoards;
           delete cloudState.visionBoardsPending;
           delete cloudState.visionPics;
           delete cloudState.visionBoardsInline;
-          if (syncBoards) {
-            S.visionUpdatedAt = Date.now();
-            cloudState.visionUpdatedAt = S.visionUpdatedAt;
-          }
-          const boardSnapshot = syncBoards
-            ? clean(S.visionBoards || { monthly: {}, yearly: {} })
-            : null;
+          delete cloudState.visionUpdatedAt;
           const pushedUid = uid,
             pushedRevision = revision;
           syncState("Syncing…");
           return (async () => {
             try {
-              let usedInlineFallback = false;
-              let boardConflictFound = false;
-              if (syncBoards) {
-                if (!allowOverwrite) {
-                  let existingCloud = null;
-                  try {
-                    const subCloud = await readVisionBoards(pushedUid);
-                    if (visionBoardStats(subCloud).hasData) existingCloud = subCloud;
-                  } catch {}
-                  if (!existingCloud) {
-                    try {
-                      const userSnap = await fb.s.getDoc(
-                        fb.s.doc(fb.db, "users", pushedUid),
-                      );
-                      const inline = userSnap.data()?.visionBoardsInline;
-                      if (inline && visionBoardStats(inline).hasData)
-                        existingCloud = inline;
-                    } catch {}
-                  }
-                  if (
-                    existingCloud &&
-                    visionBoardStats(existingCloud).hasData &&
-                    !visionBoardsEqual(existingCloud, boardSnapshot) &&
-                    (manualVisionSync ||
-                      getSyncedVisionSig(pushedUid) !== visionBoardSig(existingCloud))
-                  ) {
-                    boardConflictFound = true;
-                    triggerVisionConflict(
-                      pushedUid,
-                      boardSnapshot,
-                      existingCloud,
-                      "push",
-                    );
-                  }
-                }
-                if (!boardConflictFound) {
-                  const res = await syncVisionBoards(pushedUid, boardSnapshot);
-                  if (res?.inlineFallback) {
-                    usedInlineFallback = true;
-                    cloudState.visionBoardsInline = boardSnapshot;
-                  }
-                } else {
-                  delete cloudState.visionUpdatedAt;
-                }
-              }
               const snapshot = clean(cloudState);
               if (new Blob([JSON.stringify(snapshot)]).size > limitBytes()) {
-                syncState(
-                  usedInlineFallback
-                    ? "Vision board rules missing or photos too large for single-doc fallback."
-                    : "Sync blocked: data is too large; local data is kept.",
-                );
+                syncState("Sync blocked: data is too large; local data is kept.");
                 return false;
               }
               await fb.s.setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot);
               if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push(syncBoards, opts);
-              if (syncBoards && !boardConflictFound) {
-                visionBoardsDirty = false;
-                S.visionBoardsPending = false;
-                setSyncedVisionSig(pushedUid, boardSnapshot);
-                persistLocal();
-              }
+              if (revision !== pushedRevision) return push();
               dirty = 0;
               const archiveSynced = await flushArchive();
               if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push(false, opts);
+              if (revision !== pushedRevision) return push();
               syncState(
-                boardConflictFound
-                  ? "Vision board conflict — choose keep or overwrite"
-                  : archiveSynced
-                    ? (usedInlineFallback
-                        ? "Synced (profile fallback) "
-                        : "Synced ") + new Date().toLocaleTimeString()
-                    : "Main data synced; archive pending.",
+                archiveSynced
+                  ? "Synced " + new Date().toLocaleTimeString()
+                  : "Main data synced; archive pending.",
               );
-              return archiveSynced && !boardConflictFound;
+              return archiveSynced;
             } catch (e) {
               console.error("Firebase sync failed:", e);
               syncState("Sync failed: " + e.message);
@@ -2149,10 +1998,6 @@
           if (!state.visionBoards.monthly[month]?.length)
             state.visionBoards.monthly[month] = state.visionPics;
           delete state.visionPics;
-          if (state === S) {
-            visionBoardsDirty = true;
-            state.visionBoardsPending = true;
-          }
         }
         return state.visionBoards;
       };
@@ -2204,7 +2049,7 @@
         const isMonthly = visionBoardMode === "monthly",
           period = isMonthly ? visionMonth : visionYear,
           pictures = ensureVisionPics(visionBoardMode, period),
-          filled = pictures.filter((picture) => picture.src).length,
+          filledCount = pictures.filter((picture) => picture.src || picture.hdId).length,
           heading = isMonthly
             ? new Date(`${period}-01T12:00:00`).toLocaleString("en", {
                 month: "long",
@@ -2222,26 +2067,7 @@
             })
             .join("");
         hydrateVisionHdIds(pictures.map((p) => p.hdId).filter(Boolean));
-        const vSyncText = !uid
-          ? "Not signed in — sign in under Settings to sync."
-          : pendingVisionConflict
-            ? "Existing data found — choose keep or overwrite."
-            : visionBoardsDirty || S.visionBoardsPending
-              ? "Pending Firebase sync…"
-              : syncMsg || "Synced";
-        const conflictBanner = pendingVisionConflict
-          ? `<div class="vision-conflict-box">
-              <b>⚠️ Existing Vision Board Data Detected</b>
-              <div class="vision-conflict-meta">This device has ${pendingVisionConflict.localStats.photos} photo(s) and Firebase has ${pendingVisionConflict.cloudStats.photos} photo(s). Choose whether to keep or overwrite:</div>
-              <div class="vision-conflict-acts">
-                <button type="button" class="g-btn sm pri" onclick="A.resolveVisionConflict('keep_local')">Keep Same (This Device)</button>
-                <button type="button" class="g-btn sm" onclick="A.resolveVisionConflict('keep_cloud')">Overwrite With Firebase</button>
-                <button type="button" class="g-btn sm gold" onclick="A.resolveVisionConflict('merge')">Merge Both</button>
-                <button type="button" class="g-btn sm" onclick="A.openVisionConflictPop()">Compare Previews</button>
-              </div>
-            </div>`
-          : "";
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Tap a photo to view full size · <span id="vision-sync-st">${esc(vSyncText)}</span></small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardSync()">↻ Sync</button>` : ""}<span>${filled}/10</span></div></div>${conflictBanner}<div class="vision-grid">${slots}</div></section>`;
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Saved locally on this device · tap any photo for full size</small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardDeleteCloud()" title="Delete old Vision Board photos stored in Firebase">🗑 Clear Cloud</button>` : ""}<span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -4750,7 +4576,8 @@
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}<label style="display:block;margin-top:8px"><small class="g-sub">Optional hosted AI server URL (only needed if opening on static GitHub Pages &amp; you host your own backend)</small><input id="set-apibase" placeholder="Leave empty on main app (e.g. https://your-server.run.app)" value="${esc(S.briefApiBase || "")}" onchange="A.briefApiSave(this.value)"></label></div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
-<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Old dated entries are removed automatically before Firebase's ~1 MB document limit is reached.</small></div>
+<h4>☁️ Google Drive (Photos &amp; Backup)</h4>${driveCardHtml(false)}
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div>${uid ? `<div class=row style="margin-top:6px"><button type="button" class="g-btn sm danger" onclick="A.vboardDeleteCloud()">🗑 Delete old Vision Board photos from Firebase</button></div>` : ""}<small>Vision Board photos stay local on each device (or in Google Drive). Firebase only syncs lightweight data under the 1 MB limit.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       };
@@ -6029,9 +5856,7 @@
               const oldHdId = slot.hdId;
               slot.hdId = hdId;
               slot.src = thumbSrc;
-              visionBoardsDirty = true;
-              S.visionBoardsPending = true;
-              save();
+              save(false);
               if (oldHdId && oldHdId !== hdId) {
                 if (!collectVisionHdIds(S.visionBoards).has(oldHdId))
                   deleteVisionHdLocal(oldHdId);
@@ -6089,9 +5914,7 @@
           const slot = ensureVisionPics()[i];
           if (!slot) return;
           slot.label = x.trim() || VISION_LABELS[i] || "Vision";
-          visionBoardsDirty = true;
-          S.visionBoardsPending = true;
-          save();
+          save(false);
           R();
         },
         vpicSlotDel: (i) => {
@@ -6101,9 +5924,7 @@
             const oldHdId = slot.hdId;
             slot.src = "";
             delete slot.hdId;
-            visionBoardsDirty = true;
-            S.visionBoardsPending = true;
-            save();
+            save(false);
             if (oldHdId && !collectVisionHdIds(S.visionBoards).has(oldHdId))
               deleteVisionHdLocal(oldHdId);
           }
@@ -6122,44 +5943,332 @@
           } else visionYear = String(+visionYear + delta);
           R();
         },
-        vboardSync: () => {
-          if (!uid || !fb) return alert("Sign in first to sync.");
-          if (pendingVisionConflict) return openVisionConflictPop();
-          push(true, { manualVisionSync: true });
-        },
-        openVisionConflictPop: () => openVisionConflictPop(),
-        resolveVisionConflict: (choice) => {
-          const c = pendingVisionConflict;
-          if (!c) return;
-          if (choice === "keep_cloud") {
-            S.visionBoards = clean(c.cloudBoards || { monthly: {}, yearly: {} });
-            delete S.visionPics;
-            pendingVisionConflict = null;
-            visionBoardsDirty = false;
-            S.visionBoardsPending = false;
-            setSyncedVisionSig(uid || c.uid, S.visionBoards);
-            closeQuickPop();
-            persistLocal(S);
-            pruneVisionHdLocal(S.visionBoards);
-            hydrateVisionBoardHd(S.visionBoards);
-            syncState("Kept Firebase data · " + new Date().toLocaleTimeString());
-            R();
+        vboardDeleteCloud: () => {
+          if (!uid || !fb) {
+            setDriveMsg("Sign in to Firebase first to clear old cloud photos.");
+            syncState("Sign in to Firebase first.");
             return;
           }
-          if (choice === "merge") {
-            S.visionBoards = mergeVisionBoards(c.localBoards, c.cloudBoards);
-          } else {
-            S.visionBoards = clean(c.localBoards || { monthly: {}, yearly: {} });
-          }
-          delete S.visionPics;
-          pendingVisionConflict = null;
-          visionBoardsDirty = true;
-          S.visionBoardsPending = true;
+          driveOpenConfirm(
+            "Delete old Firebase Vision Board photos?",
+            "This permanently removes any Vision Board photos previously uploaded to Firebase (your local photos on this device and Google Drive backups will NOT be deleted).",
+            "Delete from Firebase",
+            async () => {
+              try {
+                const res = await deleteCloudVisionBoards(uid);
+                syncState(`Removed ${res.deleted} old Vision Board item(s) from Firebase.`);
+                setDriveMsg(`Removed ${res.deleted} old Vision Board doc(s) from Firebase.`);
+                R();
+              } catch (e) {
+                syncState(`Could not delete Firebase vision photos: ${e.message}`);
+                setDriveMsg(`Could not delete Firebase vision photos: ${e.message}`);
+                R();
+              }
+            },
+          );
+        },
+        driveConfirmOk: async () => {
+          const fn = pendingDriveAction;
+          pendingDriveAction = null;
           closeQuickPop();
-          persistLocal(S);
-          hydrateVisionBoardHd(S.visionBoards);
+          if (typeof fn === "function") await fn();
+        },
+        driveConnect: async () => {
+          if (driveBusy) return;
+          driveBusy = true;
+          driveSigningIn = true;
+          setDriveMsg("Connecting Google Drive…");
           R();
-          push(true, { allowOverwrite: true });
+          try {
+            const da = await initDriveAuth();
+            if (!da) throw new Error("Google Drive sign-in is not configured on this server.");
+            const provider = new da.a.GoogleAuthProvider();
+            DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
+            provider.setCustomParameters({ prompt: "select_account" });
+            const result = await da.a.signInWithPopup(da.auth, provider);
+            const cred = da.a.GoogleAuthProvider.credentialFromResult(result);
+            if (!cred?.accessToken) throw new Error("No Google Drive access token received.");
+            driveAccessToken = cred.accessToken;
+            driveUser = result.user;
+            setDriveMsg(`Connected as ${driveUser.email || "Google user"}`);
+          } catch (e) {
+            console.error("Google Drive sign-in failed:", e);
+            setDriveMsg(
+              e?.code === "auth/popup-closed-by-user"
+                ? "Sign-in cancelled."
+                : `Could not connect Google Drive: ${e.message}`,
+            );
+          } finally {
+            driveSigningIn = false;
+            driveBusy = false;
+            R();
+          }
+        },
+        driveDisconnect: async () => {
+          try {
+            if (driveAuthObj) await driveAuthObj.a.signOut(driveAuthObj.auth);
+          } catch {}
+          driveAccessToken = null;
+          driveUser = null;
+          setDriveMsg("Disconnected from Google Drive.");
+          R();
+        },
+        driveSaveVision: async () => {
+          if (!driveAccessToken || driveBusy) return;
+          const localCount = countLocalVisionPhotos(S.visionBoards);
+          driveOpenConfirm(
+            "Save Vision Board photos to Google Drive?",
+            `This will back up ${localCount} photo(s) at full original quality to the "My Wonderland / Vision Board" folder in your Google Drive and update vision-board-manifest.json.`,
+            "Save to Drive",
+            async () => {
+              driveBusy = true;
+              setDriveMsg("Saving Vision Board photos to Google Drive…");
+              R();
+              try {
+                const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+                const visFolderId = await driveEnsureFolder(DRIVE_VISION_FOLDER, rootId, "vision");
+                const existingManifestFile = await driveFindFile(DRIVE_MANIFEST_NAME, rootId, "vision_manifest");
+                let prevMap = {};
+                if (existingManifestFile) {
+                  try {
+                    const prev = await driveDownloadJson(existingManifestFile.id);
+                    (prev?.items || []).forEach((it) => {
+                      if (it.hdId && it.driveFileId) prevMap[it.hdId] = it.driveFileId;
+                    });
+                  } catch {}
+                }
+                const items = [];
+                let uploaded = 0;
+                for (const mode of ["monthly", "yearly"]) {
+                  const periods = S.visionBoards?.[mode] || {};
+                  for (const [period, pics] of Object.entries(periods)) {
+                    if (!Array.isArray(pics)) continue;
+                    for (let i = 0; i < pics.length; i++) {
+                      const pic = pics[i];
+                      if (!pic) continue;
+                      const label = String(pic.label || VISION_LABELS[i] || "Vision");
+                      const hdId = pic.hdId || (pic.src ? `legacy_${mode}_${period}_${i}` : "");
+                      if (!pic.src && !pic.hdId) {
+                        if (label !== VISION_LABELS[i]) {
+                          items.push({ mode, period, slot: i, label, hdId: "", driveFileId: "" });
+                        }
+                        continue;
+                      }
+                      let driveFileId = hdId ? prevMap[hdId] || "" : "";
+                      if (!driveFileId) {
+                        const rawUrl = (pic.hdId ? await getVisionHdLocal(pic.hdId) : "") || pic.src || "";
+                        if (!rawUrl) continue;
+                        const blob = driveDataUrlToBlob(rawUrl);
+                        const ext = driveExtForMime(blob.type);
+                        const fileName = `vision_${mode}_${period}_${i + 1}.${ext}`;
+                        const meta = {
+                          name: fileName,
+                          parents: [visFolderId],
+                          appProperties: { app: "wonderland", kind: "vision_photo", hdId },
+                        };
+                        const up = await driveUploadMultipart(meta, blob);
+                        driveFileId = up.id;
+                        uploaded++;
+                      }
+                      items.push({ mode, period, slot: i, label, hdId, driveFileId });
+                    }
+                  }
+                }
+                const manifest = { app: "wonderland", version: 1, updatedAt: new Date().toISOString(), items };
+                const manifestBlob = new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" });
+                const manifestMeta = {
+                  name: DRIVE_MANIFEST_NAME,
+                  appProperties: { app: "wonderland", kind: "vision_manifest" },
+                  ...(existingManifestFile ? {} : { parents: [rootId] }),
+                };
+                await driveUploadMultipart(manifestMeta, manifestBlob, existingManifestFile?.id || "");
+                setDriveMsg(`Saved to Drive (${uploaded} new photo${uploaded === 1 ? "" : "s"}, ${items.filter((x) => x.driveFileId).length} total).`);
+              } catch (e) {
+                console.error("Drive vision save failed:", e);
+                setDriveMsg(`Save failed: ${e.message}`);
+              } finally {
+                driveBusy = false;
+                R();
+              }
+            },
+          );
+        },
+        driveRestoreVision: async () => {
+          if (!driveAccessToken || driveBusy) return;
+          driveBusy = true;
+          setDriveMsg("Checking Google Drive for Vision Board backup…");
+          R();
+          try {
+            const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+            const manifestFile = await driveFindFile(DRIVE_MANIFEST_NAME, rootId, "vision_manifest");
+            if (!manifestFile) {
+              setDriveMsg("No Vision Board backup found in Google Drive yet.");
+              driveBusy = false;
+              R();
+              return;
+            }
+            const manifest = await driveDownloadJson(manifestFile.id);
+            const items = Array.isArray(manifest?.items) ? manifest.items : [];
+            const photoItems = items.filter((x) => x.driveFileId);
+            const localCount = countLocalVisionPhotos(S.visionBoards);
+            driveBusy = false;
+            R();
+            driveOpenConfirm(
+              "Restore Vision Board photos from Google Drive?",
+              `Found ${photoItems.length} photo(s) in Drive${manifest?.updatedAt ? ` (saved ${new Date(manifest.updatedAt).toLocaleString()})` : ""}. Restoring will replace your current ${localCount} local photo(s) on this device with the full-quality versions from Drive.`,
+              "Restore from Drive",
+              async () => {
+                driveBusy = true;
+                setDriveMsg(`Restoring ${photoItems.length} photo(s) from Google Drive…`);
+                R();
+                try {
+                  const nextBoards = { monthly: {}, yearly: {} };
+                  let restored = 0;
+                  for (const item of items) {
+                    const mode = item.mode === "yearly" ? "yearly" : "monthly";
+                    const period = String(item.period || "");
+                    const slotIdx = Number(item.slot);
+                    if (!period || Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx >= VISION_LABELS.length) continue;
+                    if (!nextBoards[mode][period]) {
+                      nextBoards[mode][period] = VISION_LABELS.map((l) => ({ id: id(), label: l, src: "" }));
+                    }
+                    const slot = nextBoards[mode][period][slotIdx];
+                    slot.label = String(item.label || VISION_LABELS[slotIdx]);
+                    if (item.driveFileId) {
+                      const hdId = item.hdId || `hd_${id()}`;
+                      let dataUrl = await getVisionHdLocal(hdId);
+                      if (!dataUrl) {
+                        const res = await driveFetch(
+                          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(item.driveFileId)}?alt=media`,
+                        );
+                        if (!res.ok) continue;
+                        const blob = await res.blob();
+                        dataUrl = await driveBlobToDataUrl(blob);
+                        await putVisionHdLocal(hdId, dataUrl);
+                      }
+                      const thumb = await driveMakeThumbFromDataUrl(dataUrl);
+                      slot.hdId = hdId;
+                      slot.src = thumb;
+                      restored++;
+                    }
+                  }
+                  S.visionBoards = nextBoards;
+                  delete S.visionPics;
+                  save(false);
+                  await pruneVisionHdLocal(S.visionBoards);
+                  hydrateVisionBoardHd(S.visionBoards);
+                  setDriveMsg(`Restored ${restored} full-quality photo(s) from Google Drive.`);
+                } catch (e) {
+                  console.error("Drive vision restore failed:", e);
+                  setDriveMsg(`Restore failed: ${e.message}`);
+                } finally {
+                  driveBusy = false;
+                  R();
+                }
+              },
+            );
+          } catch (e) {
+            console.error("Drive check failed:", e);
+            setDriveMsg(`Could not check Drive: ${e.message}`);
+            driveBusy = false;
+            R();
+          }
+        },
+        driveBackupAll: async () => {
+          if (!driveAccessToken || driveBusy) return;
+          driveOpenConfirm(
+            "Back up app data to Google Drive?",
+            `This saves (or overwrites) "${DRIVE_BACKUP_NAME}" in your "My Wonderland" folder with your tasks, habits, journal, notes, planner, food, money, and settings (Vision Board photos are backed up separately with "Save Vision Photos").`,
+            "Save backup",
+            async () => {
+              driveBusy = true;
+              setDriveMsg("Backing up app data to Google Drive…");
+              R();
+              try {
+                const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+                const existing = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
+                const copy = clean({ ...S });
+                delete copy.visionBoards;
+                delete copy.visionPics;
+                delete copy.visionBoardsPending;
+                delete copy.visionBoardsInline;
+                const payload = {
+                  app: "wonderland",
+                  exportedAt: new Date().toISOString(),
+                  data: copy,
+                };
+                const blob = new Blob([JSON.stringify(payload)], { type: "application/json" });
+                const meta = {
+                  name: DRIVE_BACKUP_NAME,
+                  appProperties: { app: "wonderland", kind: "app_backup" },
+                  ...(existing ? {} : { parents: [rootId] }),
+                };
+                await driveUploadMultipart(meta, blob, existing?.id || "");
+                setDriveMsg(`App data backed up to Drive (${new Date().toLocaleTimeString()}).`);
+              } catch (e) {
+                console.error("Drive backup failed:", e);
+                setDriveMsg(`Backup failed: ${e.message}`);
+              } finally {
+                driveBusy = false;
+                R();
+              }
+            },
+          );
+        },
+        driveRestoreAll: async () => {
+          if (!driveAccessToken || driveBusy) return;
+          driveBusy = true;
+          setDriveMsg("Checking Google Drive for app backup…");
+          R();
+          try {
+            const rootId = await driveEnsureFolder(DRIVE_ROOT_FOLDER, "", "root");
+            const file = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
+            if (!file) {
+              setDriveMsg("No app data backup found in Google Drive yet.");
+              driveBusy = false;
+              R();
+              return;
+            }
+            const payload = await driveDownloadJson(file.id);
+            driveBusy = false;
+            R();
+            if (!payload?.data || typeof payload.data !== "object") {
+              setDriveMsg("Backup file format was invalid.");
+              return;
+            }
+            driveOpenConfirm(
+              "Restore app data from Google Drive?",
+              `Found backup from ${payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : "Google Drive"}. This will replace your current tasks, habits, journal, notes, and settings on this device (and sync to Firebase if signed in). Your local Vision Board photos stay untouched.`,
+              "Restore backup",
+              async () => {
+                const localBoards = S.visionBoards;
+                const next = { ...D, ...payload.data, uid: uid || payload.data.uid || "", visionBoards: localBoards };
+                delete next.visionPics;
+                delete next.visionBoardsPending;
+                delete next.visionBoardsInline;
+                next.t = Date.now();
+                if (!persistLocal(next)) return;
+                S = next;
+                ensureHomePreferences();
+                ensureBrainDump(S);
+                revision++;
+                dirty = 1;
+                try { window.guard && window.guard(); } catch {}
+                applyPos();
+                badge();
+                renderOneThingBar();
+                renderGuide();
+                setDriveMsg(`App data restored (${new Date().toLocaleTimeString()}).`);
+                R();
+                if (uid && fb) push();
+              },
+            );
+          } catch (e) {
+            console.error("Drive restore failed:", e);
+            setDriveMsg(`Restore failed: ${e.message}`);
+            driveBusy = false;
+            R();
+          }
         },
         fadd: () => {
           const n = v("fn").trim();
@@ -8177,8 +8286,8 @@
         },
         logout: async () => {
           clearTimeout(tm);
-          if (uid && fb && (dirty || visionBoardsDirty || S.visionBoardsPending || S.t)) {
-            const synced = await push(!!(visionBoardsDirty || S.visionBoardsPending));
+          if (uid && fb && (dirty || S.t)) {
+            const synced = await push();
             if (!synced) {
               return alert(
                 "Sign-out canceled because the latest data could not sync. Your data is still saved on this device. Try again when online.",
@@ -8189,19 +8298,16 @@
             unsub();
             unsub = null;
           }
-          if (unsubVision) {
-            unsubVision();
-            unsubVision = null;
-          }
           try {
             await fb.a.signOut(fb.auth);
           } catch (e) {
             console.error("Sign-out failed:", e);
             return alert(`Sign-out failed: ${e.message}`);
           }
+          const keepLocalBoards = S.visionBoards;
           uid = null;
           acct = "";
-          S = { ...D };
+          S = { ...D, visionBoards: keepLocalBoards || { monthly: {}, yearly: {} } };
           revision++;
           dirty = 0;
           localStorage[KEY] = JSON.stringify(S);
@@ -8376,11 +8482,7 @@
         },
         sync: () => {
           if (!uid || !fb) return alert("Sign in first to sync.");
-          if (pendingVisionConflict) return openVisionConflictPop();
-          const hasLocalBoards = visionBoardEntries(S.visionBoards).length > 0;
-          push(hasLocalBoards || visionBoardsDirty || !!S.visionBoardsPending, {
-            manualVisionSync: true,
-          });
+          push();
         },
         // storage housekeeping
         slim: () => {
@@ -8516,74 +8618,23 @@
             ),
             app = a.initializeApp(FB);
           fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
-          // Replace local state with the cloud copy for this account.
+          // Replace local state with the cloud copy for this account, while keeping Vision Board photos local to this device.
           const adopt = async (r) => {
             const localBoardsBefore = clean(S.visionBoards || { monthly: {}, yearly: {} });
-            const localStatsBefore = visionBoardStats(localBoardsBefore);
-            const localHadUnsynced =
-              (visionBoardsDirty || S.visionBoardsPending) &&
-              localStatsBefore.hasData;
-            const inlineCloudBoards =
-              r?.visionBoardsInline && typeof r.visionBoardsInline === "object"
-                ? r.visionBoardsInline
-                : null;
-            const next = { ...D, ...r, uid };
+            const next = { ...D, ...r, uid, visionBoards: localBoardsBefore };
             delete next.visionBoardsInline;
+            delete next.visionBoardsPending;
+            delete next.visionPics;
+            delete next.visionUpdatedAt;
             const trimmed =
               (next.doneTasks || []).length > 50 ||
               (next.claimedRewards || []).length > 50;
             next.doneTasks = (next.doneTasks || []).slice(-50);
             next.claimedRewards = (next.claimedRewards || []).slice(-50);
-            const rootHasVision =
-              visionBoardStats(next.visionBoards).hasData ||
-              (Array.isArray(next.visionPics) &&
-                next.visionPics.some((picture) => picture?.src));
-            let cloudBoards = null,
-              visionLoadError = null;
-            try {
-              cloudBoards = await readVisionBoards(uid);
-            } catch (e) {
-              visionLoadError = e;
-              console.error("Firebase vision boards could not be loaded:", e);
-            }
-            const subHasCloudVision =
-              cloudBoards && visionBoardStats(cloudBoards).hasData;
-            const inlineHasCloudVision =
-              inlineCloudBoards && visionBoardStats(inlineCloudBoards).hasData;
-            const chosenCloudBoards = subHasCloudVision
-              ? cloudBoards
-              : inlineHasCloudVision
-                ? inlineCloudBoards
-                : null;
-            let conflictFound = false;
-            if (chosenCloudBoards) {
-              visionLoadError = null;
-              if (
-                localStatsBefore.hasData &&
-                !visionBoardsEqual(localBoardsBefore, chosenCloudBoards)
-              ) {
-                conflictFound = true;
-                next.visionBoards = localBoardsBefore;
-                delete next.visionPics;
-              } else {
-                next.visionBoards = chosenCloudBoards;
-                delete next.visionPics;
-                setSyncedVisionSig(uid, chosenCloudBoards);
-              }
-            } else if (localHadUnsynced || localStatsBefore.hasData) {
-              next.visionBoards = localBoardsBefore;
-              delete next.visionPics;
-            } else ensureVisionBoards(next);
-            const boardsNeedSync =
-              conflictFound ||
-              localHadUnsynced ||
-              !!visionLoadError ||
-              (!!cloudBoards && !chosenCloudBoards && (rootHasVision || localStatsBefore.hasData));
-            next.visionBoardsPending = boardsNeedSync;
+            ensureVisionBoards(next);
             if (!persistLocal(next)) return;
             S = next;
             collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
-            visionBoardsDirty = boardsNeedSync;
             ensureHomePreferences();
             ensureBrainDump(S);
             revision++;
@@ -8595,36 +8646,23 @@
             badge();
             renderOneThingBar();
             renderGuide();
-            syncState(
-              visionLoadError
-                ? "Vision board sync failed: " + visionLoadError.message
-                : conflictFound
-                  ? "Vision board conflict — choose keep or overwrite"
-                  : "Synced " + new Date().toLocaleTimeString(),
-            );
+            syncState("Synced " + new Date().toLocaleTimeString());
             if (!document.activeElement.matches("input,textarea")) R();
             hydrateVisionBoardHd(S.visionBoards);
-            if (conflictFound) {
-              triggerVisionConflict(uid, localBoardsBefore, chosenCloudBoards, "adopt");
-            } else if (trimmed || boardsNeedSync) {
+            if (trimmed) {
               dirty = 1;
               clearTimeout(tm);
-              tm = setTimeout(() => push(boardsNeedSync), 600);
+              tm = setTimeout(() => push(), 600);
             }
           };
           p.onAuthStateChanged(fb.auth, (us) => {
             uid = us?.uid || null;
             acct = us?.email || "";
-            pendingVisionConflict = null;
             if (unsub) {
               unsub();
               unsub = null;
             }
-            if (unsubVision) {
-              unsubVision();
-              unsubVision = null;
-            }
-            if (curF == vSet) R();
+            if (curF == vSet || curF == vVisionBoard) R();
             if (!uid) return syncState("Not signed in");
             flushArchive();
             let first = true;
@@ -8634,24 +8672,21 @@
                 const r = d.data(),
                   mine = S.uid === uid; // local copy already belongs to this account
                 if (!r) {
-                  // Brand-new account: keep guest data, but never inherit another account's data.
+                  // Brand-new account: keep guest data and local Vision Board photos.
                   if (S.uid && S.uid !== uid) {
-                    S = { ...D };
-                    visionBoardsDirty = true;
-                    S.visionBoardsPending = true;
+                    const keepBoards = S.visionBoards;
+                    S = { ...D, visionBoards: keepBoards || { monthly: {}, yearly: {} } };
                     revision++;
                   }
-                  visionBoardsDirty = true;
-                  S.visionBoardsPending = true;
                   S.uid = uid;
                   S.t = Date.now();
                   revision++;
                   first = false;
-                  return push(true);
+                  return push();
                 }
                 if (d.metadata.hasPendingWrites) return; // echo of our own local write
                 if (first && !mine) {
-                  // First time this account is used on this device: the cloud is the truth.
+                  // First time this account is used on this device: the cloud is the truth for app data.
                   if (!S.uid && S.t) {
                     try {
                       localStorage[KEY + "_guest"] = JSON.stringify(S);
@@ -8665,38 +8700,13 @@
                     console.error("Cloud data could not be adopted:", e);
                     syncState("Cloud data could not be loaded: " + e.message);
                   });
-                } else if (r.t > S.t || (r.visionUpdatedAt || 0) > (S.visionUpdatedAt || 0)) {
+                } else if (r.t > S.t) {
                   adopt(r).catch((e) => {
                     console.error("Cloud data could not be adopted:", e);
                     syncState("Cloud data could not be loaded: " + e.message);
                   });
-                } else if (r.t < S.t || visionBoardsDirty || S.visionBoardsPending) {
-                  push(!!(visionBoardsDirty || S.visionBoardsPending));
-                } else if (first && mine && !visionBoardsDirty && !S.visionBoardsPending) {
-                  readVisionBoards(uid)
-                    .then((cloudBoards) => {
-                      const hasSub = visionBoardStats(cloudBoards).hasData;
-                      const fallbackBoards = hasSub
-                        ? cloudBoards
-                        : r?.visionBoardsInline && visionBoardStats(r.visionBoardsInline).hasData
-                          ? r.visionBoardsInline
-                          : null;
-                      if (
-                        fallbackBoards &&
-                        !visionBoardsEqual(fallbackBoards, S.visionBoards)
-                      ) {
-                        if (visionBoardStats(S.visionBoards).hasData) {
-                          triggerVisionConflict(uid, S.visionBoards, fallbackBoards, "reload");
-                        } else {
-                          S.visionBoards = fallbackBoards;
-                          setSyncedVisionSig(uid, fallbackBoards);
-                          persistLocal(S);
-                          hydrateVisionBoardHd(fallbackBoards);
-                          if (!document.activeElement.matches("input,textarea")) R();
-                        }
-                      }
-                    })
-                    .catch(() => {});
+                } else if (r.t < S.t) {
+                  push();
                 } else if (!S.uid) S.uid = uid;
                 first = false;
               },
@@ -8704,47 +8714,6 @@
                 console.error("Firestore listener failed:", e);
                 syncState("Sync failed: " + e.message);
               },
-            );
-            unsubVision = s.onSnapshot(
-              s.collection(fb.db, "users", uid, "visionBoards"),
-              (snap) => {
-                if (snap.metadata.hasPendingWrites || visionBoardsDirty || S.visionBoardsPending)
-                  return;
-                const boards = { monthly: {}, yearly: {} };
-                snap.docs.forEach((doc) => {
-                  const data = doc.data();
-                  if (
-                    (data.mode === "monthly" &&
-                      /^\d{4}-(0[1-9]|1[0-2])$/.test(data.period)) ||
-                    (data.mode === "yearly" && /^\d{4}$/.test(data.period))
-                  ) {
-                    boards[data.mode][data.period] = Array.isArray(data.pictures)
-                      ? data.pictures
-                      : [];
-                  }
-                });
-                if (
-                  visionBoardStats(boards).hasData &&
-                  !visionBoardsEqual(boards, S.visionBoards)
-                ) {
-                  if (visionBoardStats(S.visionBoards).hasData) {
-                    if (
-                      !pendingVisionConflict ||
-                      !visionBoardsEqual(pendingVisionConflict.cloudBoards, boards)
-                    ) {
-                      triggerVisionConflict(uid, S.visionBoards, boards, "snapshot");
-                    }
-                  } else {
-                    S.visionBoards = boards;
-                    setSyncedVisionSig(uid, boards);
-                    persistLocal(S);
-                    hydrateVisionBoardHd(boards);
-                    syncState("Synced " + new Date().toLocaleTimeString());
-                    if (!document.activeElement.matches("input,textarea")) R();
-                  }
-                }
-              },
-              () => {},
             );
           });
           return fb;

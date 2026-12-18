@@ -5787,75 +5787,117 @@ button:active,
   }
 }
 
-/* ---------- Vision Board Overwrite-or-Keep Conflict Prompt ---------- */
-.vision-conflict-box {
-  margin: 10px 0 4px;
-  padding: 11px 12px;
-  border-radius: 13px;
-  background: #fff6e8;
-  border: 1.5px solid #e6ba6b;
-  color: #5c3a0b;
-}
-.vision-conflict-box b {
-  display: block;
-  font-size: 13.5px;
-  margin-bottom: 4px;
-}
-.vision-conflict-meta {
-  font-size: 12px;
-  line-height: 1.4;
-  margin-bottom: 8px;
-}
-.vision-conflict-acts {
+/* ---------- Google Drive Integration & Official Sign-In Button ---------- */
+.gdrive-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.vision-conflict-cols {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 10px 0 12px;
-}
-@media (max-width: 520px) {
-  .vision-conflict-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.vision-conflict-side {
-  padding: 10px;
-  border-radius: 12px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  margin: 8px 0 10px;
+  border-radius: 13px;
   background: #faf7ff;
-  border: 1px solid #e4daf7;
+  border: 1px solid #e2d6f6;
 }
-.vision-conflict-side b {
-  display: block;
+.gdrive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gdrive-head b {
   font-size: 13px;
   color: #2f2a5a;
 }
-.vision-conflict-side small {
-  display: block;
+.gdrive-status {
   font-size: 11.5px;
   color: #6b5e78;
-  margin: 2px 0 7px;
+  line-height: 1.35;
 }
-.vision-conflict-thumbs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
-}
-.vision-conflict-thumbs img {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  border-radius: 7px;
-  border: 1px solid #dfd3f6;
-}
-.vision-conflict-stack {
+.gdrive-acts {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
-
-
-
+.gdrive-confirm-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 12px;
+}
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 20px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: "Roboto", Quicksand, Arial, sans-serif;
+  font-size: 13.5px;
+  font-weight: 500;
+  height: 38px;
+  letter-spacing: 0.2px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 14px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+  vertical-align: middle;
+  white-space: nowrap;
+  width: auto;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.gsi-material-button .gsi-material-button-icon {
+  height: 18px;
+  margin-right: 10px;
+  min-width: 18px;
+  width: 18px;
+}
+.gsi-material-button .gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  height: 100%;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+}
+.gsi-material-button .gsi-material-button-contents {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gsi-material-button .gsi-material-button-state {
+  transition: opacity 0.2s;
+  inset: 0;
+  opacity: 0;
+  position: absolute;
+}
+.gsi-material-button:disabled {
+  cursor: default;
+  background-color: #f4f4f4;
+  border-color: #d6d6d6;
+  opacity: 0.65;
+}
+.gsi-material-button:not(:disabled):hover {
+  box-shadow: 0 1px 3px rgba(60, 64, 67, 0.24);
+  background-color: #f8f9fa;
+}
+.gsi-material-button:not(:disabled):active .gsi-material-button-state,
+.gsi-material-button:not(:disabled):focus .gsi-material-button-state {
+  background-color: #303030;
+  opacity: 0.08;
+}

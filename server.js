@@ -1,3 +1,4 @@
+const fs = require("fs");
 const path = require("path");
 const express = require("express");
 
@@ -10,6 +11,7 @@ const blockedFiles = new Set([
   "/server.js",
   "/package.json",
   "/package-lock.json",
+  "/firebase-applet-config.json",
 ]);
 
 app.use((req, res, next) => {
@@ -31,6 +33,29 @@ app.get("/firebase-config.js", (_req, res) => {
   res.send(
     `const firebaseConfig = ${JSON.stringify(config, null, 2)};\nwindow.FIREBASE_CONFIG = firebaseConfig;\n`,
   );
+});
+
+app.get("/firebase-drive-config.js", (_req, res) => {
+  let config = {};
+  try {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(rootDir, "firebase-applet-config.json"), "utf8"),
+    );
+    config = {
+      apiKey: raw.apiKey || "",
+      authDomain: raw.authDomain || "",
+      projectId: raw.projectId || "",
+      appId: raw.appId || "",
+      storageBucket: raw.storageBucket || "",
+      messagingSenderId: raw.messagingSenderId || "",
+      oAuthClientId: raw.oAuthClientId || "",
+    };
+  } catch {
+    config = {};
+  }
+  res.type("application/javascript; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.send(`window.FIREBASE_DRIVE_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
 });
 
 app.use("/api", (_req, res, next) => {
