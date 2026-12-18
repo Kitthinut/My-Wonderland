@@ -287,6 +287,211 @@ Generate the 12:01-23:59 Afternoon/Evening Brief JSON object right now. Check to
   }
 });
 
+app.post("/api/gemini/routine-chat", express.json({ limit: "256kb" }), async (req, res) => {
+  try {
+    const ai = await getGeminiClient();
+    if (!ai) {
+      return res.status(503).json({
+        error: "Gemini API key is not configured on this server. Check Settings > Secrets.",
+        code: "NO_SERVER_KEY",
+      });
+    }
+
+    const body = req.body || {};
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages = rawMessages
+      .slice(-16)
+      .map((m) => ({
+        role: m?.role === "assistant" ? "assistant" : "user",
+        text: String(m?.text || "").trim().slice(0, 2000),
+        routineTitle: String(m?.routine?.title || "").trim().slice(0, 120),
+        subtasks: Array.isArray(m?.routine?.subtasks)
+          ? m.routine.subtasks
+              .slice(0, 12)
+              .map((s) => `${String(s?.name || "").trim()} (${String(s?.sets || "").trim()})`)
+              .filter(Boolean)
+          : [],
+      }))
+      .filter((m) => m.text);
+
+    if (!messages.length) {
+      return res.status(400).json({ error: "Please enter a message first.", code: "EMPTY_MESSAGE" });
+    }
+
+    const currentRoutines = (Array.isArray(body.currentRoutines) ? body.currentRoutines : [])
+      .slice(0, 20)
+      .map((r) => ({
+        title: String(r?.title || "").trim(),
+        freq: String(r?.freq || "Daily"),
+        diff: String(r?.diff || "Medium"),
+        attr: String(r?.attr || "STR"),
+        duration: String(r?.duration || ""),
+        subtasks: Array.isArray(r?.subtasks)
+          ? r.subtasks.slice(0, 10).map((s) => ({
+              name: String(s?.name || "").trim(),
+              sets: String(s?.sets || "").trim(),
+            }))
+          : [],
+      }))
+      .filter((r) => r.title);
+
+    const systemInstruction = [
+      "You are Wonderland's encouraging, practical routine & wellness coach.",
+      "Help the user brainstorm, customize, and refine daily routines or workouts (such as Wonyoungism routines, Pilates, Walk Pad cardio, strength training, hydration, posture, stretching, reading, or mindful daily habits).",
+      "Keep replies warm, concise, natural, and conversational (avoid robotic walls of text).",
+      "You can see the user's current Walk Machine routines in context. If they discuss replacing or swapping an existing routine, reference it accurately in replaceSuggestedTitle (exact title) or leave replaceSuggestedTitle empty if adding fresh or unclear.",
+      "Whenever you propose a concrete routine or update one based on the conversation, set askToApply to true, briefly ask in your reply whether they want to add it to their Walk Machine or swap an existing routine for it, and fill the routine object with a clear title and 3-8 actionable subtasks (each with a crisp name like 'Water' or 'Pilates' and a compact right-hand amount/target in sets like '×10' or '20 min').",
+      "If the user is only greeting or asking a general question with no concrete routine proposed yet, set askToApply to false and set routine.title to '' and routine.subtasks to [].",
+    ].join(" ");
+
+    const transcript = messages
+      .map((m) => {
+        const prefix = m.role === "assistant" ? "Coach" : "User";
+        const rNote =
+          m.role === "assistant" && m.routineTitle
+            ? `\n[Previously proposed routine: ${m.routineTitle} -> ${m.subtasks.join(", ")}]`
+            : "";
+        return `${prefix}: ${m.text}${rNote}`;
+      })
+      .join("\n\n");
+
+    const promptInput = `Current Walk Machine routines: ${JSON.stringify(currentRoutines)}
+User profile note: ${JSON.stringify(body.profile || {})}
+
+Conversation so far:
+${transcript}
+
+Respond to the latest User message as Coach in valid JSON matching the schema.`;
+
+    const interactionOpts = {
+      model: "gemini-4-hydrogen",
+      input: promptInput,
+      system_instruction: systemInstruction,
+      store: false,
+      generation_config: { thinking_level: "low" },
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          properties: {
+            reply: { type: "string" },
+            askToApply: { type: "boolean" },
+            replaceSuggestedTitle: { type: "string" },
+            routine: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                freq: { type: "string" },
+                diff: { type: "string" },
+                attr: { type: "string" },
+                duration: { type: "string" },
+                unit: { type: "string" },
+                xp: { type: "integer" },
+                subtasks: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      sets: { type: "string" },
+                    },
+                    required: ["name", "sets"],
+                  },
+                },
+              },
+              required: ["title", "subtasks"],
+            },
+          },
+          required: ["reply", "askToApply", "routine"],
+        },
+      },
+    };
+
+    let interaction = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        interaction = await ai.interactions.create(interactionOpts);
+        break;
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || "");
+        if (/403|400|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) break;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
+      }
+    }
+
+    if (!interaction) {
+      const msg = String(lastErr?.message || "Gemini request failed");
+      const status = /429|RESOURCE_EXHAUSTED/i.test(msg)
+        ? 429
+        : /403|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)
+          ? 403
+          : 502;
+      return res.status(status).json({ error: msg, code: "GEMINI_UPSTREAM_ERROR" });
+    }
+
+    const parsed = extractJsonObject(interaction.output_text);
+    if (!parsed || typeof parsed.reply !== "string") {
+      return res.json({
+        ok: true,
+        model: "gemini-4-hydrogen",
+        data: {
+          reply: String(interaction.output_text || "").trim() || "Could you clarify what routine style you'd like?",
+          askToApply: false,
+          replaceSuggestedTitle: "",
+          routine: null,
+        },
+      });
+    }
+
+    const validFreq = new Set(["Daily", "3x/week", "4x/week", "5x/week", "Weekly"]);
+    const validDiff = new Set(["Easy", "Medium", "Hard"]);
+    const validAttr = new Set(["STR", "WIS", "FOC", "CON", "DIS"]);
+    const rawR = parsed.routine || {};
+    const rTitle = String(rawR.title || "").trim().slice(0, 80);
+    const rSub = (Array.isArray(rawR.subtasks) ? rawR.subtasks : [])
+      .map((s) => ({
+        name: String(s?.name || "").trim().slice(0, 70),
+        sets: String(s?.sets || "1×").trim().slice(0, 32) || "1×",
+      }))
+      .filter((s) => s.name)
+      .slice(0, 12);
+
+    const routine =
+      rTitle && rSub.length
+        ? {
+            title: rTitle,
+            freq: validFreq.has(rawR.freq) ? rawR.freq : "Daily",
+            diff: validDiff.has(rawR.diff) ? rawR.diff : "Medium",
+            attr: validAttr.has(rawR.attr) ? rawR.attr : "CON",
+            duration: String(rawR.duration || "30 min").trim().slice(0, 24) || "30 min",
+            unit: String(rawR.unit || "steps").trim().slice(0, 20) || "steps",
+            xp: Math.max(40, Math.min(250, Math.round(+rawR.xp || 110))),
+            subtasks: rSub,
+          }
+        : null;
+
+    return res.json({
+      ok: true,
+      model: "gemini-4-hydrogen",
+      data: {
+        reply: parsed.reply.trim(),
+        askToApply: Boolean(parsed.askToApply && routine),
+        replaceSuggestedTitle: String(parsed.replaceSuggestedTitle || "").trim().slice(0, 80),
+        routine,
+      },
+    });
+  } catch (error) {
+    console.error("Routine chat Gemini error:", error);
+    return res.status(500).json({
+      error: error?.message || "Unexpected server error",
+      code: "ROUTINE_CHAT_ERROR",
+    });
+  }
+});
+
 app.use(
   express.static(rootDir, {
     dotfiles: "ignore",
