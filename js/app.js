@@ -135,12 +135,14 @@
         driveTokenClient = null,
         driveSilentTried = false,
         driveLinked = false,
+        driveEmail = "",
         pendingDriveAction = null,
         cloudCleanMsg = "",
         cloudCleanBusy = false;
       try {
         driveLastSync = localStorage.getItem(KEY + "_gdrive_sync") || "";
         driveLinked = localStorage.getItem(KEY + "_gdrive_linked") === "1";
+        driveEmail = localStorage.getItem(KEY + "_gdrive_email") || "";
       } catch {}
       const ensureHomePreferences = () => {
         S.prof = { ...D.prof, ...(S.prof || {}) };
@@ -454,16 +456,16 @@
           </div>
         </button>`,
         driveCardHtml = (compact = false) => {
-          const signedIn = !!(driveUser || driveLinked);
+          const signedIn = !!(driveUser || driveLinked || driveEmail);
           const hasToken = !!driveAccessToken;
           const autoOn = S.driveAutoSync !== false;
-          const emailLabel = driveUser?.email || "Google user";
+          const emailLabel = driveEmail || driveUser?.email || "Google user";
           const status =
             driveMsg ||
-            (hasToken && driveUser
+            (hasToken
               ? `Connected as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
               : signedIn
-                ? `Signed in as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}. Tap Sync All Now to refresh Drive access.`
+                ? `Signed in as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}. Tap Reconnect & Sync to refresh Drive access.`
                 : `Free cloud sync into your Google Drive folder "Wonderland data" (15 GB free, no 1 MB limit).${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
           if (!signedIn) {
             return `<div class="gdrive-card">
@@ -473,7 +475,7 @@
             </div>`;
           }
           return `<div class="gdrive-card">
-            <div class="gdrive-head"><b>☁️ Google Drive · Wonderland data${autoOn ? " · Auto" : ""}</b><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></div>
+            <div class="gdrive-head"><b>☁️ Google Drive · Wonderland data${autoOn ? " · Auto" : ""}</b><span style="display:flex;gap:6px"><button type="button" class="s" onclick="A.driveSwitchAccount()" ${driveBusy ? "disabled" : ""}>Switch</button><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></span></div>
             <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
             <div class="gdrive-acts">
               <button type="button" class="g-btn sm pri" onclick="A.driveSyncAll()" ${driveBusy ? "disabled" : ""}>${hasToken ? "↻ Sync All Now" : "↻ Reconnect & Sync"}</button>
@@ -519,21 +521,44 @@
             s.onerror = () => resolve(false);
             document.head.appendChild(s);
           }),
-        requestDriveToken = async (interactive = false) => {
-          if (driveAccessToken) return driveAccessToken;
+        setDriveEmail = (email) => {
+          driveEmail = String(email || "").trim();
+          try {
+            if (driveEmail) localStorage.setItem(KEY + "_gdrive_email", driveEmail);
+            else localStorage.removeItem(KEY + "_gdrive_email");
+          } catch {}
+        },
+        fetchDriveAccountEmail = async (token) => {
+          try {
+            const res = await fetch(
+              "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+              { headers: { Authorization: `Bearer ${token}` } },
+            );
+            if (!res.ok) return "";
+            const data = await res.json();
+            return String(data?.user?.emailAddress || "").trim();
+          } catch {
+            return "";
+          }
+        },
+        requestDriveToken = async (opts = {}) => {
+          const interactive = !!opts.interactive;
+          const forceChooser = !!opts.forceChooser;
+          const hint = opts.hint !== undefined ? opts.hint : driveEmail;
+          if (driveAccessToken && !forceChooser) return { token: driveAccessToken, reason: "cached" };
           const cfg = await resolveDriveConfig();
-          if (!cfg?.oAuthClientId) return null;
+          if (!cfg?.oAuthClientId) return { token: null, reason: "unavailable" };
           const ok = await loadGisScript();
-          if (!ok || !window.google?.accounts?.oauth2) return null;
+          if (!ok || !window.google?.accounts?.oauth2) return { token: null, reason: "unavailable" };
           return new Promise((resolve) => {
             let settled = false;
-            const finish = (tok) => {
+            const finish = (token, reason) => {
               if (!settled) {
                 settled = true;
-                resolve(tok || null);
+                resolve({ token: token || null, reason });
               }
             };
-            const timer = setTimeout(() => finish(null), interactive ? 60000 : 8000);
+            const timer = setTimeout(() => finish(null, "timeout"), interactive ? 60000 : 6000);
             try {
               driveTokenClient = window.google.accounts.oauth2.initTokenClient({
                 client_id: cfg.oAuthClientId,
@@ -542,44 +567,61 @@
                   clearTimeout(timer);
                   if (resp?.access_token) {
                     driveAccessToken = resp.access_token;
-                    finish(driveAccessToken);
+                    finish(driveAccessToken, "ok");
                   } else {
-                    finish(null);
+                    finish(null, resp?.error || "denied");
                   }
                 },
-                error_callback: () => {
+                error_callback: (err) => {
                   clearTimeout(timer);
-                  finish(null);
+                  finish(null, err?.type || "cancelled");
                 },
               });
-              const reqOpts = { prompt: interactive ? "" : "none" };
-              if (driveUser?.email) reqOpts.login_hint = driveUser.email;
+              const reqOpts = {
+                prompt: forceChooser ? "select_account" : interactive ? "select_account" : "none",
+              };
+              if (hint) reqOpts.login_hint = hint;
               driveTokenClient.requestAccessToken(reqOpts);
             } catch {
               clearTimeout(timer);
-              finish(null);
+              finish(null, "unavailable");
             }
           });
         },
-        ensureDriveAccess = async (interactive = true) => {
-          if (driveAccessToken) return true;
-          const tok = await requestDriveToken(false);
-          if (tok) return true;
+        ensureDriveAccess = async (interactive = true, forceChooser = false) => {
+          if (driveAccessToken && !forceChooser) return true;
           if (!interactive) return false;
-          if (driveUser?.email) {
-            const tokHint = await requestDriveToken(true);
-            if (tokHint) return true;
+          // Prefer Google Identity Services with explicit account chooser so Chrome's default
+          // profile / Firebase account never traps Google Drive on the wrong email.
+          const gisRes = await requestDriveToken({
+            interactive: true,
+            forceChooser: true,
+            hint: forceChooser ? "" : driveEmail,
+          });
+          if (gisRes?.token) {
+            const actualEmail = await fetchDriveAccountEmail(gisRes.token);
+            if (actualEmail) setDriveEmail(actualEmail);
+            driveLinked = true;
+            try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+            return true;
           }
+          if (gisRes?.reason && gisRes.reason !== "unavailable") {
+            return false;
+          }
+          // Fallback to isolated Firebase Auth secondary app ("wonderland-drive") with select_account.
           const da = await initDriveAuth();
           if (!da) return false;
           const provider = new da.a.GoogleAuthProvider();
           DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
-          if (driveUser?.email) provider.setCustomParameters({ login_hint: driveUser.email });
+          const params = { prompt: "select_account" };
+          if (!forceChooser && driveEmail) params.login_hint = driveEmail;
+          provider.setCustomParameters(params);
           const result = await da.a.signInWithPopup(da.auth, provider);
           const cred = da.a.GoogleAuthProvider.credentialFromResult(result);
           if (!cred?.accessToken) return false;
           driveAccessToken = cred.accessToken;
           driveUser = result.user;
+          if (result.user?.email) setDriveEmail(result.user.email);
           driveLinked = true;
           try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
           return true;
@@ -590,16 +632,12 @@
           if (!cfg || !cfg.apiKey) return null;
           const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
           const [a, p] = await Promise.all(["app", "auth"].map((m) => import(u + m + ".js")));
-          let appInst;
-          if (FB.projectId && FB.projectId === cfg.projectId) {
-            const apps = a.getApps();
-            appInst = apps.find((x) => x.name === "[DEFAULT]") || a.initializeApp(cfg);
-          } else {
-            const apps = a.getApps();
-            appInst =
-              apps.find((x) => x.name === "wonderland-drive") ||
-              a.initializeApp(cfg, "wonderland-drive");
-          }
+          // Always isolate Google Drive in its own named Firebase app so it never collides
+          // with the user's Firebase email/password account or Chrome profile session.
+          const apps = a.getApps();
+          const appInst =
+            apps.find((x) => x.name === "wonderland-drive") ||
+            a.initializeApp(cfg, "wonderland-drive");
           const auth = p.getAuth(appInst);
           try {
             if (p.setPersistence && p.browserLocalPersistence) {
@@ -607,36 +645,25 @@
             }
           } catch {}
           driveAuthObj = { a: p, auth };
-          p.onAuthStateChanged(auth, async (uObj) => {
+          p.onAuthStateChanged(auth, (uObj) => {
             if (!uObj) {
-              driveAccessToken = null;
-              driveUser = null;
+              if (!driveAccessToken) driveUser = null;
               if (curF === vVisionBoard || curF === vSet) R();
             } else {
               driveUser = uObj;
+              if (!driveEmail && uObj.email) setDriveEmail(uObj.email);
               driveLinked = true;
               try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+              // Do NOT fire automatic prompt=none requests on startup — in Chrome profiles
+              // where another email is default, that triggers an "access blocked" reload loop.
               if (curF === vVisionBoard || curF === vSet) R();
-              if (!driveAccessToken && !driveSigningIn && !driveSilentTried) {
-                driveSilentTried = true;
-                const tok = await requestDriveToken(false);
-                if (tok) {
-                  setDriveMsg(`Connected as ${driveUser.email || "Google user"} · Folder: "Wonderland data"`);
-                  if (S.driveAutoSync !== false) {
-                    await A.driveSyncAll({ silentFirstCheck: true });
-                  } else if (curF === vVisionBoard || curF === vSet) {
-                    R();
-                  }
-                }
-              }
             }
           });
           return driveAuthObj;
         },
         driveFetch = async (url, opts = {}) => {
           if (!driveAccessToken) {
-            const ok = await requestDriveToken(false);
-            if (!ok) throw new Error("Drive access expired — tap Reconnect & Sync.");
+            throw new Error("Drive access expired — tap Reconnect & Sync.");
           }
           const headers = { ...(opts.headers || {}), Authorization: `Bearer ${driveAccessToken}` };
           const res = await fetch(url, { ...opts, headers });
@@ -6412,30 +6439,31 @@
           }
           R();
         },
-        driveConnect: async () => {
+        driveSwitchAccount: () => A.driveConnect(true),
+        driveConnect: async (forceChooser = true) => {
           if (driveBusy) return;
           driveBusy = true;
           driveSigningIn = true;
-          setDriveMsg("Connecting Google Drive…");
+          setDriveMsg("Choose the Google account to use for Drive…");
           R();
           try {
-            const da = await initDriveAuth();
-            if (!da) {
+            const cfg = await resolveDriveConfig();
+            if (!cfg?.apiKey) {
               throw new Error(
-                "Could not load Google Drive configuration from server. Please refresh the page and try again.",
+                "Could not load Google Drive configuration. Please refresh the page and try again.",
               );
             }
-            const provider = new da.a.GoogleAuthProvider();
-            DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
-            provider.setCustomParameters({ prompt: "select_account" });
-            const result = await da.a.signInWithPopup(da.auth, provider);
-            const cred = da.a.GoogleAuthProvider.credentialFromResult(result);
-            if (!cred?.accessToken) throw new Error("No Google Drive access token received.");
-            driveAccessToken = cred.accessToken;
-            driveUser = result.user;
-            driveLinked = true;
-            try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
-            setDriveMsg(`Connected as ${driveUser.email || "Google user"} · Folder: "Wonderland data"`);
+            if (forceChooser) {
+              driveAccessToken = null;
+            }
+            const ok = await ensureDriveAccess(true, forceChooser);
+            if (!ok) {
+              setDriveMsg("Sign-in cancelled or access was not granted.");
+              return;
+            }
+            setDriveMsg(
+              `Connected as ${driveEmail || driveUser?.email || "Google user"} · Folder: "Wonderland data"`,
+            );
             driveBusy = false;
             driveSigningIn = false;
             R();
@@ -6465,6 +6493,7 @@
           driveUser = null;
           driveLinked = false;
           driveSilentTried = false;
+          setDriveEmail("");
           try { localStorage.removeItem(KEY + "_gdrive_linked"); } catch {}
           try {
             if (oldToken && window.google?.accounts?.oauth2?.revoke) {
