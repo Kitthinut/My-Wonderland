@@ -591,24 +591,9 @@
         ensureDriveAccess = async (interactive = true, forceChooser = false) => {
           if (driveAccessToken && !forceChooser) return true;
           if (!interactive) return false;
-          // Prefer Google Identity Services with explicit account chooser so Chrome's default
-          // profile / Firebase account never traps Google Drive on the wrong email.
-          const gisRes = await requestDriveToken({
-            interactive: true,
-            forceChooser: true,
-            hint: forceChooser ? "" : driveEmail,
-          });
-          if (gisRes?.token) {
-            const actualEmail = await fetchDriveAccountEmail(gisRes.token);
-            if (actualEmail) setDriveEmail(actualEmail);
-            driveLinked = true;
-            try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
-            return true;
-          }
-          if (gisRes?.reason && gisRes.reason !== "unavailable") {
-            return false;
-          }
-          // Fallback to isolated Firebase Auth secondary app ("wonderland-drive") with select_account.
+          // Use the isolated Firebase Auth secondary app ("wonderland-drive") with prompt=select_account.
+          // It routes OAuth through firebaseapp.com (avoiding GIS origin_mismatch on GitHub Pages / preview origins)
+          // while staying completely separate from the user's Firebase email/password account and Chrome profile.
           const da = await initDriveAuth();
           if (!da) return false;
           const provider = new da.a.GoogleAuthProvider();
