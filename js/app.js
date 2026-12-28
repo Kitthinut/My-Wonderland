@@ -124,6 +124,7 @@
         driveSigningIn = false,
         driveMsg = "",
         driveLastSync = "",
+        lastLocalSaveLabel = "",
         drivePushTimer = null,
         driveVisionTimer = null,
         driveSyncInFlight = false,
@@ -1392,11 +1393,31 @@
           done: false,
         };
       };
+      const syncPillHtml = () => {
+        const connected = !!driveAccessToken;
+        const linked = !!(driveUser || driveLinked || driveEmail);
+        const localTxt = lastLocalSaveLabel ? `Saved ${lastLocalSaveLabel}` : "Local ready";
+        const driveTxt = connected
+          ? driveLastSync
+            ? `Drive ${driveLastSync}`
+            : "Drive connected"
+          : linked
+            ? "Drive reconnect"
+            : "Local only";
+        return `<button type="button" class="ot-sync-pill${connected ? " is-connected" : ""}" onclick="A.open('set')" title="Open sync &amp; storage settings"><span class="ot-sync-dot"></span><span>${esc(localTxt)} · ${esc(driveTxt)}</span></button>`;
+      };
       const renderOneThingBar = () => {
         const slot = $("#one-thing-slot");
         if (!slot) return;
         const item = resolveOneThing(),
-          cands = oneThingCandidates();
+          cands = oneThingCandidates(),
+          en = S.energy ?? 80,
+          enHint =
+            en < 45
+              ? "Low energy — favoring lighter wins while keeping urgent deadlines."
+              : en < 75
+                ? "Steady energy — balanced priority pick."
+                : "High energy — ready for your highest-impact task.";
         slot.innerHTML = `<div class="ot-card${item?.done ? " is-done" : ""}">
           <div class="ot-main">
             <div class="ot-kicker">Today's one thing${item ? ` · ${esc(item.kind)}` : ""}</div>
@@ -1410,12 +1431,20 @@
                   ? `<button type="button" class="ot-done-btn is-done" onclick="A.otNext()">✓ Pick next</button>`
                   : ""
             }
-            <button type="button" class="ot-sec-btn" onclick="A.otToggleEdit()" aria-label="Change today's one thing">${otEditOpen ? "Close" : "Swap / Pick"}</button>
+            <button type="button" class="ot-sec-btn" onclick="A.otToggleEdit()" aria-label="Suggest or change today's one thing">${otEditOpen ? "Close" : "✨ Suggest"}</button>
           </div>
+        </div>
+        <div class="ot-meta-row">
+          <span>🔋 Energy ${en}%</span>
+          ${syncPillHtml()}
         </div>
         ${
           otEditOpen
             ? `<div class="ot-edit-panel">
+              ${energySliderHtml("ot-energy-lbl", true)}
+              <div class="ot-edit-row">
+                <button type="button" class="g-btn pri sm" style="width:100%" onclick="A.otPickEnergy()">✨ Pick top task for my energy</button>
+              </div>
               <div class="ot-edit-row">
                 <input id="ot-custom-in" placeholder="Type today's one thing…" value="${esc(ensureOneThing().customText || "")}" onkeydown="event.key==='Enter'&&A.otSetCustom()">
                 <button type="button" class="g-btn pri sm" onclick="A.otSetCustom()">Set</button>
@@ -1567,7 +1596,7 @@
           S.weeklyRecapSeenWeek = curWeek;
           persistLocal();
         }
-        renderGuide();
+        renderOneThingBar();
       };
       const checkReminder = () => {
         const reminder = S.reminder,
@@ -1601,6 +1630,8 @@
       const persistLocal = (data = S) => {
         try {
           localStorage[KEY] = JSON.stringify(data);
+          const now = new Date();
+          lastLocalSaveLabel = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
           return true;
         } catch (e) {
           console.error("Local save failed:", e);
@@ -1620,7 +1651,6 @@
         if (!persistLocal()) return;
         badge();
         renderOneThingBar();
-        renderGuide();
         clearTimeout(tm);
         if (touch) {
           scheduleDrivePush(3500);
@@ -2026,7 +2056,7 @@
                 `<div class="g-tile" style="cursor:pointer" role="button" tabindex="0" onclick="A.stat('${a.k}')" onkeydown="event.key=='Enter'&&A.stat('${a.k}')"><b style="color:${a.color}">${a.v}</b><small>${a.icon} ${a.short}</small></div>`,
             )
             .join("")}</div>
-          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Move me quests ${s.questsDone} · Focus ${s.focus} · Active days ${s.activeDays}</small><div class="row" style="margin-top:8px"><button type="button" class="g-btn sm" onclick="A.openWeeklyRecap()">📅 View weekly recap</button></div></div>`);
+          <div class="card"><b>${s.clsName}</b><div class="g-sub">${s.clsTag}</div><small>Tasks ${s.tasks} · Move me quests ${s.questsDone} · Focus ${s.focus} · Active days ${s.activeDays}</small><div class="row" style="margin-top:8px;flex-wrap:wrap"><button type="button" class="g-btn sm" onclick="A.openWeeklyRecap()">📅 View weekly recap</button><button type="button" class="g-btn sm" onclick="A.open('walk')">🏃 Move me</button><button type="button" class="g-btn sm" onclick="A.open('gymtv')">🏋️ Workout Insights</button></div></div>`);
       };
       window.WLSTAT = { calc: calcStats, guide: vStatGuide, all: vStats, meta: ST_META, base: ST_BASE, cap: ST_CAP };
       // ---------- calendar
@@ -2182,28 +2212,213 @@
             .join("") || '<small class="g-sub">No cycles yet — pick a start date and tap Start.</small>'}
         </div>`;
       };
+      let slotSelDate = "",
+        slotSelHours = new Set(),
+        lastEnergyMoveMsg = "";
+      const ensurePlanDay = (d = cd || td()) => {
+        const P = (S.plan[d] = S.plan[d] || {});
+        if (!P.s || typeof P.s !== "object") P.s = {};
+        if (!P.work || typeof P.work !== "object") P.work = {};
+        return P;
+      };
+      const slotLabelFor = (d, h) => {
+        const P = S.plan[d] || {};
+        if (P.s && P.s[h] !== undefined) return P.s[h];
+        const hit = (S.calRep || []).find((r) => +r.h === +h && repMatch(r, d));
+        return hit ? hit.t : "";
+      };
+      const isWorkSlot = (d, h) => !!(S.plan[d]?.work && S.plan[d].work[h]);
+      const parseHourOf = (hhmm) => {
+        if (!hhmm || typeof hhmm !== "string") return -1;
+        const m = /^(\d{1,2}):(\d{2})/.exec(hhmm.trim());
+        if (!m) return -1;
+        const hr = +m[1];
+        return hr >= 0 && hr <= 23 ? hr : -1;
+      };
+      const parseMinsOf = (hhmm) => {
+        if (!hhmm || typeof hhmm !== "string") return -1;
+        const m = /^(\d{1,2}):(\d{2})/.exec(hhmm.trim());
+        if (!m) return -1;
+        const hr = +m[1],
+          mn = +m[2];
+        if (hr === 24 && mn === 0) return 1440;
+        if (hr < 0 || hr > 23 || mn < 0 || mn > 59) return -1;
+        return hr * 60 + mn;
+      };
+      const addOneHourHHMM = (hhmm) => {
+        const mins = parseMinsOf(hhmm);
+        if (mins < 0) return "";
+        const next = Math.min(23 * 60 + 59, mins + 60);
+        return `${pad(Math.floor(next / 60))}:${pad(next % 60)}`;
+      };
+      const tasksAtHour = (d, h) => {
+        const slotStart = h * 60;
+        const slotEnd = (h + 1) * 60;
+        const active = (S.tasks || []).filter((t) => {
+          if ((t.pl || "") !== d) return false;
+          const sm = parseMinsOf(t.tstart);
+          if (sm < 0) return false;
+          const emRaw = parseMinsOf(t.tend);
+          const em = emRaw > sm ? emRaw : Math.min(1440, sm + 60);
+          return sm < slotEnd && em > slotStart;
+        });
+        const done = (S.doneTasks || [])
+          .filter((x) => {
+            const t = x.task;
+            if (!t || x.completedDate !== d) return false;
+            const sm = parseMinsOf(t.tstart);
+            if (sm < 0) return false;
+            const emRaw = parseMinsOf(t.tend);
+            const em = emRaw > sm ? emRaw : Math.min(1440, sm + 60);
+            return sm < slotEnd && em > slotStart;
+          })
+          .map((x) => x.task);
+        return { active, done };
+      };
+      const formatSlotList = (hours) => {
+        const arr = [...hours].sort((a, b) => a - b);
+        if (!arr.length) return "";
+        const ranges = [];
+        let start = arr[0],
+          prev = arr[0];
+        for (let i = 1; i < arr.length; i++) {
+          if (arr[i] === prev + 1) prev = arr[i];
+          else {
+            ranges.push(`${pad(start)}:00–${pad(prev + 1)}:00`);
+            start = prev = arr[i];
+          }
+        }
+        ranges.push(`${pad(start)}:00–${pad(prev + 1)}:00`);
+        return ranges.join(", ");
+      };
+      const hhLabel = (h) => `${pad(h)}:00`;
+      const energyHintFor = (en) =>
+        en < 45
+          ? "Low energy — moving lighter wins first while keeping urgent deadlines."
+          : en < 75
+            ? "Steady energy — balanced priority order in your work slots."
+            : "Full energy — putting highest-impact tasks in your best work slots.";
+      const energySliderHtml = (lblId = "energy-val-lbl", showAutoBtn = true) => {
+        const en = typeof S.energy === "number" ? S.energy : 80;
+        const modeTag = en < 45 ? "Low" : en < 75 ? "Steady" : "High";
+        return `<div class="wl-energy-ctl">
+          <div class="wl-energy-head">
+            <span>🔋 Energy Mode · <b>${modeTag}</b></span>
+            <b id="${lblId}" class="wl-energy-pct">${en}%</b>
+          </div>
+          <input class="wl-energy-range" type="range" min="0" max="100" step="1" value="${en}"
+            aria-label="Energy Mode slider"
+            oninput="A.previewEnergy(this.value)"
+            onchange="A.setEnergy(this.value, true)">
+          <div class="wl-energy-scale"><span>Low 0%</span><span>Steady 50%</span><span>Full 100%</span></div>
+          <div class="wl-energy-foot">
+            <small>${esc(lastEnergyMoveMsg || energyHintFor(en))}</small>
+            ${showAutoBtn ? `<button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">↻ Fit tasks</button>` : ""}
+          </div>
+        </div>`;
+      };
+      const autoSlotTasksForDate = (targetDate = cd || td(), showAlert = false) => {
+        const d = targetDate || td();
+        const P = ensurePlanDay(d);
+        const workHours = HRS.filter((h) => !!P.work[h]);
+        const usingWorkBlocks = workHours.length > 0;
+        const candidateHours = usingWorkBlocks
+          ? workHours
+          : HRS.filter((h) => h >= 9 && h <= 17 && !slotLabelFor(d, h));
+        // Clear existing task times on candidate slots ONLY for tasks currently placed in them so re-ordering stays clean
+        const poolSet = new Set(candidateHours);
+        const tasksToPlace = [...(S.tasks || [])]
+          .filter((t) => {
+            const plannedToday = t.pl === d;
+            const dueSoon = t.dl && t.dl <= d;
+            const unscheduled = !t.pl || !t.tstart;
+            return plannedToday || dueSoon || unscheduled;
+          })
+          .sort((a, b) => sc(b) - sc(a));
+        // Clear times on tasks previously inside candidate slots so energy re-ordering swaps them smoothly
+        tasksToPlace.forEach((t) => {
+          if (t.pl === d) {
+            const sh = parseHourOf(t.tstart);
+            if (sh >= 0 && poolSet.has(sh)) {
+              delete t.tstart;
+              delete t.tend;
+            }
+          }
+        });
+        let placed = 0;
+        let idx = 0;
+        for (const task of tasksToPlace) {
+          // Respect already-scheduled tasks sitting outside the pool
+          if (task.pl === d && parseHourOf(task.tstart) >= 0) continue;
+          if (idx >= candidateHours.length) break;
+          const h = candidateHours[idx++];
+          task.pl = d;
+          task.tstart = `${pad(h)}:00`;
+          task.tend = `${pad(Math.min(24, h + 1))}:00`;
+          placed++;
+        }
+        const en = typeof S.energy === "number" ? S.energy : 80;
+        lastEnergyMoveMsg = placed
+          ? `Moved ${placed} task${placed === 1 ? "" : "s"} into ${usingWorkBlocks ? "your Work Sessions" : "free daytime slots"} for ${en}% energy.`
+          : candidateHours.length
+            ? "No active tasks waiting to fill open slots."
+            : "No free work slots left today — mark Work Session hours first.";
+        if (showAlert) alert(lastEnergyMoveMsg);
+        return { placed, usingWorkBlocks, totalSlots: candidateHours.length };
+      };
+      const renderSlotActionBar = (d) => {
+        if (slotSelDate !== d || !slotSelHours.size) return "";
+        const sorted = [...slotSelHours].sort((a, b) => a - b);
+        const allWork = sorted.every((h) => isWorkSlot(d, h));
+        const taskOpts = (S.tasks || [])
+          .slice()
+          .sort((a, b) => sc(b) - sc(a))
+          .map((t) => `<option value="${esc(t.id)}">${QT[qd(t)]} ${esc(t.n)} (${t.im}/${t.ef})</option>`)
+          .join("");
+        return `<div class="dp-action-bar" role="region" aria-label="Selected time slots">
+          <div class="dp-ab-head">
+            <b>${sorted.length} slot${sorted.length === 1 ? "" : "s"} selected</b>
+            <small>${esc(formatSlotList(sorted))}</small>
+            <button type="button" class="s" onclick="A.slotSelClear()" aria-label="Cancel selection">✕</button>
+          </div>
+          <div class="dp-ab-row">
+            <button type="button" class="g-btn sm ${allWork ? "" : "gold"}" onclick="A.slotMarkWork('${d}',${allWork ? "false" : "true"})">${allWork ? "Remove Work Session" : "💼 Mark Work Session"}</button>
+            <button type="button" class="g-btn sm" onclick="A.slotClearLbl('${d}')">Clear text</button>
+          </div>
+          <div class="dp-ab-row">
+            <input id="dp-slot-lbl" placeholder="Label selected slot(s) e.g. Deep Work, Class" onkeydown="if(event.key==='Enter')A.slotApplyLbl('${d}')">
+            <button type="button" class="g-btn sm pri" onclick="A.slotApplyLbl('${d}')">Set</button>
+          </div>
+          ${
+            taskOpts
+              ? `<div class="dp-ab-row">
+                  <select id="dp-slot-task" aria-label="Pick a task to assign"><option value="">＋ Assign a task to selected slot(s)…</option>${taskOpts}</select>
+                  <button type="button" class="g-btn sm pri" onclick="A.slotAssignTask('${d}')">Assign</button>
+                </div>`
+              : `<small class="g-sub">Add a task in Tasks to assign it to these hours.</small>`
+          }
+        </div>`;
+      };
       const vCal = () => {
         const y = cm.getFullYear(),
           m = cm.getMonth(),
           f = new Date(y, m, 1).getDay(),
           n = new Date(y, m + 1, 0).getDate(),
           P = S.plan[cd] || {},
-          sch = { ...(P.s || {}) },
           has = (k) => {
             const q = S.plan[k];
             return (
               (q &&
                 (Object.values(q.s || {}).some(Boolean) ||
+                  Object.values(q.work || {}).some(Boolean) ||
                   (q.pri || []).some((x) => x.t) ||
                   q.g ||
                   (q.apt || []).some((x) => x.t) ||
                   q.n)) ||
-              (S.calRep || []).some((r) => repMatch(r, k))
+              (S.calRep || []).some((r) => repMatch(r, k)) ||
+              (S.tasks || []).some((t) => t.pl === k)
             );
           };
-        (S.calRep || []).forEach((r) => {
-          if (repMatch(r, cd) && sch[r.h] === undefined) sch[r.h] = r.t;
-        });
         const pst = pStats();
         let g = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
@@ -2213,9 +2428,11 @@
           g += `<b class="${k == cd ? "on" : ""}${isToday ? " today" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
         }
         const tk = S.tasks.filter((t) => t.pl == cd);
-        const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button><button class="${calTab === "vision" ? "on" : ""}" onclick="A.calTab('vision')">✨ Vision board</button></div>`;
+        const workCnt = HRS.filter((h) => isWorkSlot(cd, h)).length;
+        const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button><button class="${calTab === "vision" ? "on" : ""}" onclick="A.calTab('vision')">✨ Vision</button><button class="${calTab === "manifest" ? "on" : ""}" onclick="A.calTab('manifest')">🌟 Manifest</button></div>`;
         if (calTab === "period") return tabs + vPeriod();
         if (calTab === "vision") return tabs + vVisionBoard();
+        if (calTab === "manifest") return tabs + vManifestation();
         return (
           `${tabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
             .split("")
@@ -2228,12 +2445,19 @@
                 `<i class="${new Date(cd + "T12:00:00").getDay() == i ? "on" : ""}">${x}</i>`,
             )
             .join("")}</span></div>` +
-          (tk.length
-            ? `<small>Planned tasks: ${tk.map((t) => esc(t.n)).join(", ")} (set times in Tasks → Timeline)</small>`
-            : "<small class=\"g-sub\">Tip: set Plan date + Start/End in Tasks → Timeline (Daily/Weekly/Monthly).</small>") +
-          `<div class=pln><div><h5>Today's schedule</h5><table class=sch>${HRS.map((h) => {
+          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work slot${workCnt === 1 ? "" : "s"} · <b>${tk.length}</b> planned task${tk.length === 1 ? "" : "s"}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${cd}')">🕒 Hour Timeline</button></div></div>` +
+          renderSlotActionBar(cd) +
+          `<div class=pln><div><h5>Today's schedule <small style="font-weight:500">(tap hours to select 1 or more)</small></h5><table class=sch>${HRS.map((h) => {
             const rp = repFor(h)?.rep || "none";
-            return `<tr><td>${hrl(h)}</td><td><input value="${esc(sch[h])}" oninput="A.ps(${h},this.value)" aria-label="${hrl(h)}"><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></td></tr>`;
+            const lbl = slotLabelFor(cd, h);
+            const isW = isWorkSlot(cd, h);
+            const isSel = slotSelDate === cd && slotSelHours.has(h);
+            const { active: hrTasks, done: hrDone } = tasksAtHour(cd, h);
+            const taskTags = [
+              ...hrTasks.map((t) => `<button type="button" class="dp-task-pill" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(t.n)}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`),
+              ...hrDone.map((t) => `<span class="dp-task-pill is-done">✓ ${esc(t.n)}</span>`),
+            ].join("");
+            return `<tr class="${isSel ? "dp-row-sel" : ""}${isW ? " dp-row-work" : ""}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>💼</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
           }).join("")}</table></div>
 <div><h5>Top priorities</h5>${[0, 1, 2, 3].map((i) => pln("pri", i, P.pri)).join("")}<h5>Today's goal</h5><textarea rows=4 oninput="A.pset('g',this.value)">${esc(P.g)}</textarea><h5>Appointment</h5>${[0, 1, 2, 3].map((i) => pln("apt", i, P.apt)).join("")}</div></div>
 <h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
@@ -2293,8 +2517,102 @@
         return S.manifestations;
       };
       let manifestFilter = "all",
-        manifestFormOpen = false;
+        manifestCatFilter = "all",
+        manifestFormOpen = false,
+        visionFocusLabel = "";
       const expandedManifest = new Set();
+      const VISION_CAT_ALIAS = {
+        Mindset: "Personal Growth",
+        Abundance: "Finances",
+        Love: "Relationship",
+        Lifestyle: "Habits",
+      };
+      const VISION_CAT_STYLE = [
+        { k: "Health", e: "💧", c: "#5a9b76" },
+        { k: "Social", e: "🫶", c: "#c9647f" },
+        { k: "Travel", e: "✈️", c: "#4b8bb3" },
+        { k: "Personal Growth", e: "🌿", c: "#7d7bb5" },
+        { k: "Studies", e: "📚", c: "#6b7fd1" },
+        { k: "Finances", e: "✨", c: "#c99a3f" },
+        { k: "Career", e: "💼", c: "#8f6fe0" },
+        { k: "Habits", e: "🏡", c: "#4e9a8a" },
+        { k: "Relationship", e: "💝", c: "#d46a88" },
+        { k: "Discipline", e: "🔥", c: "#c46b4b" },
+      ];
+      const visionActiveSlots = () => {
+        const period = visionBoardMode === "monthly" ? visionMonth : visionYear;
+        return ensureVisionPics(visionBoardMode, period);
+      };
+      const normManifestCat = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s) return visionActiveSlots()[0]?.label || VISION_LABELS[0];
+        const slots = visionActiveSlots();
+        const exact = slots.find((p) => p.label.toLowerCase() === s.toLowerCase());
+        if (exact) return exact.label;
+        const alias = VISION_CAT_ALIAS[s];
+        if (alias) {
+          const hit = slots.find((p) => p.label.toLowerCase() === alias.toLowerCase());
+          if (hit) return hit.label;
+          return alias;
+        }
+        return s;
+      };
+      const visionCatStyle = (cat) => {
+        const norm = normManifestCat(cat);
+        const byName = VISION_CAT_STYLE.find((p) => p.k.toLowerCase() === norm.toLowerCase());
+        if (byName) return { k: norm, e: byName.e, c: byName.c };
+        const idx = visionActiveSlots().findIndex((p) => p.label.toLowerCase() === norm.toLowerCase());
+        const fallback = VISION_CAT_STYLE[(idx >= 0 ? idx : norm.length) % VISION_CAT_STYLE.length];
+        return { k: norm, e: fallback.e, c: fallback.c };
+      };
+      const visionCategories = () => {
+        const seen = new Set();
+        const out = [];
+        visionActiveSlots().forEach((slot) => {
+          const label = String(slot.label || "").trim();
+          const key = label.toLowerCase();
+          if (label && !seen.has(key)) {
+            seen.add(key);
+            out.push({ ...visionCatStyle(label), slot });
+          }
+        });
+        ensureManifestations().forEach((m) => {
+          const label = normManifestCat(m.cat);
+          const key = label.toLowerCase();
+          if (label && !seen.has(key)) {
+            seen.add(key);
+            out.push({ ...visionCatStyle(label), slot: null });
+          }
+        });
+        return out;
+      };
+      const findVisionSlotForCat = (cat) => {
+        const norm = normManifestCat(cat).toLowerCase();
+        return visionActiveSlots().find((p) => p.label.toLowerCase() === norm) || null;
+      };
+      window.WLV = {
+        cats: () => visionCategories(),
+        normCat: (c) => normManifestCat(c),
+        style: (c) => visionCatStyle(c),
+        list: () => ensureManifestations(),
+        listForCats: (selected = []) => {
+          const keys = new Set(
+            (Array.isArray(selected) ? selected : [])
+              .map((c) => normManifestCat(c).toLowerCase())
+              .filter(Boolean),
+          );
+          if (!keys.size) return [];
+          return ensureManifestations().filter(
+            (m) => m.status !== "manifested" && keys.has(normManifestCat(m.cat).toLowerCase()),
+          );
+        },
+        openCat: (cat) => {
+          manifestCatFilter = cat ? normManifestCat(cat) : "all";
+          manifestFilter = "all";
+          calTab = "manifest";
+          A.open("cal");
+        },
+      };
       // ---------- habits
       let hx = null,
         habitTab = "habits",
@@ -2323,14 +2641,20 @@
             .map((pic, i) => {
               const renderSrc = getVisionRenderSrc(pic);
               const hasPic = !!(renderSrc || pic.hdId);
+              const linkedCount = ensureManifestations().filter(
+                (m) => normManifestCat(m.cat).toLowerCase() === String(pic.label || "").toLowerCase(),
+              ).length;
+              const isFocus =
+                visionFocusLabel &&
+                visionFocusLabel.toLowerCase() === String(pic.label || "").toLowerCase();
               const box = hasPic
                 ? `<div class="vision-pic has-pic" role="button" tabindex="0" onclick="A.vpicOpen(${i})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.vpicOpen(${i});}" aria-label="View full ${esc(pic.label)} picture"><img${renderSrc ? ` src="${renderSrc}"` : ""}${pic.hdId ? ` data-vhd="${esc(pic.hdId)}"` : ""} alt="${esc(pic.label)} vision picture"></div>`
                 : `<label class="vision-pic" aria-label="Add picture for ${esc(pic.label)}"><span class="vision-placeholder"><b>＋</b>Add photo</span><input type="file" accept="image/*" onchange="A.vpicSlot(this,${i})" ${visionBusy ? "disabled" : ""}></label>`;
-              return `<figure class="vision-slot">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption>${hasPic ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
+              return `<figure class="vision-slot${isFocus ? " is-linked-focus" : ""}">${box}<figcaption class="vision-tape"><input class="vision-word" value="${esc(pic.label)}" onchange="A.vplabel(${i},this.value)" aria-label="Vision label ${i + 1}"></figcaption><button type="button" class="vision-mn-chip${linkedCount ? " has-items" : ""}" onclick="A.openManifestCat(${i})" title="View manifestations for ${esc(pic.label)}">${linkedCount ? `🌟 ${linkedCount} manifest` : "＋ Manifest"}</button>${hasPic ? `<button class="vision-del" onclick="A.vpicSlotDel(${i})" aria-label="Remove ${esc(pic.label)} picture">${dc === visionConfirmKey(i) ? "?" : "×"}</button>` : ""}</figure>`;
             })
             .join("");
         hydrateVisionHdIds(pictures.map((p) => p.hdId).filter(Boolean));
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Full quality · saved locally &amp; synced via Google Drive when connected</small></div><div class="vision-head-acts"><span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Categories link straight to your Manifestation tab · Google Drive backup supported</small></div><div class="vision-head-acts"><span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -2614,34 +2938,46 @@
 
           return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg>` : ""}${legend}${tableHtml}</div>`;
         };
+        const HABIT_SYNC_SRC = {
+          h_morn: "Routine",
+          h_night: "Routine",
+          h_money: "Safe Box",
+          h_study: "Focus Timer",
+          h_meals: "Fridge",
+          h_cal: "Fridge",
+          h_macro: "Fridge",
+          h_water: "Fridge",
+          h_jour: "Journal",
+        };
         const vHab = () => {
           const all = S.habits || [],
             au = all.filter(isAuto),
             mn = all.filter((h) => !isAuto(h)),
+            autoBadges = au
+              .map(
+                (h) =>
+                  `<span class="hb-sync-badge" title="Auto-checked from ${esc(HABIT_SYNC_SRC[h.id] || "App")}">${esc(h.n.replace(/^[^\s]+\s*/, ""))} · Synced from ${esc(HABIT_SYNC_SRC[h.id] || "App")}</span>`,
+              )
+              .join(" "),
             manageRows = all
               .map((h) => {
                 const c = hc(all.indexOf(h), h),
                   auto = isAuto(h),
+                  src = HABIT_SYNC_SRC[h.id] || "App",
                   o = hx == h.id;
-                return `<div class="hb-mgr-row"><span class="hb-dot" style="background:${c}"></span>${o ? `<input class="hb-mgr-in" value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Color for ${esc(h.n)}">` : `<span class="hb-mgr-name">${esc(h.n)}${auto ? " <small>(auto)</small>" : ""}</span><small class="hb-mgr-st">🔥 ${streak(h.id)}d</small>`}<button type="button" class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button type="button" class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></div>`;
+                return `<div class="hb-mgr-row"><span class="hb-dot" style="background:${c}"></span>${o ? `<input class="hb-mgr-in" value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Color for ${esc(h.n)}">` : `<span class="hb-mgr-name">${esc(h.n)}${auto ? ` <span class="hb-sync-badge">Synced from ${esc(src)}</span>` : ""}</span><small class="hb-mgr-st">🔥 ${streak(h.id)}d</small>`}<button type="button" class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button type="button" class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></div>`;
               })
               .join("");
           return (
-            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class=g-sub style="color:#ffe3ef">Tap any cell in the table to tick it. Auto habits update from your meals, water, focus, journal &amp; routines.</div></div>` +
+            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class=g-sub style="color:#ffe3ef">Tap any cell in the table to tick it. Auto habits show which module keeps them checked.</div></div>` +
             vHabitAnalytics() +
             `<div class=row style="margin:6px 0"><input id=hn placeholder="New habit"><button onclick="A.hadd()">＋ Add</button></div>` +
-            `<details class="g-more" ${hx ? "open" : ""}><summary>✎ Manage habits (${all.length}) · edit, color &amp; streaks</summary><div class="hb-mgr-list">${manageRows || "<small>No habits yet.</small>"}</div></details>` +
+            `<details class="g-more" ${hx ? "open" : ""}><summary>✎ Manage habits (${all.length}) · sources, colors &amp; streaks</summary><div class="hb-mgr-list">${manageRows || "<small>No habits yet.</small>"}</div></details>` +
+            (au.length ? `<details class="g-more" style="margin-top:6px"><summary>🔗 Auto-tracked sources (${au.length})</summary><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${autoBadges}</div></details>` : "") +
             `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default;margin-top:8px"><div class=q-title>📝 Note for today</div><textarea id=nt rows=2 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
           );
         };
-      const MN_PILLARS = [
-        { k: "Mindset", e: "🌿", c: "#7d7bb5" },
-        { k: "Abundance", e: "✨", c: "#c99a3f" },
-        { k: "Health", e: "💧", c: "#5a9b76" },
-        { k: "Career", e: "💼", c: "#8f6fe0" },
-        { k: "Love", e: "💝", c: "#c9647f" },
-        { k: "Lifestyle", e: "🏡", c: "#4b8bb3" },
-      ];
+      const MN_PILLARS = VISION_CAT_STYLE;
       const MN_TEMPLATES = {
         calm: {
           cat: "Health",
@@ -2651,7 +2987,7 @@
           affirmation: "My body feels strong, calm, and supported every day.",
         },
         abundance: {
-          cat: "Abundance",
+          cat: "Finances",
           desire: "Money and aligned opportunities flow to me steadily and easily",
           feeling: "Secure, generous, calm, and worthy of abundance",
           action: "Track my Safe Box mindfully and invest 20 mins in my craft",
@@ -2665,15 +3001,14 @@
           affirmation: "My skills open the right doors effortlessly.",
         },
         love: {
-          cat: "Love",
+          cat: "Relationship",
           desire: "I attract warm, respectful, and joyful relationships",
           feeling: "Loved, understood, relaxed, and glowing",
           action: "Speak kindly to myself and share warmth with someone today",
           affirmation: "I am worthy of deep love, ease, and genuine joy.",
         },
       };
-      const mnPillar = (cat) =>
-        MN_PILLARS.find((p) => p.k === cat) || MN_PILLARS[0];
+      const mnPillar = (cat) => visionCatStyle(cat);
       const mnMark = (m, d) => !!(m.on && m.on[d]);
       const mnStreak = (m) => {
         let n = 0;
@@ -2687,18 +3022,41 @@
         const list = ensureManifestations(),
           today = td(),
           w = wk(today),
+          cats = visionCategories(),
           activeList = list.filter((m) => m.status !== "manifested"),
           doneList = list.filter((m) => m.status === "manifested"),
           practicedToday = activeList.filter((m) => mnMark(m, today)).length,
-          filtered = list.filter((m) =>
-            manifestFilter === "active"
-              ? m.status !== "manifested"
-              : manifestFilter === "manifested"
-                ? m.status === "manifested"
-                : true,
-          );
+          hdIdsToLoad = cats.map((c) => c.slot?.hdId).filter(Boolean),
+          filtered = list.filter((m) => {
+            const stOk =
+              manifestFilter === "active"
+                ? m.status !== "manifested"
+                : manifestFilter === "manifested"
+                  ? m.status === "manifested"
+                  : true;
+            const catOk =
+              manifestCatFilter === "all" ||
+              normManifestCat(m.cat).toLowerCase() === manifestCatFilter.toLowerCase();
+            return stOk && catOk;
+          });
+        if (hdIdsToLoad.length) hydrateVisionHdIds(hdIdsToLoad);
+        const catFilterChips =
+          `<div class="mn-cat-filter" role="tablist" aria-label="Filter by Vision Board category">` +
+          `<button type="button" class="${manifestCatFilter === "all" ? "on" : ""}" onclick="A.mncat('all')">All categories</button>` +
+          cats
+            .map((c) => {
+              const cnt = list.filter(
+                (m) => normManifestCat(m.cat).toLowerCase() === c.k.toLowerCase(),
+              ).length;
+              const isSel = manifestCatFilter.toLowerCase() === c.k.toLowerCase();
+              return `<button type="button" class="${isSel ? "on" : ""}" onclick="A.mncat(${JSON.stringify(c.k).replace(/"/g, "&quot;")})">${c.e} ${esc(c.k)}${cnt ? ` (${cnt})` : ""}</button>`;
+            })
+            .join("") +
+          `</div>`;
+        const defaultNewCat =
+          manifestCatFilter !== "all" ? manifestCatFilter : cats[0]?.k || VISION_LABELS[0];
         return (
-          `<div class="q-top" style="border-color:#e9c9ff"><div class="q-top-row"><b style="font-family:inherit">✨ Manifestation</b><small>${activeList.length} manifesting · ${doneList.length} manifested</small></div><div class="g-sub" style="color:#f5eaff">Set clear intentions using the simple template and check them in daily.</div></div>` +
+          `<div class="q-top" style="border-color:#e9c9ff"><div class="q-top-row"><b style="font-family:inherit">🌟 Manifestation</b><button type="button" class="g-btn sm" onclick="A.calTab('vision')">✨ Vision board</button></div><div class="g-sub" style="color:#f5eaff">${activeList.length} manifesting · ${doneList.length} manifested · linked to your Vision Board categories</div></div>` +
           `<div class="mn-summary">` +
           `<div class="mn-sum-box"><b>${activeList.length}</b><small>✨ Manifesting</small></div>` +
           `<div class="mn-sum-box"><b>${doneList.length}</b><small>🌸 Manifested</small></div>` +
@@ -2709,16 +3067,17 @@
           `<button type="button" class="${manifestFilter === "active" ? "on" : ""}" onclick="A.mnfilter('active')">✨ Active (${activeList.length})</button>` +
           `<button type="button" class="${manifestFilter === "manifested" ? "on" : ""}" onclick="A.mnfilter('manifested')">🌸 Manifested (${doneList.length})</button>` +
           `</div><button type="button" class="g-btn pri" onclick="A.mnform()">${manifestFormOpen ? "✕ Close" : "＋ New Manifestation"}</button></div>` +
+          catFilterChips +
           (manifestFormOpen || !list.length
             ? `<div class="q-form">` +
               `<div class="q-form-title">✨ Basic Manifestation Template</div>` +
               `<div class="mn-presets">` +
-              `<button type="button" onclick="A.mnpreset('calm')">🌿 Calm &amp; Health</button>` +
-              `<button type="button" onclick="A.mnpreset('abundance')">✨ Abundance</button>` +
-              `<button type="button" onclick="A.mnpreset('career')">💼 Career Growth</button>` +
-              `<button type="button" onclick="A.mnpreset('love')">💝 Love &amp; Joy</button>` +
+              `<button type="button" onclick="A.mnpreset('calm')">💧 Health</button>` +
+              `<button type="button" onclick="A.mnpreset('abundance')">✨ Finances</button>` +
+              `<button type="button" onclick="A.mnpreset('career')">💼 Career</button>` +
+              `<button type="button" onclick="A.mnpreset('love')">💝 Relationship</button>` +
               `</div>` +
-              `<div class="q-form-row"><label class="fl">Pillar<select id="mnc">${MN_PILLARS.map((p) => `<option value="${p.k}">${p.e} ${p.k}</option>`).join("")}</select></label></div>` +
+              `<div class="q-form-row"><label class="fl">Vision Board category<select id="mnc">${cats.map((p) => `<option value="${esc(p.k)}" ${p.k.toLowerCase() === defaultNewCat.toLowerCase() ? "selected" : ""}>${p.e} ${esc(p.k)}</option>`).join("")}</select></label></div>` +
               `<div class="q-form-row"><label class="fl">I am manifesting… (Desire)<input id="mnd" placeholder="e.g., I wake up energized and financially free"></label></div>` +
               `<div class="q-form-row"><label class="fl">How I feel having it now<input id="mnf" placeholder="e.g., Calm, grateful, safe, and confident"></label></div>` +
               `<div class="q-form-row"><label class="fl">One aligned step I'll take<input id="mna" placeholder="e.g., 10 mins daily focus + gratitude"></label></div>` +
@@ -2729,6 +3088,8 @@
             filtered
               .map((m) => {
                 const p = mnPillar(m.cat),
+                  vSlot = findVisionSlotForCat(m.cat),
+                  vSrc = vSlot ? getVisionRenderSrc(vSlot) : "",
                   isDone = m.status === "manifested",
                   isEdit = expandedManifest.has(m.id),
                   wkHits = w.filter((d) => mnMark(m, d)).length,
@@ -2748,14 +3109,14 @@
                   return (
                   `<div class="mn-card ${isDone ? "is-manifested" : ""}" style="--qc:${p.c}">` +
                   `<div class="mn-head">` +
-                  `<span class="mn-cat">${p.e} ${esc(p.k)}</span>` +
+                  `<button type="button" class="mn-cat mn-cat-link" onclick="A.openVisionCat(${JSON.stringify(p.k).replace(/"/g, "&quot;")})" title="Open ${esc(p.k)} on Vision Board">${vSrc || vSlot?.hdId ? `<img class="mn-cat-thumb"${vSrc ? ` src="${vSrc}"` : ""}${vSlot?.hdId ? ` data-vhd="${esc(vSlot.hdId)}"` : ""} alt="">` : ""}${p.e} ${esc(p.k)}</button>` +
                   `<button type="button" class="mn-status-btn" onclick="A.mntogstatus('${m.id}')" title="Toggle manifested status">${isDone ? "🌸 Manifested" : "✨ Manifesting"}</button>` +
                   `<button type="button" class="q-ico" onclick="A.mnedit('${m.id}')" aria-label="Edit manifestation">${isEdit ? "✓" : "✎"}</button>` +
                   `<button type="button" class="q-ico del" onclick="A.mndel('${m.id}')" aria-label="Delete manifestation">${dc === "mn:" + m.id ? "?" : "🗑"}</button>` +
                   `</div>` +
                   (isEdit
                     ? `<div class="mn-edit-grid">` +
-                      `<label>Pillar<select onchange="A.mnset('${m.id}','cat',this.value)">${MN_PILLARS.map((pl) => `<option value="${pl.k}" ${m.cat === pl.k ? "selected" : ""}>${pl.e} ${pl.k}</option>`).join("")}</select></label>` +
+                      `<label>Vision Board category<select onchange="A.mnset('${m.id}','cat',this.value)">${cats.map((pl) => `<option value="${esc(pl.k)}" ${normManifestCat(m.cat).toLowerCase() === pl.k.toLowerCase() ? "selected" : ""}>${pl.e} ${esc(pl.k)}</option>`).join("")}</select></label>` +
                       `<label>I am manifesting…<input value="${esc(m.desire || "")}" onchange="A.mnset('${m.id}','desire',this.value)" placeholder="Your desire"></label>` +
                       `<label>How I feel now<input value="${esc(m.feeling || "")}" onchange="A.mnset('${m.id}','feeling',this.value)" placeholder="Grateful, calm, abundant…"></label>` +
                       `<label>Action plan (separate steps with commas)<input value="${esc(m.action || "")}" onchange="A.mnset('${m.id}','action',this.value)" placeholder="Step 1, Step 2"></label>` +
@@ -2799,7 +3160,7 @@
                   );
               })
               .join("") ||
-            `<div class="g-empty"><b>✨</b>No manifestations ${manifestFilter === "manifested" ? "marked manifested yet" : "here yet"}. Use a template above to set your first intention!</div>`
+            `<div class="g-empty"><b>✨</b>No manifestations ${manifestCatFilter !== "all" ? `in “${esc(manifestCatFilter)}”` : manifestFilter === "manifested" ? "marked manifested yet" : "here yet"}. Use a template above to set your first intention!</div>`
           }</div>`
         );
       };
@@ -2993,16 +3354,9 @@
         );
       };
       const vHabitPage = () => {
-        if (habitTab === "ifthen") habitTab = "manifest";
-        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "manifest" ? "on" : ""}" onclick="A.habtab('manifest')">✨ Manifestation</button><button class="${habitTab === "journal" ? "on" : ""}" onclick="A.habtab('journal')">📓 Journal Tracker</button></div>`;
-        return (
-          tabs +
-          (habitTab === "manifest"
-            ? vManifestation()
-            : habitTab === "journal"
-              ? vJournalTracker()
-              : vHab())
-        );
+        if (habitTab === "ifthen" || habitTab === "manifest") habitTab = "habits";
+        const tabs = `<div class="g-seg"><button class="${habitTab === "habits" ? "on" : ""}" onclick="A.habtab('habits')">✍️ Habits</button><button class="${habitTab === "journal" ? "on" : ""}" onclick="A.habtab('journal')">📓 Journal Tracker</button></div>`;
+        return tabs + (habitTab === "journal" ? vJournalTracker() : vHab());
       };
       // ---------- food
       const MT = ["Breakfast", "Lunch", "Dinner", "Snack", "Other"],
@@ -4180,6 +4534,7 @@
           const q = qd(t),
             collapsed = collapsedTasks.has(t.id),
             timeLine = t.tstart || t.tend ? `${t.tstart || "?"}–${t.tend || "?"}` : "",
+            targetDate = t.pl || t.dl || td(),
             notes = (t.no || "").trim(),
             summary = [
               categoryName(t),
@@ -4189,7 +4544,7 @@
             ]
               .filter(Boolean)
               .join(" · ");
-          return `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><span class="tq-urgency-mini" title="${esc(QS[q])}${timeLine ? ` · ${esc(timeLine)}` : ""}">⏱ ${timeLine || "No time set"}</span></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}"><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div></div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          return `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><button type="button" class="tq-urgency-mini tq-time-link${timeLine ? " has-time" : ""}" onclick="A.openTimelineDay('${targetDate}')" title="${timeLine ? `Open ${esc(targetDate)} in Timeline (${esc(timeLine)})` : `Set time on ${esc(targetDate)} Timeline`}">⏱ ${timeLine || "No time set"}</button></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}"><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div><div class="tq-link-row"><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${targetDate}')">🕒 Timeline</button><button type="button" class="g-btn sm" onclick="A.openPlannerDay('${targetDate}')">📅 Planner</button>${t.tstart || t.tend ? `<button type="button" class="s" onclick="A.taskUnassignTime('${t.id}')">Clear time</button>` : ""}</div></div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
         };
         vTimeline = () => {
           const categories = ensureTaskCategories(),
@@ -4225,20 +4580,78 @@
             return `<button class="tq-tl-chip" style="--qc:${QC[qd(t)]};${style}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}${timeStr ? ' @ ' + esc(timeStr) : ''}"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b>${timeStr ? `<small class="tq-tl-time">${esc(timeStr)}</small>` : ""}${t.dl ? '<span class="due">⚑</span>' : ""}</button>`;
           };
           if (timelineScale === "day") {
-            const today = todayStr;
-            const todays = all.filter(t => (t.pl || t.dl) === today);
-            const list = todays.length
-              ? todays.map(t => {
-                  const done = doneList.some(d => d.task?.id === t.id && d.completedDate === today);
-                  const overdue = t.dl && t.dl < today && !done;
-                  const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
-                  return `<div class="card" style="margin:6px 0;padding:8px 10px;${style}"><div class="row" style="margin:0"><b>${esc(t.n)}</b><span class="g-sub">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : `from ${t.tstart}`) : "No time set"}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</span></div><div class="g-sub">${esc(categoryName(t))}${t.no ? " · " + esc(t.no.slice(0,80)) : ""}</div><div class="row" style="margin-top:6px;gap:6px">${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓ Done</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open task</button></div></div>`;
-                }).join("")
-              : `<div class="g-empty"><b>♠</b>No tasks planned for today. Set Plan date to ${today} in a task, or add tasks.</div>`;
-            return `<div class="g-seg tq-tabs"><button class="on">Daily (today)</button><button onclick="A.tscale('week')">Weekly</button><button onclick="A.tscale('month')">Monthly</button></div>
-              <div class="card" style="border-color:#c9b6ff"><b>Today · ${today}</b><div class="g-sub">What time today you’re going to do what. Green = done today, red = overdue (past deadline, not done).</div><button class="g-btn sm" style="margin-top:6px" onclick="A.open('cal');A.day('${today}');A.calTab('schedule')">Open Calendar planner</button></div>
-              ${list}
-              ${todays.length ? `<small class="g-sub">Tip: you can mark done here, or edit details in the task card.</small>` : ""}`;
+            const dKey = cd || todayStr;
+            const nowHour = dKey === todayStr ? new Date().getHours() : -1;
+            const workCount = HRS.filter((h) => isWorkSlot(dKey, h)).length;
+            const unscheduled = all.filter((t) => {
+              if (t.pl === dKey && parseHourOf(t.tstart) >= 0) return false;
+              return true;
+            });
+            const hourRows = HRS.map((h) => {
+              const lbl = slotLabelFor(dKey, h);
+              const isW = isWorkSlot(dKey, h);
+              const isNow = h === nowHour;
+              const isSel = slotSelDate === dKey && slotSelHours.has(h);
+              const { active: hrTasks, done: hrDone } = tasksAtHour(dKey, h);
+              const taskCards = [
+                ...hrTasks.map((t) => {
+                  const overdue = t.dl && t.dl < todayStr;
+                  return `<div class="tl-task-chip${overdue ? " is-overdue" : ""}" style="--qc:${QC[qd(t)]}">
+                    <button type="button" class="tl-tk-chk" onclick="A.tdone('${t.id}')" aria-label="Complete ${esc(t.n)}">✓</button>
+                    <button type="button" class="tl-tk-main" onclick="A.tchip('${t.id}')"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b><small>${esc(t.tstart || hhLabel(h))}${t.tend ? "–" + esc(t.tend) : ""}</small></button>
+                    <button type="button" class="tl-tk-x" onclick="A.taskUnassignTime('${t.id}')" title="Remove from this slot" aria-label="Unassign ${esc(t.n)}">×</button>
+                  </div>`;
+                }),
+                ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(t.n)}</b><small>Done</small></div>`),
+              ].join("");
+              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}${isNow ? " is-now" : ""}">
+                <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
+                  <span>${isSel ? "✓ " : ""}${hhLabel(h)}</span>
+                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isW ? `<small>💼 Work</small>` : ""}
+                </button>
+                <div class="tl-hr-body">
+                  <div class="tl-hr-top">
+                    <input class="tl-hr-in" value="${esc(lbl)}" placeholder="${isW ? "Work session · assign tasks below" : "Free — tap hour to plan"}" onchange="A.psDay('${dKey}',${h},this.value)" aria-label="${hrl(h)} schedule">
+                    <button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${dKey}',${h})">💼</button>
+                    <button type="button" class="s tl-add-btn" title="Select this slot to assign a task" onclick="A.slotPickSingle('${dKey}',${h})">＋</button>
+                  </div>
+                  ${taskCards ? `<div class="tl-hr-tasks">${taskCards}</div>` : ""}
+                </div>
+              </div>`;
+            }).join("");
+            const unschedHtml = unscheduled.length
+              ? `<div class="card tl-unsched-box">
+                  <div class="row" style="margin:0 0 6px"><b>📋 Unscheduled tasks (${unscheduled.length})</b><small class="g-sub">${workCount ? `Tap a slot above or Fit into ${workCount} work slot${workCount === 1 ? "" : "s"}` : "Mark Work Session hours first, or Fit into daytime"}</small></div>
+                  <div class="tl-unsched-list">${unscheduled
+                    .map(
+                      (t) =>
+                        `<button type="button" class="tq-tl-chip" style="--qc:${QC[qd(t)]}" onclick="A.taskQuickAssign('${dKey}','${t.id}')" title="Assign ${esc(t.n)} to selected/next free slot"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b><small>${t.ef ? `E${t.ef}` : ""}${t.dl ? ` · due ${t.dl.slice(5)}` : ""}</small></button>`,
+                    )
+                    .join("")}</div>
+                </div>`
+              : "";
+            return `<div class="g-seg tq-tabs"><button class="on">Daily (hour-by-hour)</button><button onclick="A.tscale('week')">Weekly</button><button onclick="A.tscale('month')">Monthly</button></div>
+              <div class="card tl-day-head">
+                <div class="row" style="margin:0;flex-wrap:wrap;gap:6px">
+                  <button type="button" class="g-btn sm" onclick="A.tlDayShift(-1)" aria-label="Previous day">◀</button>
+                  <input type="date" value="${dKey}" onchange="A.day(this.value)" style="max-width:155px">
+                  <button type="button" class="g-btn sm" onclick="A.tlDayShift(1)" aria-label="Next day">▶</button>
+                  ${dKey !== todayStr ? `<button type="button" class="g-btn sm" onclick="A.day('${todayStr}')">Today</button>` : ""}
+                  <button type="button" class="g-btn sm" style="margin-left:auto" onclick="A.open('cal');A.day('${dKey}');A.calTab('schedule')">📅 Calendar</button>
+                </div>
+                ${energySliderHtml("tl-energy-lbl", true)}
+                <div class="dp-quick-bar" style="margin:4px 0 0">
+                  <small><b>${workCount}</b> work session${workCount === 1 ? "" : "s"} · tap hours to select 1 or more</small>
+                  <div class="dp-qbtns">
+                    <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',9,12)">9–12</button>
+                    <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',13,17)">13–17</button>
+                    <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',18,21)">18–21</button>
+                  </div>
+                </div>
+              </div>
+              ${renderSlotActionBar(dKey)}
+              ${unschedHtml}
+              <div class="tl-hr-grid">${hourRows}</div>`;
           }
           if (timelineScale === "week") {
             // start from Sunday of current week
@@ -4261,7 +4674,7 @@
                 return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
               }).join("") : `<small class="g-sub">No tasks</small>`;
               const isToday = b.key === todayStr;
-              return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><b>${b.label}${isToday?' (Today)':''}</b><span class="g-sub">${b.sub}</span></div>${items}</div>`;
+              return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><button type="button" class="tl-day-jump" onclick="A.openTimelineDay('${b.key}')" title="Open ${esc(b.key)} hour-by-hour"><b>${b.label}${isToday?' (Today)':''}</b> <span class="g-sub">${b.sub}</span></button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${b.key}')">🕒 Hours</button></div>${items}</div>`;
             }).join("");
             return `<div class="g-seg tq-tabs"><button onclick="A.tscale('day')">Daily</button><button class="on">Weekly</button><button onclick="A.tscale('month')">Monthly</button></div>
               <div class="g-sub" style="margin:6px 0">Week (Sun–Sat). Green = done that day, red = overdue (past deadline, not done). Shows this week (and past days) so you can see if finished.</div>
@@ -4287,7 +4700,7 @@
               return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
             }).join("");
             const isToday = b.key === todayStr;
-            return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><b>${b.label}${isToday?' (Today)':''}</b><span class="g-sub">${b.sub}</span></div>${items}</div>`;
+            return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><button type="button" class="tl-day-jump" onclick="A.openTimelineDay('${b.key}')" title="Open ${esc(b.key)} hour-by-hour"><b>${b.label}${isToday?' (Today)':''}</b> <span class="g-sub">${b.sub}</span></button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${b.key}')">🕒 Hours</button></div>${items}</div>`;
           }).join("");
           return `<div class="g-seg tq-tabs"><button onclick="A.tscale('day')">Daily</button><button onclick="A.tscale('week')">Weekly</button><button class="on">Monthly (${now.toLocaleString('en',{month:'long',year:'numeric'})})</button></div>
             <div class="g-sub" style="margin:6px 0">This month: days with planned tasks. Green = done that day, red = overdue (past deadline, not done).</div>
@@ -4317,7 +4730,7 @@
             const tasks = categoryTasks(category);
             return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${esc(task.n)}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
           }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
-          const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${categoryTasks(activeCategory).length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div></div><div class="gal tq-task-list">${categoryTasks(activeCategory).map(tcard).join("")}</div>${categoryTasks(activeCategory).length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
+          const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${categoryTasks(activeCategory).length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div><div class="tq-add-time-row"><label class="tq-add-field">Plan date<input id=tpl type=date aria-label="Plan date"></label><label class="tq-add-field">Start<input id=tstart type=time aria-label="Start time"></label><label class="tq-add-field">End<input id=tend type=time aria-label="End time"></label></div><small class="tq-add-hint">Optional — setting a time links this task to Calendar Daily Planner &amp; Timeline.</small></div><div class="gal tq-task-list">${categoryTasks(activeCategory).map(tcard).join("")}</div>${categoryTasks(activeCategory).length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
           // done summary graph
           const dayCounts = {};
           done.forEach((x) => { const k = x.completedDate || "Unknown"; dayCounts[k] = (dayCounts[k] || 0) + 1; });
@@ -4507,7 +4920,7 @@
           const notesCount = ensureNotesList().length;
           if (taskSection === "brain") taskSection = "tasks";
           return (
-            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "notes" ? "NOTES" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "notes" ? `${notesCount} saved note${notesCount === 1 ? "" : "s"}` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "notes" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div>${taskSection === "tasks" ? `<div class="task-energy-row"><label class="wc-sl-row"><span>🔋 Energy</span><input type="range" min="0" max="100" value="${S.energy ?? 80}" oninput="A.setEnergy(this.value)"><b id="task-energy-lbl">${S.energy ?? 80}%</b></label><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">↻ Auto-reschedule</button></div>` : ""}</div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "notes" ? "on" : ""}" onclick="A.tsection('notes')">📝 Notes${notesCount ? ` (${notesCount})` : ""}</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "notes" ? "NOTES" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "notes" ? `${notesCount} saved note${notesCount === 1 ? "" : "s"}` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "notes" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div>${taskSection === "tasks" ? `<details class="tq-advanced"><summary>⚙ Schedule &amp; Scoring · Energy ${S.energy ?? 80}%</summary><div class="tq-advanced-body">${energySliderHtml("task-energy-lbl", true)}<small style="display:block;margin-top:4px;opacity:.9">Slide Energy to automatically re-slot tasks into your available Work Session hours.</small></div></details>` : ""}</div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "notes" ? "on" : ""}" onclick="A.tsection('notes')">📝 Notes${notesCount ? ` (${notesCount})` : ""}</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
             (taskSection == "notes"
               ? renderNotesCorner()
               : taskSection == "rewards"
@@ -4874,7 +5287,7 @@
         const loc = ensureWeatherLoc(),
           z = zodiacFromDate(S.prof.birthday);
         return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small>
-<h4>🌗 Appearance &amp; Energy</h4><div class=card><div class="row" style="margin:0 0 8px"><span>Dark glass theme</span><button type="button" class="g-btn sm ${S.darkMode ? "pri" : ""}" onclick="A.toggleDarkMode()">${S.darkMode ? "🌙 Dark Mode ON" : "☀️ Light Mode"}</button></div><label class="wc-sl-row"><span>🔋 Energy Mode</span><input type="range" min="0" max="100" value="${S.energy ?? 80}" oninput="A.setEnergy(this.value)"><b id="energy-val-lbl">${S.energy ?? 80}%</b></label><small>Low energy (&lt;45%) automatically de-prioritizes high-effort tasks while keeping urgent deadlines on top.</small></div>
+<h4>🌗 Appearance &amp; Energy</h4><div class=card><div class="row" style="margin:0 0 8px"><span>Dark glass theme</span><button type="button" class="g-btn sm ${S.darkMode ? "pri" : ""}" onclick="A.toggleDarkMode()">${S.darkMode ? "🌙 Dark Mode ON" : "☀️ Light Mode"}</button></div>${energySliderHtml("energy-val-lbl", true)}<small>Sliding Energy automatically moves tasks into available Work Session slots each day.</small></div>
 <h4>☁️ Google Sign-In &amp; Drive Sync (Free)</h4>${driveCardHtml(false)}
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
@@ -5876,14 +6289,34 @@
           save();
           R();
         },
-        setEnergy: (val) => {
-          S.energy = Math.max(0, Math.min(100, Math.round(+val || 0)));
-          const el = $("#energy-val-lbl");
-          if (el) el.textContent = S.energy + "%";
-          const el2 = $("#task-energy-lbl");
-          if (el2) el2.textContent = S.energy + "%";
+        otPickEnergy: () => {
+          const ot = ensureOneThing();
+          ot.mode = "auto";
+          ot.refId = "";
+          ot.customText = "";
+          ot.done = false;
+          ot.doneTitle = "";
+          ot.skipIdx = 0;
+          otEditOpen = false;
           save();
-          if (curF === vTask) R();
+          renderOneThingBar();
+        },
+        previewEnergy: (val) => {
+          const n = Math.max(0, Math.min(100, Math.round(+val || 0)));
+          ["energy-val-lbl", "task-energy-lbl", "ot-energy-lbl", "tl-energy-lbl"].forEach((idName) => {
+            const el = document.getElementById(idName);
+            if (el) el.textContent = n + "%";
+          });
+        },
+        setEnergy: (val, autoMove = true) => {
+          S.energy = Math.max(0, Math.min(100, Math.round(+val || 0)));
+          A.previewEnergy(S.energy);
+          if (autoMove) {
+            autoSlotTasksForDate(cd || td(), false);
+          }
+          save();
+          renderOneThingBar();
+          if (curF === vTask || curF === vCal || curF === vSet) R();
         },
         gcalLoad: async () => {
           if (!driveAccessToken) {
@@ -5899,7 +6332,148 @@
             "noopener",
           ),
         day: (k) => {
-          cd = k;
+          cd = k || td();
+          slotSelDate = cd;
+          slotSelHours.clear();
+          R();
+        },
+        tlDayShift: (delta) => {
+          cd = dayoff(cd || td(), delta);
+          slotSelDate = cd;
+          slotSelHours.clear();
+          R();
+        },
+        openTimelineDay: (d) => {
+          cd = d || td();
+          taskSection = "tasks";
+          taskPage = "timeline";
+          timelineScale = "day";
+          slotSelDate = cd;
+          slotSelHours.clear();
+          A.open("task");
+        },
+        openPlannerDay: (d) => {
+          cd = d || td();
+          calTab = "schedule";
+          slotSelDate = cd;
+          slotSelHours.clear();
+          A.open("cal");
+        },
+        psDay: (d, h, x) => {
+          const P = ensurePlanDay(d);
+          P.s[h] = x;
+          save();
+        },
+        slotToggle: (d, h) => {
+          if (slotSelDate !== d) {
+            slotSelDate = d;
+            slotSelHours.clear();
+          }
+          if (slotSelHours.has(h)) slotSelHours.delete(h);
+          else slotSelHours.add(h);
+          R();
+        },
+        slotPickSingle: (d, h) => {
+          slotSelDate = d;
+          slotSelHours = new Set([h]);
+          R();
+          setTimeout(() => document.getElementById("dp-slot-task")?.focus(), 30);
+        },
+        slotSelPreset: (d, startH, endH) => {
+          slotSelDate = d;
+          slotSelHours.clear();
+          for (let h = startH; h < endH; h++) slotSelHours.add(h);
+          R();
+        },
+        slotSelClear: () => {
+          slotSelHours.clear();
+          R();
+        },
+        slotTogWork: (d, h) => {
+          const P = ensurePlanDay(d);
+          if (P.work[h]) delete P.work[h];
+          else P.work[h] = true;
+          save();
+          R();
+        },
+        slotMarkWork: (d, makeWork) => {
+          if (!slotSelHours.size) return;
+          const P = ensurePlanDay(d);
+          slotSelHours.forEach((h) => {
+            if (makeWork) P.work[h] = true;
+            else delete P.work[h];
+          });
+          save();
+          R();
+        },
+        slotApplyLbl: (d) => {
+          const val = (document.getElementById("dp-slot-lbl")?.value || "").trim();
+          if (!slotSelHours.size || !val) return;
+          const P = ensurePlanDay(d);
+          slotSelHours.forEach((h) => {
+            P.s[h] = val;
+          });
+          save();
+          R();
+        },
+        slotClearLbl: (d) => {
+          if (!slotSelHours.size) return;
+          const P = ensurePlanDay(d);
+          slotSelHours.forEach((h) => {
+            delete P.s[h];
+          });
+          save();
+          R();
+        },
+        slotAssignTask: (d) => {
+          const tid = document.getElementById("dp-slot-task")?.value;
+          const t = (S.tasks || []).find((x) => x.id === tid);
+          if (!t || !slotSelHours.size) return;
+          const sorted = [...slotSelHours].sort((a, b) => a - b);
+          const startH = sorted[0];
+          const endH = sorted[sorted.length - 1] + 1;
+          t.pl = d;
+          t.tstart = `${pad(startH)}:00`;
+          t.tend = `${pad(Math.min(24, endH))}:00`;
+          const P = ensurePlanDay(d);
+          sorted.forEach((h) => {
+            P.work[h] = true;
+          });
+          slotSelHours.clear();
+          save();
+          R();
+        },
+        taskQuickAssign: (d, tid) => {
+          const t = (S.tasks || []).find((x) => x.id === tid);
+          if (!t) return;
+          if (slotSelDate === d && slotSelHours.size) {
+            const sorted = [...slotSelHours].sort((a, b) => a - b);
+            t.pl = d;
+            t.tstart = `${pad(sorted[0])}:00`;
+            t.tend = `${pad(Math.min(24, sorted[sorted.length - 1] + 1))}:00`;
+            const P = ensurePlanDay(d);
+            sorted.forEach((h) => { P.work[h] = true; });
+            slotSelHours.clear();
+            save();
+            R();
+            return;
+          }
+          const P = ensurePlanDay(d);
+          const pool = HRS.filter((h) => P.work[h]);
+          const fallback = pool.length ? pool : HRS.filter((h) => h >= 9 && h <= 20 && !slotLabelFor(d, h));
+          const free = fallback.find((h) => tasksAtHour(d, h).active.length === 0) ?? fallback[0] ?? 9;
+          t.pl = d;
+          t.tstart = `${pad(free)}:00`;
+          t.tend = `${pad(Math.min(24, free + 1))}:00`;
+          save();
+          R();
+        },
+        taskUnassignTime: (tid) => {
+          const t = (S.tasks || []).find((x) => x.id === tid);
+          if (!t) return;
+          delete t.tstart;
+          delete t.tend;
+          save();
           R();
         },
         nav: (n) => {
@@ -5955,6 +6529,10 @@
           }
         },
         habtab: (k) => {
+          if (k === "manifest") {
+            calTab = "manifest";
+            return A.open("cal");
+          }
           habitTab = k;
           R();
         },
@@ -5996,10 +6574,37 @@
             : "all";
           R();
         },
+        mncat: (cat) => {
+          manifestCatFilter = cat || "all";
+          R();
+        },
+        openManifestCat: (slotIdx) => {
+          const slot = ensureVisionPics()[slotIdx];
+          manifestCatFilter = slot?.label || "all";
+          manifestFilter = "all";
+          manifestFormOpen = !ensureManifestations().some(
+            (m) => normManifestCat(m.cat).toLowerCase() === manifestCatFilter.toLowerCase(),
+          );
+          calTab = "manifest";
+          if (curF !== vCal) A.open("cal");
+          else R();
+        },
+        openVisionCat: (cat) => {
+          visionFocusLabel = normManifestCat(cat);
+          calTab = "vision";
+          if (curF !== vCal) A.open("cal");
+          else R();
+          setTimeout(() => {
+            if (visionFocusLabel === normManifestCat(cat)) {
+              visionFocusLabel = "";
+              document.querySelector(".vision-slot.is-linked-focus")?.classList.remove("is-linked-focus");
+            }
+          }, 2200);
+        },
         mnpreset: (key) => {
           const t = MN_TEMPLATES[key];
           if (!t) return;
-          if ($("#mnc")) $("#mnc").value = t.cat;
+          if ($("#mnc")) $("#mnc").value = normManifestCat(t.cat);
           if ($("#mnd")) $("#mnd").value = t.desire;
           if ($("#mnf")) $("#mnf").value = t.feeling;
           if ($("#mna")) $("#mna").value = t.action;
@@ -6296,7 +6901,26 @@
         vplabel: (i, x) => {
           const slot = ensureVisionPics()[i];
           if (!slot) return;
-          slot.label = x.trim() || VISION_LABELS[i] || "Vision";
+          const prevLabel = slot.label;
+          const nextLabel = x.trim() || VISION_LABELS[i] || "Vision";
+          slot.label = nextLabel;
+          if (prevLabel && prevLabel.toLowerCase() !== nextLabel.toLowerCase()) {
+            ensureManifestations().forEach((m) => {
+              if (normManifestCat(m.cat).toLowerCase() === prevLabel.toLowerCase()) {
+                m.cat = nextLabel;
+              }
+            });
+            if (manifestCatFilter.toLowerCase() === prevLabel.toLowerCase()) {
+              manifestCatFilter = nextLabel;
+            }
+            Object.values(S.jr || {}).forEach((entry) => {
+              if (Array.isArray(entry?.mnCats)) {
+                entry.mnCats = entry.mnCats.map((c) =>
+                  normManifestCat(c).toLowerCase() === prevLabel.toLowerCase() ? nextLabel : c,
+                );
+              }
+            });
+          }
           save(false);
           scheduleDriveVisionSync(2500);
           R();
@@ -7716,12 +8340,20 @@
           const categories = ensureTaskCategories();
           if (!categories.some((category) => category.id === selectedTaskCategory))
             selectedTaskCategory = categories[0].id;
+          let pl = v("tpl").trim();
+          let tstart = v("tstart").trim();
+          let tend = v("tend").trim();
+          if ((tstart || tend) && !pl) pl = cd || td();
+          if (tstart && (!tend || parseMinsOf(tend) <= parseMinsOf(tstart)))
+            tend = addOneHourHHMM(tstart);
           const t = {
             id: id(),
             n,
             cat: selectedTaskCategory,
             dl: "",
-            pl: "",
+            pl,
+            ...(tstart ? { tstart } : {}),
+            ...(tend ? { tend } : {}),
             rp: "none",
             rpi: 1,
             ef: 2,
@@ -8006,6 +8638,18 @@
           if (!task) return;
           if (f === "rpi") x = Math.max(1, Math.min(3650, +x || 1));
           task[f] = x;
+          if ((f === "tstart" || f === "tend") && x) {
+            if (!task.pl) task.pl = cd || td();
+            if (f === "tstart") {
+              const sm = parseMinsOf(x);
+              const em = parseMinsOf(task.tend);
+              if (sm >= 0 && (em < 0 || em <= sm))
+                task.tend = addOneHourHHMM(x);
+            }
+          }
+          if (f === "tstart" && !x) delete task.tstart;
+          if (f === "tend" && !x) delete task.tend;
+          if (f === "pl" && x) cd = x;
           save();
           R();
         },
@@ -8468,12 +9112,21 @@
           const categories = ensureTaskCategories();
           if (!categories.some((category) => category.id === selectedTaskCategory))
             selectedTaskCategory = categories[0].id;
+          const typed = v("tn").trim();
+          let pl = v("tpl").trim();
+          let tstart = v("tstart").trim();
+          let tend = v("tend").trim();
+          if ((tstart || tend) && !pl) pl = cd || td();
+          if (tstart && (!tend || parseMinsOf(tend) <= parseMinsOf(tstart)))
+            tend = addOneHourHHMM(tstart);
           const t = {
             id: id(),
-            n: "New task",
+            n: typed || "New task",
             cat: selectedTaskCategory,
             dl: "",
-            pl: "",
+            pl,
+            ...(tstart ? { tstart } : {}),
+            ...(tend ? { tend } : {}),
             rp: "none",
             rpi: 1,
             ef: 2,
@@ -8489,7 +9142,8 @@
           save();
           R();
           setTimeout(() => {
-            const e = document.querySelector(`[data-task="${t.id}"] .tq-name`);
+            const sel = typed ? `[data-task="${t.id}"] .tq-notes textarea` : `[data-task="${t.id}"] .tq-name`;
+            const e = document.querySelector(sel);
             if (e) {
               e.scrollIntoView({ block: "center", behavior: "smooth" });
               e.focus();
@@ -8592,28 +9246,10 @@
           save();
         },
         autoReschedule: () => {
-          const today = td();
-          const plan = (S.plan[today] = S.plan[today] || {});
-          plan.s = plan.s || {};
-          const tasks = [...(S.tasks || [])].sort((a, b) => sc(b) - sc(a));
-          const nowHr = Math.max(8, Math.min(20, new Date().getHours()));
-          let slot = nowHr;
-          let placed = 0;
-          tasks.forEach((task) => {
-            while (slot <= 22 && plan.s[slot]) slot++;
-            if (slot > 22) return;
-            plan.s[slot] = task.n || "Task";
-            task.pl = today;
-            slot++;
-            placed++;
-          });
+          const d = cd || td();
+          autoSlotTasksForDate(d, true);
           save();
           R();
-          alert(
-            placed
-              ? `Auto-rescheduled ${placed} task${placed === 1 ? "" : "s"} into free slots today (ordered by Priority + Energy ${S.energy ?? 80}%).`
-              : "No free slots left between now and 22:00 today.",
-          );
         },
         zmove: (d) => {
           if (!selK) return alert("Tap a furniture first.");

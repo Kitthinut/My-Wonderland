@@ -105,9 +105,9 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   sv.querySelector("g[stroke-width='2.5']").insertAdjacentHTML(
     "beforeend",
     `
-<g class="w" data-k="tree" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Routine tree"><g class="fb" id="trb"></g><image href="assets/tree.png" x="304" y="368" width="68" height="104" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/><text class="lb" x="338" y="488" text-anchor="middle">Routine</text></g></g>
+<g class="w" data-k="tree" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Routine tree"><image href="assets/tree.png" x="304" y="368" width="68" height="104" preserveAspectRatio="xMidYMax meet"/><text class="lb" x="338" y="488" text-anchor="middle">Routine</text></g></g>
 <g class="w" data-k="trpct" data-n="Tree %" data-b="0 0"><g class="f" onclick="A.open('tree')" role="button" tabindex="0" aria-label="Tree growth percentage"><rect x="308" y="493" width="60" height="19" rx="6" fill="transparent" stroke="none"/><text id="trp" class="pc" x="338" y="506" text-anchor="middle" font-size="10" fill="#fff" stroke="none" opacity=".85"></text></g></g>
-<g class="w" data-k="det" data-b="0 0"><g class="f" onclick="A.open('det')" role="button" tabindex="0" aria-label="Phone detox broom"><g class="fb"><path d="M72 390L58 448" stroke="#c9904f" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M46 446h24l10 26H38z" fill="#ffd36b"/><path d="M50 456l-4 16M58 456l-2 16M66 456v16M74 456l3 16" fill="none" stroke="#c9a03a" stroke-width="1.5"/><rect x="45" y="443" width="26" height="6" rx="3" fill="#ff7fae"/><use href="#h" x="52" y="406" fill="#ff7fae" stroke="none"/></g><image href="assets/broom.png" x="26" y="384" width="64" height="92" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/><text class="lb" x="58" y="488" text-anchor="middle">Detox</text></g></g>`,
+<g class="w" data-k="det" data-b="0 0"><g class="f" onclick="A.open('det')" role="button" tabindex="0" aria-label="Phone detox zone"><image href="assets/broom.png" x="26" y="384" width="64" height="92" preserveAspectRatio="xMidYMax meet"/><text class="lb" x="58" y="488" text-anchor="middle">Detox</text></g></g>`,
   );
   ["tree", "det", "trpct"].forEach((k) => {
     const g = sv.querySelector(`.w[data-k=${k}]`),
@@ -935,13 +935,52 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   };
   const jf = (j, s, k, l, r, fbKey) =>
     `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
+  const jManifestFocusCard = (j) => {
+    const W = window.WLV;
+    if (!W) return "";
+    const cats = W.cats();
+    if (!cats.length) return "";
+    const rawSel = Array.isArray(j.mnCats) ? j.mnCats : [];
+    const selKeys = new Set(rawSel.map((c) => W.normCat(c).toLowerCase()));
+    const selLabels = cats.filter((c) => selKeys.has(c.k.toLowerCase())).map((c) => c.k);
+    const items = W.listForCats(selLabels);
+    const chips = cats
+      .map((c) => {
+        const on = selKeys.has(c.k.toLowerCase());
+        return `<button type="button" class="jmn-chip${on ? " on" : ""}" style="--qc:${c.c}" aria-pressed="${on}" onclick="JN.mnCat(${JSON.stringify(c.k).replace(/"/g, "&quot;")})">${c.e} ${esc(c.k)}</button>`;
+      })
+      .join("");
+    const itemsHtml = selLabels.length
+      ? items.length
+        ? `<div class="jmn-items">${items
+            .map((m) => {
+              const p = W.style(m.cat);
+              const done = !!(m.on && m.on[jd]);
+              return `<div class="jmn-item${done ? " is-done" : ""}" style="--qc:${p.c}"><div class="jmn-item-main"><span class="jmn-item-cat">${p.e} ${esc(p.k)}</span><span class="jmn-item-txt">${esc(m.desire || "Untitled manifestation")}</span></div><button type="button" class="g-btn sm ${done ? "" : "pri"}" onclick="A.mntick('${jd}','${m.id}')">${done ? "✓ Practiced" : "○ Check in"}</button></div>`;
+            })
+            .join("")}</div>`
+        : `<small class="g-sub" style="display:block;margin-top:6px">No active manifestations in ${selLabels.map((l) => `“${esc(l)}”`).join(", ")} yet. <button type="button" class="s" onclick="JN.mnOpen()">＋ Add one</button></small>`
+      : `<small class="g-sub" style="display:block;margin-top:4px">Pick one or more categories to focus your manifestation energy today.</small>`;
+    return `<div class="q-card jmn-focus" style="--qc:#8f6fe0;display:block;cursor:default">
+      <div class="jmn-head">
+        <div class="q-title" style="margin:0">🌟 Manifestation Focus${selLabels.length ? ` <small>(${selLabels.length})</small>` : ""}</div>
+        <div class="jmn-acts">
+          ${selLabels.length ? `<button type="button" class="s" onclick="JN.mnCatClear()">Clear</button>` : ""}
+          <button type="button" class="s" onclick="JN.mnOpen()">Open →</button>
+        </div>
+      </div>
+      <div class="jmn-chips">${chips}</div>
+      ${itemsHtml}
+    </div>`;
+  };
   const vJrn = () => {
     const j = S.jr[jd] || {},
       af = pick([...S.affs, ...AF], jd, j.ao),
       feels = Array.isArray(j.feel) ? j.feel : [];
     return (
-      `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button></div></div>` +
+      `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button><button type="button" class="g-btn sm" style="margin-left:auto" onclick="JN.mnOpen()">🌟 Manifestation</button></div></div>` +
       `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
+      jManifestFocusCard(j) +
       `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
       jSleepGauge(j) +
       (jt == "am"
@@ -974,6 +1013,34 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     f: (k, x) => {
       (S.jr[jd] = S.jr[jd] || {})[k] = x;
       save();
+    },
+    mnCat: (cat) => {
+      const W = window.WLV;
+      const norm = W ? W.normCat(cat) : cat;
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      const list = Array.isArray(j.mnCats) ? [...j.mnCats] : [];
+      const idx = list.findIndex((c) => (W ? W.normCat(c) : c).toLowerCase() === norm.toLowerCase());
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(norm);
+      j.mnCats = list;
+      save();
+      R();
+    },
+    mnCatClear: () => {
+      const j = (S.jr[jd] = S.jr[jd] || {});
+      j.mnCats = [];
+      save();
+      R();
+    },
+    mnOpen: () => {
+      const j = S.jr[jd] || {};
+      const sel = Array.isArray(j.mnCats) ? j.mnCats : [];
+      if (window.WLV) {
+        window.WLV.openCat(sel.length === 1 ? sel[0] : "all");
+      } else {
+        A.open("cal");
+        A.calTab("manifest");
+      }
     },
     chk: (slot, k, x) => {
       const j = (S.jr[jd] = S.jr[jd] || {});

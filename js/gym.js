@@ -435,35 +435,21 @@
     <rect x="50" y="570" width="50" height="32"/><rect x="150" y="570" width="50" height="32"/>
     <rect x="250" y="570" width="50" height="32"/><rect x="350" y="570" width="50" height="32"/>
   </g>
-  <image href="assets/gym.png" x="0" y="0" width="400" height="600" preserveAspectRatio="xMidYMid slice" visibility="hidden" onload="this.setAttribute('visibility','visible')"/>
+  <image href="assets/gym.png" x="0" y="0" width="400" height="600" preserveAspectRatio="xMidYMid slice"/>
 
   <g stroke="#4b3a8a" stroke-width="2.5" stroke-linejoin="round">
-    <!-- 1. WALL TV -->
+    <!-- 1. WORKOUT INSIGHTS -->
     <g class="w" data-k="gymtv" data-b="0 0">
-      <g class="f" onclick="A.open('gymtv')" role="button" tabindex="0" aria-label="Progress TV">
-        <g class="fb">
-          <rect x="24" y="54" width="164" height="104" rx="14" fill="#8f7be0" stroke="#ffd36b" stroke-width="3"/>
-          <rect x="34" y="64" width="144" height="82" rx="8" fill="#241d4f"/>
-          <path d="M46 116h24l8-18 10 30 10-22 8 10h48" fill="none" stroke="#ff7fae" stroke-width="2.5" stroke-linecap="round"/>
-          <text id="gtv-lvl" x="106" y="86" text-anchor="middle" font-size="12" font-weight="700" fill="#ffe38f" stroke="none">LVL 1 · INSIGHT</text>
-          <path d="M98 46l8-8 8 8" fill="none" stroke="#ffd36b" stroke-width="2.5"/>
-        </g>
-        <image href="assets/gym_tv.png" x="18" y="46" width="176" height="114" preserveAspectRatio="xMidYMid meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
-        <text class="lb" x="106" y="176" text-anchor="middle">Progress TV</text>
+      <g class="f" onclick="A.open('gymtv')" role="button" tabindex="0" aria-label="Workout insights">
+        <image href="assets/gym_tv.png" x="18" y="46" width="176" height="114" preserveAspectRatio="xMidYMid meet"/>
+        <text class="lb" x="106" y="176" text-anchor="middle">Workout Insights</text>
       </g>
     </g>
 
     <!-- 2. HABITS BOARD -->
     <g class="w" data-k="gymhabits" data-b="0 0">
       <g class="f" onclick="A.open('hab')" role="button" tabindex="0" aria-label="Habits and Workout Board">
-        <g class="fb">
-          <rect x="246" y="62" width="108" height="96" rx="12" fill="#8f7be0" stroke="#ffd36b" stroke-width="3"/>
-          <rect x="255" y="71" width="90" height="78" rx="6" fill="#fff0c8"/>
-          <rect x="264" y="80" width="28" height="24" rx="3" fill="#ffd9ec" stroke="none"/>
-          <rect x="302" y="84" width="32" height="26" rx="3" fill="#d9ccff" stroke="none"/>
-          <rect x="274" y="114" width="44" height="24" rx="3" fill="#ffe38f" stroke="none"/>
-        </g>
-        <image href="assets/habits.png" x="246" y="60" width="108" height="100" preserveAspectRatio="xMidYMid meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <image href="assets/habits.png" x="246" y="60" width="108" height="100" preserveAspectRatio="xMidYMid meet"/>
         <text class="lb" x="300" y="176" text-anchor="middle">Habits</text>
       </g>
     </g>
@@ -471,14 +457,7 @@
     <!-- 3. FRIDGE (moved from Main Room) -->
     <g class="w" data-k="fridge" data-b="0 0">
       <g class="f" onclick="A.open('food')" role="button" tabindex="0" aria-label="Fridge">
-        <g class="fb">
-          <rect x="254" y="246" width="98" height="190" rx="18" fill="#d9ccff" stroke="#ffd36b" stroke-width="3"/>
-          <line x1="254" y1="316" x2="352" y2="316" stroke="#8f7be0" stroke-width="2.5"/>
-          <rect x="266" y="274" width="6" height="26" rx="3" fill="#ffd36b" stroke="none"/>
-          <rect x="266" y="336" width="6" height="36" rx="3" fill="#ffd36b" stroke="none"/>
-          <circle cx="322" cy="284" r="7" fill="#ff7fae" stroke="none"/>
-        </g>
-        <image href="assets/fridge.png" x="252" y="242" width="102" height="196" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <image href="assets/fridge.png" x="252" y="242" width="102" height="196" preserveAspectRatio="xMidYMax meet"/>
         <text class="lb" x="303" y="454" text-anchor="middle">Fridge</text>
       </g>
     </g>
@@ -486,16 +465,7 @@
     <!-- 4. MOVE ME -->
     <g class="w" data-k="walk" data-b="0 0">
       <g class="f" onclick="A.open('walk')" role="button" tabindex="0" aria-label="Move me Quests">
-        <g class="fb">
-          <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#8f7be0" stroke-width="7"/>
-          <path d="M62 426V282a14 14 0 0 1 14-14h84a14 14 0 0 1 14 14v144" fill="none" stroke="#ffd36b" stroke-width="2"/>
-          <rect x="78" y="256" width="80" height="40" rx="10" fill="#352b72" stroke="#ffd36b" stroke-width="2.5"/>
-          <rect x="86" y="264" width="64" height="22" rx="5" fill="#241d4f" stroke="none"/>
-          <text id="wm-scr" x="118" y="279" text-anchor="middle" font-size="10" fill="#ffe38f" stroke="none">DAY 1 · QUESTS</text>
-          <rect x="48" y="422" width="140" height="18" rx="8" fill="#4b3a8a" stroke="#ffd36b" stroke-width="2.5"/>
-          <rect x="58" y="426" width="120" height="6" rx="3" fill="#ff7fae" stroke="none"/>
-        </g>
-        <image href="assets/treadmil.png" x="52" y="252" width="132" height="188" preserveAspectRatio="xMidYMax meet" visibility="hidden" onload="this.setAttribute('visibility','visible');this.parentNode.querySelector('.fb').style.display='none'"/>
+        <image href="assets/treadmil.png" x="52" y="252" width="132" height="188" preserveAspectRatio="xMidYMax meet"/>
         <text class="lb" x="118" y="456" text-anchor="middle">Move me</text>
       </g>
     </g>
@@ -1997,6 +1967,15 @@
               .join("")
           : `<div class="g-empty">${emptyMsg}</div>`
       }
+      <details class="g-more wl-fold-drawer" style="margin-top:10px">
+        <summary>📈 Workout &amp; challenge progress</summary>
+        <div class="row" style="margin:6px 0 8px;flex-wrap:wrap">
+          <small>Day <b>${dayNum}</b> / ${total} · <b>${dones.length}/${qs.length}</b> done today · <b>+${xpToday} XP</b></small>
+          <button type="button" class="g-btn sm" style="margin-left:auto" onclick="A.open('gymtv')">Full workout charts</button>
+          <button type="button" class="g-btn sm" onclick="A.open('stats')">Your Stats</button>
+        </div>
+        ${vGymTvSummary()}
+      </details>
     `;
   };
 
@@ -2313,7 +2292,7 @@
   /* ================= 8. WIRE INTO A.open & GUARD ================= */
   const prevOpen = A.open;
   const GYM_VIEWS = {
-    gymtv: ["📺 Progress & Insight TV", vGymTv],
+    gymtv: ["🏋️ Workout Insights", vGymTv],
     walk: ["🏃 Move me · Quests", vWalk],
   };
 
