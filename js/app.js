@@ -658,6 +658,17 @@
                 callback: (resp) => {
                   clearTimeout(timer);
                   if (resp?.access_token) {
+                    const granted = String(resp.scope || "");
+                    const hasDrive =
+                      !granted ||
+                      /(?:^|\s)https:\/\/www\.googleapis\.com\/auth\/drive(?:\.file)?(?:\s|$)/.test(
+                        granted,
+                      );
+                    if (!hasDrive) {
+                      driveAccessToken = null;
+                      finish(null, "missing_drive_scope");
+                      return;
+                    }
                     driveAccessToken = resp.access_token;
                     finish(driveAccessToken, "ok");
                   } else {
@@ -690,6 +701,11 @@
                 "Google Sign-In client ID is missing or blocked from loading.",
               );
             }
+            if (res.reason === "missing_drive_scope") {
+              throw new Error(
+                "Google Drive permission wasn't checked. Tap Sign in again and check the Google Drive box so your profile, EXP, and data can sync.",
+              );
+            }
             if (res.reason === "popup_failed_to_open") {
               throw new Error("Popup was blocked by your browser — allow popups and try again.");
             }
@@ -719,6 +735,36 @@
           }
           return res;
         },
+        driveErrorText = async (res, fallbackLabel) => {
+          let reason = "";
+          let msg = "";
+          try {
+            const body = await res.clone().json();
+            msg = body?.error?.message || "";
+            reason =
+              body?.error?.errors?.[0]?.reason ||
+              body?.error?.details?.[0]?.reason ||
+              body?.error?.status ||
+              "";
+          } catch {}
+          if (
+            reason === "accessNotConfigured" ||
+            /Drive API has not been used|is disabled/i.test(msg)
+          ) {
+            return "Google Drive API is not enabled in Google Cloud Console for project gen-lang-client-0578885838. Enable Google Drive API under APIs & Services → Library, wait 1–2 minutes, then try again.";
+          }
+          if (
+            reason === "insufficientPermissions" ||
+            reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT" ||
+            /insufficient.*scope|insufficient.*permission/i.test(msg)
+          ) {
+            driveAccessToken = null;
+            return "Google Drive permission is missing. Tap Switch/Sign in again and check the Google Drive permission box.";
+          }
+          return msg
+            ? `${fallbackLabel} (${res.status}): ${msg}`
+            : `${fallbackLabel} (${res.status})`;
+        },
         driveEscapeQ = (s) => String(s || "").replace(/'/g, "\\'"),
         driveEnsureFolder = async (name, parentId, role) => {
           const parts = [
@@ -730,10 +776,24 @@
           if (parentId) parts.push(`'${driveEscapeQ(parentId)}' in parents`);
           const q = encodeURIComponent(parts.join(" and "));
           const listRes = await driveFetch(
-            `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
+            `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=10`,
           );
-          if (!listRes.ok) throw new Error(`Drive folder lookup failed (${listRes.status})`);
-          const listData = await listRes.json();
+          if (!listRes.ok)
+            throw new Error(await driveErrorText(listRes, "Drive folder lookup failed"));
+          let listData = await listRes.json();
+          // Fallback: match existing folder by exact name in case it was created without appProperties
+          if (!listData.files?.length) {
+            const nameParts = [
+              "mimeType='application/vnd.google-apps.folder'",
+              `name='${driveEscapeQ(name)}'`,
+              "trashed=false",
+            ];
+            if (parentId) nameParts.push(`'${driveEscapeQ(parentId)}' in parents`);
+            const fbRes = await driveFetch(
+              `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(nameParts.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime)&pageSize=10`,
+            );
+            if (fbRes.ok) listData = await fbRes.json();
+          }
           if (listData.files && listData.files.length) {
             const existing = listData.files[0];
             if (existing.name !== name) {
@@ -743,7 +803,7 @@
                   {
                     method: "PATCH",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ name }),
+                    body: JSON.stringify({ name, appProperties: { app: "wonderland", role } }),
                   },
                 );
               } catch {}
@@ -761,7 +821,8 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(meta),
           });
-          if (!createRes.ok) throw new Error(`Drive folder creation failed (${createRes.status})`);
+          if (!createRes.ok)
+            throw new Error(await driveErrorText(createRes, "Drive folder creation failed"));
           return (await createRes.json()).id;
         },
         driveFindFile = async (name, parentId, kind) => {
@@ -774,10 +835,22 @@
           if (kind) parts.push(`appProperties has { key='kind' and value='${driveEscapeQ(kind)}' }`);
           const q = encodeURIComponent(parts.join(" and "));
           const res = await driveFetch(
-            `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime,size)&pageSize=5`,
+            `https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime,size)&pageSize=10`,
           );
-          if (!res.ok) throw new Error(`Drive search failed (${res.status})`);
-          const data = await res.json();
+          if (!res.ok) throw new Error(await driveErrorText(res, "Drive search failed"));
+          let data = await res.json();
+          // Fallback: match by exact name inside parent folder if appProperties were missing
+          if (!data.files?.length) {
+            const fbParts = [
+              `name='${driveEscapeQ(name)}'`,
+              `'${driveEscapeQ(parentId)}' in parents`,
+              "trashed=false",
+            ];
+            const fbRes = await driveFetch(
+              `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(fbParts.join(" and "))}&orderBy=modifiedTime%20desc&fields=files(id,name,modifiedTime,size)&pageSize=10`,
+            );
+            if (fbRes.ok) data = await fbRes.json();
+          }
           return data.files?.[0] || null;
         },
         driveUploadMultipart = async (metadata, blob, existingFileId = "") => {
@@ -854,7 +927,7 @@
           const res = await driveFetch(
             `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
           );
-          if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
+          if (!res.ok) throw new Error(await driveErrorText(res, "Drive download failed"));
           return res.json();
         },
         buildDriveBackupPayload = () => {
@@ -867,12 +940,61 @@
             data: copy,
           };
         },
+        stateHasCoreData = (st) => {
+          if (!st || typeof st !== "object") return false;
+          const p = st.prof || {};
+          const arranged =
+            Object.keys(st.pos || {}).length +
+            Object.keys(st.size || {}).length +
+            Object.keys(st.roomMap || {}).length +
+            Object.keys(st.hideF || {}).length +
+            Object.keys(st.labelPos || {}).length +
+            (st.zo || []).length +
+            (st.zoGym || []).length;
+          return !!(
+            (p.name && p.name.trim()) ||
+            p.img ||
+            p.birthday ||
+            Number(st.xp || 0) > 0 ||
+            (st.tasks || []).length > 0 ||
+            (st.habits || []).length > 0 ||
+            arranged > 0
+          );
+        },
+        driveDataSummary = (st) => {
+          const p = st?.prof || {};
+          const arranged =
+            Object.keys(st?.pos || {}).length +
+            Object.keys(st?.size || {}).length +
+            Object.keys(st?.roomMap || {}).length +
+            Object.keys(st?.hideF || {}).length;
+          const bits = [];
+          if (p.name) bits.push(`Profile: ${p.name}${p.img ? " (+photo)" : ""}`);
+          else if (p.img) bits.push("Profile photo");
+          const lv = 1 + Math.floor(Number(st?.xp || 0) / 100);
+          if (Number(st?.xp || 0) > 0) bits.push(`Lv ${lv} (${st.xp} XP)`);
+          if ((st?.tasks || []).length) bits.push(`${st.tasks.length} task(s)`);
+          if (arranged) bits.push(`${arranged} arranged item(s)`);
+          return bits.length ? bits.join(" · ") : "Empty backup";
+        },
         driveApplyAppBackup = (payload, quiet = false) => {
           if (!payload?.data || typeof payload.data !== "object") return false;
+          const raw = payload.data;
           const localBoards = S.visionBoards;
+          const objOrEmpty = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
           const next = {
             ...D,
-            ...payload.data,
+            ...raw,
+            prof: { ...D.prof, ...objOrEmpty(raw.prof) },
+            pos: objOrEmpty(raw.pos),
+            size: objOrEmpty(raw.size),
+            labelPos: objOrEmpty(raw.labelPos),
+            labelFont: objOrEmpty(raw.labelFont),
+            labelHide: objOrEmpty(raw.labelHide),
+            hideF: objOrEmpty(raw.hideF),
+            roomMap: objOrEmpty(raw.roomMap),
+            zo: Array.isArray(raw.zo) ? raw.zo : [],
+            zoGym: Array.isArray(raw.zoGym) ? raw.zoGym : [],
             visionBoards: localBoards,
           };
           DRIVE_INLINE_VISION_FIELDS.forEach((k) => delete next[k]);
@@ -7095,35 +7217,50 @@
             const backupFile = await driveFindFile(DRIVE_BACKUP_NAME, rootId, "app_backup");
             let remotePayload = null;
             if (backupFile) {
-              try {
-                remotePayload = await driveDownloadJson(backupFile.id);
-              } catch {}
+              remotePayload = await driveDownloadJson(backupFile.id);
+              if (!remotePayload?.data || typeof remotePayload.data !== "object") {
+                throw new Error("Existing Google Drive backup could not be read — sync stopped so your Drive data is not overwritten.");
+              }
             }
             const localT = Number(S.t || 0);
             const remoteT = Number(remotePayload?.clientUpdatedAt || 0);
+            const localHasData = stateHasCoreData(S);
+            const remoteHasData = !!(remotePayload?.data && stateHasCoreData(remotePayload.data));
+            const remoteHasMissingProfileOrLayout = !!(
+              remotePayload?.data &&
+              ((!S.prof?.img && !!remotePayload.data?.prof?.img) ||
+                (!S.prof?.name && !!remotePayload.data?.prof?.name) ||
+                (!Object.keys(S.pos || {}).length && !!Object.keys(remotePayload.data?.pos || {}).length) ||
+                (!Object.keys(S.roomMap || {}).length && !!Object.keys(remotePayload.data?.roomMap || {}).length) ||
+                (!Object.keys(S.size || {}).length && !!Object.keys(remotePayload.data?.size || {}).length))
+            );
             let appStatus = "App data up to date";
             if (!remotePayload?.data) {
               await driveUploadAppDataSilent();
-              appStatus = "App data uploaded to Drive";
-            } else if (remoteT > localT + 2000) {
+              appStatus = `Uploaded (${driveDataSummary(S)})`;
+            } else if (
+              remoteT > localT + 2000 ||
+              (!localHasData && remoteHasData) ||
+              (opts.silentFirstCheck && remoteHasMissingProfileOrLayout)
+            ) {
               const visRes = await driveSyncVisionSilent(true);
               driveBusy = false;
               R();
               driveOpenConfirm(
-                "Newer data found in Google Drive",
-                `Google Drive has a newer backup (${remotePayload.exportedAt ? new Date(remotePayload.exportedAt).toLocaleString() : "newer"}). Replace this device's data with the Google Drive copy? Your Vision Board photos are already synced (${visRes.total} total).`,
+                "Load profile & data from Google Drive?",
+                `Found Drive backup (${remotePayload.exportedAt ? new Date(remotePayload.exportedAt).toLocaleString() : "saved"}): ${driveDataSummary(remotePayload.data)}. Replace this device's data (including profile pic, XP, and room arrangement)? Vision photos: ${visRes.total} total.`,
                 "Load from Drive",
                 async () => {
                   if (driveApplyAppBackup(remotePayload, false)) {
                     markDriveSynced();
-                    setDriveMsg(`Loaded newer app data + synced ${visRes.total} photo(s) from Drive (${driveLastSync}).`);
+                    setDriveMsg(`Loaded from Drive (${driveLastSync}): ${driveDataSummary(S)} · ${visRes.total} photo(s).`);
                   }
                 },
               );
               return;
             } else if (localT > remoteT || !opts.silentFirstCheck) {
               await driveUploadAppDataSilent();
-              appStatus = "App data synced to Drive";
+              appStatus = `Saved (${driveDataSummary(S)})`;
             }
             const visRes = await driveSyncVisionSilent(true);
             setDriveMsg(
@@ -7348,12 +7485,12 @@
             }
             driveOpenConfirm(
               "Restore app data from Google Drive?",
-              `Found backup from ${payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : "Google Drive"}. This will replace your current tasks, habits, journal, notes, and settings on this device. Your local Vision Board photos stay untouched.`,
+              `Found backup (${payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : "Google Drive"}): ${driveDataSummary(payload.data)}. This replaces your profile, XP, tasks, habits, journal, notes, room arrangement, and settings on this device. Your local Vision Board photos stay untouched.`,
               "Restore backup",
               async () => {
                 if (!driveApplyAppBackup(payload, false)) return;
                 markDriveSynced();
-                setDriveMsg(`App data restored from Drive (${driveLastSync}).`);
+                setDriveMsg(`Restored from Drive (${driveLastSync}): ${driveDataSummary(S)}.`);
               },
             );
           } catch (e) {
