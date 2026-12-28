@@ -487,6 +487,7 @@
               <div class="gdrive-head"><b>☁️ Google Sign-In &amp; Drive Sync</b></div>
               <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
               <div class="gdrive-acts">${googleSignInBtnHtml("Sign in with Google")}</div>
+              <small class="g-sub" style="display:block;margin-top:6px">Opens Google’s account chooser — pick any account or tap “Use another account”.</small>
             </div>`;
           }
           return `<div class="gdrive-card">
@@ -647,9 +648,10 @@
             try {
               if (interactive) {
                 try { window.google?.accounts?.id?.disableAutoSelect?.(); } catch {}
+                driveTokenClient = null;
               }
-              const promptMode = interactive ? "select_account" : "none";
-              driveTokenClient = window.google.accounts.oauth2.initTokenClient({
+              const promptMode = interactive ? "select_account consent" : "none";
+              const clientCfg = {
                 client_id: cfg.oAuthClientId,
                 scope: DRIVE_SCOPES.join(" "),
                 prompt: promptMode,
@@ -666,7 +668,9 @@
                   clearTimeout(timer);
                   finish(null, err?.type || "cancelled");
                 },
-              });
+              };
+              if (!interactive && hint) clientCfg.login_hint = hint;
+              driveTokenClient = window.google.accounts.oauth2.initTokenClient(clientCfg);
               const reqOpts = { prompt: promptMode };
               if (!interactive && hint) reqOpts.login_hint = hint;
               driveTokenClient.requestAccessToken(reqOpts);
