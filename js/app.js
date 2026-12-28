@@ -2517,14 +2517,44 @@
         if (showAlert) alert(lastEnergyMoveMsg);
         return { placed, usingWorkBlocks, totalSlots: candidateHours.length };
       };
+      const parentTaskOf = (task) => {
+        if (!task?.parentId) return null;
+        return (S.tasks || []).find((x) => x.id === task.parentId) || null;
+      };
+      const parentTitleOf = (task) => {
+        if (!task?.parentId) return "";
+        const live = parentTaskOf(task);
+        if (live?.n) return live.n;
+        const doneHit = (S.doneTasks || []).find((x) => x.task?.id === task.parentId);
+        return doneHit?.task?.n || task.parentName || "";
+      };
+      const taskDisplayTitle = (task) => {
+        if (!task) return "";
+        const pTitle = parentTitleOf(task);
+        return pTitle ? `${pTitle} - ${task.n}` : task.n;
+      };
+      const subTasksOf = (parentId) =>
+        (S.tasks || []).filter((x) => x.parentId === parentId);
       const renderSlotActionBar = (d) => {
         if (slotSelDate !== d || !slotSelHours.size) return "";
         const sorted = [...slotSelHours].sort((a, b) => a - b);
         const allWork = sorted.every((h) => isWorkSlot(d, h));
         const taskOpts = (S.tasks || [])
           .slice()
-          .sort((a, b) => sc(b) - sc(a))
-          .map((t) => `<option value="${esc(t.id)}">${QT[qd(t)]} ${esc(t.n)} (${t.im}/${t.ef})</option>`)
+          .sort((a, b) => {
+            const pA = parentTaskOf(a),
+              pB = parentTaskOf(b);
+            const gA = pA ? sc(pA) : sc(a),
+              gB = pB ? sc(pB) : sc(b);
+            if (gB !== gA) return gB - gA;
+            if ((a.parentId || a.id) === (b.parentId || b.id))
+              return (a.parentId ? 1 : 0) - (b.parentId ? 1 : 0);
+            return sc(b) - sc(a);
+          })
+          .map(
+            (t) =>
+              `<option value="${esc(t.id)}">${QT[qd(t)]} ${t.parentId ? "↳ " : ""}${esc(taskDisplayTitle(t))} (${t.im}/${t.ef})</option>`,
+          )
           .join("");
         return `<div class="dp-action-bar" role="region" aria-label="Selected time slots">
           <div class="dp-ab-head">
@@ -2605,8 +2635,11 @@
             const isSel = slotSelDate === cd && slotSelHours.has(h);
             const { active: hrTasks, done: hrDone } = tasksAtHour(cd, h);
             const taskTags = [
-              ...hrTasks.map((t) => `<button type="button" class="dp-task-pill" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(t.n)}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(t.n)}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`),
-              ...hrDone.map((t) => `<span class="dp-task-pill is-done">✓ ${esc(t.n)}</span>`),
+              ...hrTasks.map((t) => {
+                const label = taskDisplayTitle(t);
+                return `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(label)}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(label)}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`;
+              }),
+              ...hrDone.map((t) => `<span class="dp-task-pill is-done">✓ ${esc(taskDisplayTitle(t))}</span>`),
             ].join("");
             return `<tr class="${isSel ? "dp-row-sel" : ""}${isW ? " dp-row-work" : ""}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>💼</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
           }).join("")}</table></div>
@@ -4681,21 +4714,44 @@
           x
             ? `<em class="${dd(x) < 0 ? "od" : ""}">${l} ${x.slice(5)}</em>`
             : "",
-        tcard = (t) => {
+        tcard = (t, isSub = false) => {
           const q = qd(t),
             collapsed = collapsedTasks.has(t.id),
             timeLine = t.tstart || t.tend ? `${t.tstart || "?"}–${t.tend || "?"}` : "",
             targetDate = t.pl || t.dl || td(),
+            pTitle = parentTitleOf(t),
+            fullLabel = taskDisplayTitle(t),
+            subs = !isSub && !t.parentId ? subTasksOf(t.id) : [],
             notes = (t.no || "").trim(),
             summary = [
-              categoryName(t),
+              pTitle ? `↳ ${pTitle}` : categoryName(t),
               t.pl && `Plan ${t.pl}`,
               t.dl && `Due ${t.dl}`,
               timeLine,
+              subs.length ? `${subs.length} sub-task${subs.length === 1 ? "" : "s"}` : "",
             ]
               .filter(Boolean)
               .join(" · ");
-          return `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(t.n)}">✓</button><span class="q-suit">${QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name"><button type="button" class="tq-urgency-mini tq-time-link${timeLine ? " has-time" : ""}" onclick="A.openTimelineDay('${targetDate}')" title="${timeLine ? `Open ${esc(targetDate)} in Timeline (${esc(timeLine)})` : `Set time on ${esc(targetDate)} Timeline`}">⏱ ${timeLine || "No time set"}</button></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}"><label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div><div class="tq-link-row"><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${targetDate}')">🕒 Timeline</button><button type="button" class="g-btn sm" onclick="A.openPlannerDay('${targetDate}')">📅 Planner</button>${t.tstart || t.tend ? `<button type="button" class="s" onclick="A.taskUnassignTime('${t.id}')">Clear time</button>` : ""}</div></div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(t.n)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          const subAddHtml =
+            !isSub && !t.parentId
+              ? `<div class="tq-sub-box">
+                  <div class="tq-sub-head"><b>↳ Sub-tasks</b><small>${subs.length ? `${subs.length} active` : "Split this task into schedulable steps"}</small></div>
+                  <div class="tq-sub-add-row">
+                    <input id="tsub-${t.id}" placeholder="Add sub-task…" onkeydown="if(event.key==='Enter')A.tsubadd('${t.id}')" aria-label="New sub-task for ${esc(t.n)}">
+                    <button type="button" class="g-btn sm gold" onclick="A.tsubadd('${t.id}')">＋ Add</button>
+                  </div>
+                  <div class="tq-sub-time-row">
+                    <label>Plan<input id="tsub-pl-${t.id}" type="date" aria-label="Sub-task plan date"></label>
+                    <label>Start<input id="tsub-s-${t.id}" type="time" aria-label="Sub-task start time"></label>
+                    <label>End<input id="tsub-e-${t.id}" type="time" aria-label="Sub-task end time"></label>
+                  </div>
+                </div>`
+              : "";
+          const nestedSubsHtml = subs.length
+            ? `<div class="tq-sub-list">${subs.map((st) => tcard(st, true)).join("")}</div>`
+            : "";
+          const mainCard = `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}${isSub || t.parentId ? " is-subtask" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(fullLabel)}">✓</button><span class="q-suit">${isSub || t.parentId ? "↳" : QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name" title="${esc(fullLabel)}"><button type="button" class="tq-urgency-mini tq-time-link${timeLine ? " has-time" : ""}" onclick="A.openTimelineDay('${targetDate}')" title="${timeLine ? `Open ${esc(targetDate)} in Timeline (${esc(timeLine)})` : `Set time on ${esc(targetDate)} Timeline`}">⏱ ${timeLine || "No time set"}</button></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}">${pTitle ? `<div class="tq-sub-parent-tag">Main task: <b>${esc(pTitle)}</b> · shows in planner as <em>${esc(fullLabel)}</em></div>` : ""}<label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div><div class="tq-link-row"><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${targetDate}')">🕒 Timeline</button><button type="button" class="g-btn sm" onclick="A.openPlannerDay('${targetDate}')">📅 Planner</button>${t.tstart || t.tend ? `<button type="button" class="s" onclick="A.taskUnassignTime('${t.id}')">Clear time</button>` : ""}</div>${subAddHtml}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(fullLabel)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          return nestedSubsHtml ? `<div class="tq-task-group">${mainCard}${nestedSubsHtml}</div>` : mainCard;
         };
         vTimeline = () => {
           const categories = ensureTaskCategories(),
@@ -4747,13 +4803,14 @@
               const taskCards = [
                 ...hrTasks.map((t) => {
                   const overdue = t.dl && t.dl < todayStr;
-                  return `<div class="tl-task-chip${overdue ? " is-overdue" : ""}" style="--qc:${QC[qd(t)]}">
-                    <button type="button" class="tl-tk-chk" onclick="A.tdone('${t.id}')" aria-label="Complete ${esc(t.n)}">✓</button>
-                    <button type="button" class="tl-tk-main" onclick="A.tchip('${t.id}')"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b><small>${esc(t.tstart || hhLabel(h))}${t.tend ? "–" + esc(t.tend) : ""}</small></button>
-                    <button type="button" class="tl-tk-x" onclick="A.taskUnassignTime('${t.id}')" title="Remove from this slot" aria-label="Unassign ${esc(t.n)}">×</button>
+                  const label = taskDisplayTitle(t);
+                  return `<div class="tl-task-chip${overdue ? " is-overdue" : ""}${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}">
+                    <button type="button" class="tl-tk-chk" onclick="A.tdone('${t.id}')" aria-label="Complete ${esc(label)}">✓</button>
+                    <button type="button" class="tl-tk-main" onclick="A.tchip('${t.id}')" title="${esc(label)}"><span class="suit">${t.parentId ? "↳" : QT[qd(t)]}</span><b>${esc(label)}</b><small>${esc(t.tstart || hhLabel(h))}${t.tend ? "–" + esc(t.tend) : ""}</small></button>
+                    <button type="button" class="tl-tk-x" onclick="A.taskUnassignTime('${t.id}')" title="Remove from this slot" aria-label="Unassign ${esc(label)}">×</button>
                   </div>`;
                 }),
-                ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(t.n)}</b><small>Done</small></div>`),
+                ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(taskDisplayTitle(t))}</b><small>Done</small></div>`),
               ].join("");
               return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}${isNow ? " is-now" : ""}">
                 <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
@@ -4775,8 +4832,10 @@
                   <div class="row" style="margin:0 0 6px"><b>📋 Unscheduled tasks (${unscheduled.length})</b><small class="g-sub">${workCount ? `Tap a slot above or Fit into ${workCount} work slot${workCount === 1 ? "" : "s"}` : "Mark Work Session hours first, or Fit into daytime"}</small></div>
                   <div class="tl-unsched-list">${unscheduled
                     .map(
-                      (t) =>
-                        `<button type="button" class="tq-tl-chip" style="--qc:${QC[qd(t)]}" onclick="A.taskQuickAssign('${dKey}','${t.id}')" title="Assign ${esc(t.n)} to selected/next free slot"><span class="suit">${QT[qd(t)]}</span><b>${esc(t.n)}</b><small>${t.ef ? `E${t.ef}` : ""}${t.dl ? ` · due ${t.dl.slice(5)}` : ""}</small></button>`,
+                      (t) => {
+                        const label = taskDisplayTitle(t);
+                        return `<button type="button" class="tq-tl-chip${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.taskQuickAssign('${dKey}','${t.id}')" title="Assign ${esc(label)} to selected/next free slot"><span class="suit">${t.parentId ? "↳" : QT[qd(t)]}</span><b>${esc(label)}</b><small>${t.ef ? `E${t.ef}` : ""}${t.dl ? ` · due ${t.dl.slice(5)}` : ""}</small></button>`;
+                      },
                     )
                     .join("")}</div>
                 </div>`
@@ -4822,7 +4881,7 @@
                 const done = doneList.some(d => d.task?.id === t.id && d.completedDate === b.key);
                 const overdue = t.dl && t.dl < todayStr && b.key <= todayStr && !done;
                 const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
-                return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
+                return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${t.parentId ? "↳ " : ""}${esc(taskDisplayTitle(t))}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
               }).join("") : `<small class="g-sub">No tasks</small>`;
               const isToday = b.key === todayStr;
               return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><button type="button" class="tl-day-jump" onclick="A.openTimelineDay('${b.key}')" title="Open ${esc(b.key)} hour-by-hour"><b>${b.label}${isToday?' (Today)':''}</b> <span class="g-sub">${b.sub}</span></button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${b.key}')">🕒 Hours</button></div>${items}</div>`;
@@ -4848,7 +4907,7 @@
               const done = doneList.some(d => d.task?.id === t.id && d.completedDate === b.key);
               const overdue = t.dl && t.dl < todayStr && b.key <= todayStr && !done;
               const style = done ? 'border-left:3px solid #2e9d5a;background:#eaf7ee' : (overdue ? 'border-left:3px solid #d33;background:#fff1f1' : '');
-              return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${esc(t.n)}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
+              return `<div class="row" style="margin:4px 0;align-items:flex-start;${style}padding:4px 6px;border-radius:6px"><span class="tq-urgency-mini" style="min-width:90px">${t.tstart ? (t.tend ? `${t.tstart}–${t.tend}` : t.tstart) : "—"}</span><div style="flex:1"><b>${t.parentId ? "↳ " : ""}${esc(taskDisplayTitle(t))}</b><div class="g-sub">${esc(categoryName(t))}${done?' · ✅ done':''}${overdue?' · ⚠ overdue':''}</div></div>${done ? "" : `<button class="g-btn sm gold" onclick="A.tdone('${t.id}')">✓</button>`}<button class="g-btn sm" onclick="A.tchip('${t.id}')">Open</button></div>`;
             }).join("");
             const isToday = b.key === todayStr;
             return `<div class="card" style="margin:6px 0;${isToday?'border-color:var(--r)':''}"><div class="row" style="margin:0 0 4px"><button type="button" class="tl-day-jump" onclick="A.openTimelineDay('${b.key}')" title="Open ${esc(b.key)} hour-by-hour"><b>${b.label}${isToday?' (Today)':''}</b> <span class="g-sub">${b.sub}</span></button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${b.key}')">🕒 Hours</button></div>${items}</div>`;
@@ -4858,7 +4917,7 @@
             ${rows || '<div class="g-empty"><b>♠</b>No planned tasks this month.</div>'}`;
         },
         doneCard = (x) =>
-          `<div class="tc tq-card tq-done" data-suit="♦"><button class="q-chk" aria-label="Completed task">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.task.n)}</span></div><div class="q-meta"><span>Done ${esc(x.completedDate)}</span><span>+${x.points || 0} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo" aria-label="Undo completed task" onclick="A.tundo('${x.cid}')">↶</button></div></div>`,
+          `<div class="tc tq-card tq-done" data-suit="♦"><button class="q-chk" aria-label="Completed task">✓</button><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(taskDisplayTitle(x.task))}</span></div><div class="q-meta"><span>Done ${esc(x.completedDate)}</span><span>+${x.points || 0} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo" aria-label="Undo completed task" onclick="A.tundo('${x.cid}')">↶</button></div></div>`,
         claimedCard = (x) =>
           `<div class="tc tq-card tq-done tq-claimed" data-suit="♦"><span class="q-chk" aria-hidden="true">✓</span><div class="q-main"><div class="q-title"><span class="q-suit">♦</span><span class="t">${esc(x.reward.n)}</span></div><div class="q-meta"><span>Claimed ${esc(x.claimedDate)}</span><span>−${x.reward.c} pts</span></div></div><div class="q-acts"><button class="q-ico" title="Undo claim" aria-label="Undo claimed reward" onclick="A.runclaim('${x.cid}')">↶</button></div></div>`,
         vTask = () => {
@@ -4879,9 +4938,14 @@
             claimedRewards = (S.claimedRewards || []).slice(-50).reverse();
           const overview = `<div class="tq-priority-board"><h4>Importance at a glance</h4><div class="tq-priority-grid">${importanceBands.map((band) => `<div class="tq-priority-note"><small>${band.label}</small><b>${all.filter(band.match).length}</b><span>active task${all.filter(band.match).length === 1 ? "" : "s"}</span></div>`).join("")}</div></div><div class="tq-category-board"><div class="tq-category-heading"><h4>Category notebooks</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div><div class="tq-sticky-grid">${categories.map((category, index) => {
             const tasks = categoryTasks(category);
-            return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${esc(task.n)}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
+            return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${task.parentId ? "↳ " : ""}${esc(taskDisplayTitle(task))}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
           }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
-          const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${categoryTasks(activeCategory).length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div><div class="tq-add-time-row"><label class="tq-add-field">Plan date<input id=tpl type=date aria-label="Plan date"></label><label class="tq-add-field">Start<input id=tstart type=time aria-label="Start time"></label><label class="tq-add-field">End<input id=tend type=time aria-label="End time"></label></div><small class="tq-add-hint">Optional — setting a time links this task to Calendar Daily Planner &amp; Timeline.</small></div><div class="gal tq-task-list">${categoryTasks(activeCategory).map(tcard).join("")}</div>${categoryTasks(activeCategory).length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
+          const activeCatTasks = categoryTasks(activeCategory);
+          const activeCatIds = new Set(activeCatTasks.map((t) => t.id));
+          const notebookRoots = activeCatTasks.filter(
+            (t) => !t.parentId || !activeCatIds.has(t.parentId),
+          );
+          const notebook = `<div class="tq-notebook-heading"><button class="s" onclick="A.tpage('overview')">← All categories</button><h4>${esc(activeCategory.name)} notebook</h4><span>${activeCatTasks.length} active</span></div><div class="q-form tq-add"><div class="q-form-title">＋ Add to ${esc(activeCategory.name)}</div><div class="q-form-row"><input id=tn placeholder="Type a task, then press Enter" onkeydown="event.key=='Enter'&&A.tadd()"><button class="g-btn gold" onclick="A.tnew()">＋ New Task</button></div><div class="tq-add-time-row"><label class="tq-add-field">Plan date<input id=tpl type=date aria-label="Plan date"></label><label class="tq-add-field">Start<input id=tstart type=time aria-label="Start time"></label><label class="tq-add-field">End<input id=tend type=time aria-label="End time"></label></div><small class="tq-add-hint">Optional — setting a time links this task to Calendar Daily Planner &amp; Timeline.</small></div><div class="gal tq-task-list">${notebookRoots.map((t) => tcard(t, false)).join("")}</div>${activeCatTasks.length ? "" : '<div class="g-empty"><b>♠</b>This notebook is empty. Add a task to get started.</div>'}`;
           // done summary graph
           const dayCounts = {};
           done.forEach((x) => { const k = x.completedDate || "Unknown"; dayCounts[k] = (dayCounts[k] || 0) + 1; });
@@ -8822,6 +8886,11 @@
           if (!task) return;
           if (f === "rpi") x = Math.max(1, Math.min(3650, +x || 1));
           task[f] = x;
+          if (f === "n") {
+            (S.tasks || []).forEach((sub) => {
+              if (sub.parentId === i) sub.parentName = x;
+            });
+          }
           if ((f === "tstart" || f === "tend") && x) {
             if (!task.pl) task.pl = cd || td();
             if (f === "tstart") {
@@ -8931,6 +9000,10 @@
               t.pl = adv(t.pl);
               collapsedTasks.add(i);
             } else {
+              // Keep parentName on any remaining sub-tasks so their Planner/Timeline label stays "Main task - sub-task"
+              (S.tasks || []).forEach((x) => {
+                if (x.parentId === i) x.parentName = t.n;
+              });
               S.tasks = S.tasks.filter((x) => x.id != i);
               collapsedTasks.delete(i);
             }
@@ -8941,6 +9014,47 @@
             card.classList.add("tq-collapsing");
             setTimeout(finish, 220);
           } else finish();
+        },
+        tsubadd: (parentId) => {
+          const parent = S.tasks.find((x) => x.id === parentId);
+          if (!parent) return;
+          const name = v("tsub-" + parentId).trim();
+          if (!name) {
+            document.getElementById("tsub-" + parentId)?.focus();
+            return;
+          }
+          let pl = v("tsub-pl-" + parentId).trim() || parent.pl || "";
+          let tstart = v("tsub-s-" + parentId).trim();
+          let tend = v("tsub-e-" + parentId).trim();
+          if ((tstart || tend) && !pl) pl = cd || td();
+          if (tstart && (!tend || parseMinsOf(tend) <= parseMinsOf(tstart)))
+            tend = addOneHourHHMM(tstart);
+          const sub = {
+            id: id(),
+            n: name,
+            parentId: parent.id,
+            parentName: parent.n,
+            cat: parent.cat || selectedTaskCategory,
+            dl: parent.dl || "",
+            pl,
+            ...(tstart ? { tstart } : {}),
+            ...(tend ? { tend } : {}),
+            rp: "none",
+            rpi: 1,
+            ef: parent.ef || 2,
+            im: parent.im || 3,
+            ur: parent.ur || 1,
+            no: "",
+          };
+          S.tasks.push(sub);
+          collapsedTasks.delete(sub.id);
+          tx = sub.id;
+          save();
+          R();
+          setTimeout(() => {
+            const el = document.querySelector(`[data-task="${sub.id}"]`);
+            if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 70);
         },
         tundo: (i) => {
           const x = (S.doneTasks || []).find((d) => d.cid == i);
@@ -8963,6 +9077,12 @@
         },
         tdel: (i) => {
           if (sure(i)) {
+            (S.tasks || []).forEach((x) => {
+              if (x.parentId === i) {
+                delete x.parentId;
+                delete x.parentName;
+              }
+            });
             S.tasks = S.tasks.filter((x) => x.id != i);
             collapsedTasks.delete(i);
             save();
