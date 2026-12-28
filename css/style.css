@@ -5901,3 +5901,211 @@ button:active,
   background-color: #303030;
   opacity: 0.08;
 }
+
+/* ---- Subtle frosted glass enhancement + Wonderland Dark Mode ---- */
+.sheet {
+  backdrop-filter: blur(14px) saturate(1.15);
+  -webkit-backdrop-filter: blur(14px) saturate(1.15);
+}
+.card,
+.gdrive-card,
+.guide-pop {
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+[data-theme="dark"] {
+  --r: #d86480;
+  --c: rgba(34, 22, 30, 0.88);
+  --g: #e4c078;
+  --ok: #6ec090;
+  --k: #f5ebf0;
+  --p: rgba(168, 56, 86, 0.3);
+  --line: rgba(255, 225, 235, 0.16);
+}
+[data-theme="dark"] body {
+  background: radial-gradient(circle at top, #311722 0%, #140b10 100%);
+  color: var(--k);
+}
+[data-theme="dark"] .sheet,
+[data-theme="dark"] .guide-pop {
+  background: rgba(28, 18, 25, 0.86);
+  color: #f6ecf1;
+  border: 1px solid rgba(255, 220, 230, 0.16);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+}
+[data-theme="dark"] .card,
+[data-theme="dark"] .gdrive-card,
+[data-theme="dark"] .wc-card,
+[data-theme="dark"] .mn-card,
+[data-theme="dark"] .tq-card,
+[data-theme="dark"] .nc-card,
+[data-theme="dark"] .q-form {
+  background: rgba(42, 27, 36, 0.72);
+  color: #f4e9ee;
+  border-color: rgba(255, 220, 230, 0.15);
+}
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background: rgba(20, 12, 18, 0.8);
+  color: #f6ecf1;
+  border-color: rgba(255, 220, 230, 0.22);
+}
+[data-theme="dark"] .g-sub,
+[data-theme="dark"] small {
+  color: #c8b6c0;
+}
+[data-theme="dark"] .ab {
+  background: rgba(28, 18, 25, 0.9);
+  color: #f6ecf1;
+  border-color: rgba(228, 198, 138, 0.4);
+}
+[data-theme="dark"] .g-seg {
+  background: rgba(20, 12, 18, 0.65);
+  border-color: rgba(255, 220, 230, 0.14);
+}
+[data-theme="dark"] .g-seg button {
+  color: #e4d4dc;
+}
+[data-theme="dark"] .g-seg button.on {
+  background: #a83050;
+  color: #fff;
+}
+
+/* ---- New Aura/Wonderland controls ---- */
+.gdrive-quota {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(228, 198, 138, 0.14);
+  font-size: 11.5px;
+}
+.gdrive-quota.is-low {
+  background: rgba(200, 16, 46, 0.16);
+  border: 1px solid rgba(200, 16, 46, 0.4);
+}
+.gdrive-quota .g-bar {
+  margin-top: 4px;
+  height: 5px;
+}
+.gcal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 6px 0;
+}
+.gcal-ev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border-left: 3px solid var(--gc, #b3445e);
+  background: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+}
+[data-theme="dark"] .gcal-ev {
+  background: rgba(255, 255, 255, 0.06);
+}
+.gcal-ev .gcal-t {
+  font-weight: 700;
+  min-width: 50px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.gcal-ev b {
+  flex: 1;
+}
+.arr-extra-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+  flex-wrap: wrap;
+}
+.hidden-f-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(179, 68, 94, 0.12);
+}
+.task-energy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.task-energy-row .wc-sl-row {
+  flex: 1;
+  min-width: 170px;
+  margin: 0;
+}
+.mn-steps-box {
+  margin: 8px 0;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(179, 68, 94, 0.14);
+}
+[data-theme="dark"] .mn-steps-box {
+  background: rgba(255, 255, 255, 0.05);
+}
+.mn-steps-head {
+  margin-bottom: 4px;
+}
+.mn-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(179, 68, 94, 0.12);
+  font-size: 12.5px;
+}
+.mn-step-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  margin: 0;
+}
+.mn-step-row label.is-done span {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+.mn-step-row input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+.mn-step-acts {
+  display: inline-flex;
+  gap: 3px;
+}
+.mn-timeline {
+  margin: 4px 0;
+  opacity: 0.85;
+}
+.wc-nw-bar {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(228, 198, 138, 0.14);
+}
+.rt-actual {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(90, 155, 118, 0.2);
+  color: #2f6e49;
+}
+[data-theme="dark"] .rt-actual {
+  color: #8ee0ad;
+}
+

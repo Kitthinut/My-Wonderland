@@ -137,8 +137,7 @@
       </g>
     </svg>
 
-    <script src="firebase-config.js"></script>
-    <script src="firebase-drive-config.js?v=35"></script>
+    <script src="firebase-drive-config.js?v=36"></script>
     <script>
       (async () => {
         const furnitureFiles = [
@@ -169,7 +168,7 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        const JS_V = "35";
+        const JS_V = "36";
         for (const src of [
           `js/app.js?v=${JS_V}`,
           `addon.js?v=${JS_V}`,
@@ -249,7 +248,12 @@
           <button id="lh" class="s" onclick="A.hideL()">👁 Visible</button>
           <button class="s" onclick="A.resetL()">↺ label</button>
         </div>
+        <div class="arr-extra-row">
+          <button id="fh" class="s" onclick="A.hideF()">🙈 Hide item</button>
+          <button id="fr" class="s" onclick="A.moveRoom()">🚪 Move to Gym</button>
+        </div>
       </div>
+      <div id="hidden-f-bar" class="hidden-f-bar" hidden></div>
       <div id="dockbar">
         <button onclick="A.arr()">✅ Done arranging</button
         ><button class="s" onclick="A.rlay()">↺ Reset</button>

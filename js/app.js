@@ -1,7 +1,3 @@
-      const FB =
-        (typeof firebaseConfig !== "undefined" ? firebaseConfig : null) ||
-        window.FIREBASE_CONFIG ||
-        {};
       const KEY = "hl1",
         $ = (s) => document.querySelector(s),
         v = (i) => document.getElementById(i).value,
@@ -79,7 +75,11 @@
         labelPos: {},
         labelFont: {},
         labelHide: {},
-        guide: { dismissedDate: "" },
+        hideF: {},
+        roomMap: {},
+        darkMode: false,
+        energy: 80,
+        guide: { dismissedDate: "", lastShownDate: "" },
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
         visionBoards: { monthly: {}, yearly: {} },
@@ -111,18 +111,15 @@
         t: 0,
       };
       let S = { ...D, ...JSON.parse(localStorage[KEY] || "{}") },
-        uid,
-        fb,
         tm,
         cur,
         curF,
         dirty = 0,
         revision = 0,
-        unsub = null,
         syncMsg = "",
-        driveAuthObj = null,
         driveAccessToken = null,
         driveUser = null,
+        driveStorageQuota = null,
         driveBusy = false,
         driveSigningIn = false,
         driveMsg = "",
@@ -133,12 +130,16 @@
         driveSyncPending = false,
         driveVisionPending = false,
         driveTokenClient = null,
-        driveSilentTried = false,
         driveLinked = false,
         driveEmail = "",
-        pendingDriveAction = null,
-        cloudCleanMsg = "",
-        cloudCleanBusy = false;
+        gcalEventsByDate = {},
+        gcalLoading = false,
+        gcalMsg = "",
+        pendingDriveAction = null;
+      const applyTheme = () => {
+        document.documentElement.dataset.theme = S.darkMode ? "dark" : "light";
+      };
+      applyTheme();
       try {
         driveLastSync = localStorage.getItem(KEY + "_gdrive_sync") || "";
         driveLinked = localStorage.getItem(KEY + "_gdrive_linked") === "1";
@@ -152,6 +153,11 @@
         else if (S.rereadNotes === D.rereadNotes) S.rereadNotes = [];
         S.guide = { ...D.guide, ...(S.guide || {}) };
         S.reminder = { ...D.reminder, ...(S.reminder || {}) };
+        if (!S.hideF || typeof S.hideF !== "object") S.hideF = {};
+        if (!S.roomMap || typeof S.roomMap !== "object") S.roomMap = {};
+        if (typeof S.energy !== "number" || Number.isNaN(S.energy)) S.energy = 80;
+        S.energy = Math.max(0, Math.min(100, Math.round(S.energy)));
+        S.darkMode = !!S.darkMode;
         if (!Array.isArray(S.notesList)) S.notesList = [];
         else if (S.notesList === D.notesList) S.notesList = [];
         if (!S.oneThing || typeof S.oneThing !== "object")
@@ -381,8 +387,11 @@
           });
           return count;
         },
-        // ---- Google Drive integration (100% free 15 GB user Drive via drive.file scope; token strictly in memory)
-        DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"],
+        // ---- Google Drive + Read-Only Calendar (pure GIS OAuth; token strictly in memory)
+        DRIVE_SCOPES = [
+          "https://www.googleapis.com/auth/drive.file",
+          "https://www.googleapis.com/auth/calendar.readonly",
+        ],
         DRIVE_ROOT_FOLDER = "Wonderland data",
         DRIVE_VISION_FOLDER = "Vision Board",
         DRIVE_MANIFEST_NAME = "vision-board-manifest.json",
@@ -396,23 +405,28 @@
           "visionBoardsHd",
           "visionHd",
         ],
+        formatQuotaHtml = () => {
+          if (!driveStorageQuota || !driveStorageQuota.limit) return "";
+          const limit = Number(driveStorageQuota.limit || 0),
+            usage = Number(driveStorageQuota.usage || 0),
+            free = Math.max(0, limit - usage),
+            pct = limit > 0 ? Math.min(100, Math.round((usage / limit) * 100)) : 0,
+            gb = (b) => (b / 1073741824).toFixed(2),
+            isLow = pct >= 85 || free < 1073741824;
+          return `<div class="gdrive-quota${isLow ? " is-low" : ""}"><span>${isLow ? "⚠️ Low Drive storage: " : "Drive storage: "}<b>${gb(usage)} / ${gb(limit)} GB</b> (${gb(free)} GB free)</span><div class="g-bar"><i style="width:${pct}%"></i></div></div>`;
+        },
         driveStatusEls = () => {
           document.querySelectorAll("[data-gdrive-msg]").forEach((el) => {
             el.textContent =
               driveMsg ||
-              (driveUser && driveAccessToken
-                ? `Connected as ${driveUser.email || "Google user"}${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
-                : "Free cloud sync for ALL app data & full-quality Vision Board photos in your own Google Drive (15 GB free, no 1 MB limit).");
+              (driveAccessToken
+                ? `Connected as ${driveEmail || driveUser?.email || "Google user"} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
+                : "Sign in with Google to sync all data, full-quality Vision Board photos, and read-only Google Calendar.");
           });
         },
         setDriveMsg = (m) => {
           driveMsg = m;
           driveStatusEls();
-        },
-        setCloudCleanMsg = (m) => {
-          cloudCleanMsg = m;
-          const el = $("#cloud-clean-msg");
-          if (el) el.textContent = m;
         },
         markDriveSynced = () => {
           const ts = new Date().toLocaleTimeString();
@@ -465,11 +479,11 @@
             (hasToken
               ? `Connected as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}`
               : signedIn
-                ? `Signed in as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}. Tap Reconnect & Sync to refresh Drive access.`
-                : `Free cloud sync into your Google Drive folder "Wonderland data" (15 GB free, no 1 MB limit).${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
+                ? `Signed in as ${emailLabel} · Folder: "Wonderland data"${driveLastSync ? ` · Last sync ${driveLastSync}` : ""}. Tap Reconnect & Sync to refresh access.`
+                : `Free cloud sync into your Google Drive folder "Wonderland data" (15 GB free) + read-only Google Calendar.${driveLastSync ? ` Last sync: ${driveLastSync}.` : ""}`);
           if (!signedIn) {
             return `<div class="gdrive-card">
-              <div class="gdrive-head"><b>☁️ Google Drive Sync (Free)</b></div>
+              <div class="gdrive-head"><b>☁️ Google Sign-In &amp; Drive Sync</b></div>
               <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
               <div class="gdrive-acts">${googleSignInBtnHtml("Sign in with Google")}</div>
             </div>`;
@@ -477,6 +491,7 @@
           return `<div class="gdrive-card">
             <div class="gdrive-head"><b>☁️ Google Drive · Wonderland data${autoOn ? " · Auto" : ""}</b><span style="display:flex;gap:6px"><button type="button" class="s" onclick="A.driveSwitchAccount()" ${driveBusy ? "disabled" : ""}>Switch</button><button type="button" class="s" onclick="A.driveDisconnect()" ${driveBusy ? "disabled" : ""}>Disconnect</button></span></div>
             <div class="gdrive-status" data-gdrive-msg>${esc(status)}</div>
+            ${formatQuotaHtml()}
             <div class="gdrive-acts">
               <button type="button" class="g-btn sm pri" onclick="A.driveSyncAll()" ${driveBusy ? "disabled" : ""}>${hasToken ? "↻ Sync All Now" : "↻ Reconnect & Sync"}</button>
               <button type="button" class="g-btn sm" onclick="A.driveToggleAutoSync()">${autoOn ? "Auto-sync: ON" : "Auto-sync: OFF"}</button>
@@ -486,14 +501,14 @@
         },
         resolveDriveConfig = async () => {
           const curCfg = window.FIREBASE_DRIVE_CONFIG || {};
-          if (curCfg && curCfg.apiKey) return curCfg;
+          if (curCfg && curCfg.oAuthClientId) return curCfg;
           if (/(?:^|\.)github\.io$/i.test(location.hostname || "")) return null;
           try {
             const url = new URL("api/drive-config", document.baseURI);
             const res = await fetch(url.toString(), { cache: "no-store" });
             if (res.ok) {
               const fetched = await res.json();
-              if (fetched && fetched.apiKey) {
+              if (fetched && fetched.oAuthClientId) {
                 window.FIREBASE_DRIVE_CONFIG = fetched;
                 return fetched;
               }
@@ -528,17 +543,86 @@
             else localStorage.removeItem(KEY + "_gdrive_email");
           } catch {}
         },
-        fetchDriveAccountEmail = async (token) => {
+        fetchDriveAccountInfo = async (token) => {
           try {
             const res = await fetch(
-              "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+              "https://www.googleapis.com/drive/v3/about?fields=storageQuota,user(emailAddress,displayName)",
               { headers: { Authorization: `Bearer ${token}` } },
             );
-            if (!res.ok) return "";
+            if (!res.ok) return null;
             const data = await res.json();
-            return String(data?.user?.emailAddress || "").trim();
+            if (data?.storageQuota) driveStorageQuota = data.storageQuota;
+            if (data?.user?.emailAddress) {
+              driveUser = { email: data.user.emailAddress, displayName: data.user.displayName || "" };
+              setDriveEmail(data.user.emailAddress);
+            }
+            return data;
           } catch {
-            return "";
+            return null;
+          }
+        },
+        fetchGoogleCalendarEvents = async (dateStr = cd) => {
+          if (!driveAccessToken) {
+            gcalMsg = "Connect Google Sign-In first to load your Calendar events.";
+            return false;
+          }
+          gcalLoading = true;
+          gcalMsg = "Loading Google Calendar events…";
+          R();
+          try {
+            const timeMin = `${dateStr}T00:00:00Z`;
+            const timeMax = `${dateStr}T23:59:59Z`;
+            const listRes = await driveFetch(
+              "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=10",
+            );
+            if (!listRes.ok) {
+              throw new Error(
+                listRes.status === 403
+                  ? "Calendar permission missing — disconnect and sign in again to allow calendar.readonly."
+                  : `Calendar list failed (${listRes.status})`,
+              );
+            }
+            const calList = ((await listRes.json()).items || []).filter(
+              (c) => c.selected !== false,
+            );
+            const allEvents = [];
+            for (const cal of calList.slice(0, 6)) {
+              const evRes = await driveFetch(
+                `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal.id)}/events?singleEvents=true&orderBy=startTime&timeMin=${encodeURIComponent(timeMin)}&timeMax=${encodeURIComponent(timeMax)}&maxResults=25`,
+              );
+              if (!evRes.ok) continue;
+              const evData = await evRes.json();
+              (evData.items || []).forEach((ev) => {
+                if (ev.status === "cancelled") return;
+                const sRaw = ev.start?.dateTime || ev.start?.date || "";
+                const time = ev.start?.dateTime
+                  ? new Date(ev.start.dateTime).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "All day";
+                allEvents.push({
+                  id: ev.id,
+                  title: ev.summary || "(No title)",
+                  time,
+                  calName: cal.summary || "Calendar",
+                  color: cal.backgroundColor || "#b3445e",
+                  sort: sRaw,
+                });
+              });
+            }
+            allEvents.sort((a, b) => String(a.sort).localeCompare(String(b.sort)));
+            gcalEventsByDate[dateStr] = allEvents;
+            gcalMsg = allEvents.length
+              ? `Loaded ${allEvents.length} event(s) for ${dateStr}`
+              : `No Google Calendar events on ${dateStr}.`;
+            return true;
+          } catch (e) {
+            gcalMsg = e?.message || "Could not load Google Calendar events.";
+            return false;
+          } finally {
+            gcalLoading = false;
+            R();
           }
         },
         requestDriveToken = async (opts = {}) => {
@@ -580,7 +664,7 @@
               const reqOpts = {
                 prompt: forceChooser ? "select_account" : interactive ? "select_account" : "none",
               };
-              if (hint) reqOpts.login_hint = hint;
+              if (!forceChooser && hint) reqOpts.login_hint = hint;
               driveTokenClient.requestAccessToken(reqOpts);
             } catch {
               clearTimeout(timer);
@@ -591,60 +675,27 @@
         ensureDriveAccess = async (interactive = true, forceChooser = false) => {
           if (driveAccessToken && !forceChooser) return true;
           if (!interactive) return false;
-          // Use the isolated Firebase Auth secondary app ("wonderland-drive") with prompt=select_account.
-          // It routes OAuth through firebaseapp.com (avoiding GIS origin_mismatch on GitHub Pages / preview origins)
-          // while staying completely separate from the user's Firebase email/password account and Chrome profile.
-          const da = await initDriveAuth();
-          if (!da) return false;
-          const provider = new da.a.GoogleAuthProvider();
-          DRIVE_SCOPES.forEach((sc) => provider.addScope(sc));
-          const params = { prompt: "select_account" };
-          if (!forceChooser && driveEmail) params.login_hint = driveEmail;
-          provider.setCustomParameters(params);
-          const result = await da.a.signInWithPopup(da.auth, provider);
-          const cred = da.a.GoogleAuthProvider.credentialFromResult(result);
-          if (!cred?.accessToken) return false;
-          driveAccessToken = cred.accessToken;
-          driveUser = result.user;
-          if (result.user?.email) setDriveEmail(result.user.email);
+          const res = await requestDriveToken({ interactive: true, forceChooser });
+          if (!res.token) {
+            if (res.reason === "unavailable") {
+              throw new Error(
+                "Google Sign-In client ID is missing or blocked from loading.",
+              );
+            }
+            if (res.reason === "popup_failed_to_open") {
+              throw new Error("Popup was blocked by your browser — allow popups and try again.");
+            }
+            if (res.reason === "popup_closed" || res.reason === "cancelled") {
+              return false;
+            }
+            throw new Error(
+              `Google Sign-In failed (${res.reason}). Make sure "${location.origin}" is added to Authorized JavaScript origins in Google Cloud Console.`,
+            );
+          }
           driveLinked = true;
           try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
+          await fetchDriveAccountInfo(res.token);
           return true;
-        },
-        initDriveAuth = async () => {
-          if (driveAuthObj) return driveAuthObj;
-          const cfg = await resolveDriveConfig();
-          if (!cfg || !cfg.apiKey) return null;
-          const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
-          const [a, p] = await Promise.all(["app", "auth"].map((m) => import(u + m + ".js")));
-          // Always isolate Google Drive in its own named Firebase app so it never collides
-          // with the user's Firebase email/password account or Chrome profile session.
-          const apps = a.getApps();
-          const appInst =
-            apps.find((x) => x.name === "wonderland-drive") ||
-            a.initializeApp(cfg, "wonderland-drive");
-          const auth = p.getAuth(appInst);
-          try {
-            if (p.setPersistence && p.browserLocalPersistence) {
-              await p.setPersistence(auth, p.browserLocalPersistence);
-            }
-          } catch {}
-          driveAuthObj = { a: p, auth };
-          p.onAuthStateChanged(auth, (uObj) => {
-            if (!uObj) {
-              if (!driveAccessToken) driveUser = null;
-              if (curF === vVisionBoard || curF === vSet) R();
-            } else {
-              driveUser = uObj;
-              if (!driveEmail && uObj.email) setDriveEmail(uObj.email);
-              driveLinked = true;
-              try { localStorage.setItem(KEY + "_gdrive_linked", "1"); } catch {}
-              // Do NOT fire automatic prompt=none requests on startup — in Chrome profiles
-              // where another email is default, that triggers an "access blocked" reload loop.
-              if (curF === vVisionBoard || curF === vSet) R();
-            }
-          });
-          return driveAuthObj;
         },
         driveFetch = async (url, opts = {}) => {
           if (!driveAccessToken) {
@@ -814,7 +865,6 @@
           const next = {
             ...D,
             ...payload.data,
-            uid: uid || payload.data.uid || "",
             visionBoards: localBoards,
           };
           DRIVE_INLINE_VISION_FIELDS.forEach((k) => delete next[k]);
@@ -823,6 +873,7 @@
           S = next;
           ensureHomePreferences();
           ensureBrainDump(S);
+          applyTheme();
           revision++;
           dirty = 0;
           try { window.guard && window.guard(); } catch {}
@@ -992,56 +1043,6 @@
             runDriveBackgroundSync();
           }, delay);
         },
-        deleteCloudVisionBoards = async (targetUid) => {
-          if (!targetUid || !fb) {
-            throw new Error("Not signed in to Firebase.");
-          }
-          let docsDeleted = 0;
-          const subCols = ["visionBoards", "visionBoardsHd", "vision"];
-          for (let ci = 0; ci < subCols.length; ci++) {
-            const colName = subCols[ci];
-            try {
-              const col = fb.s.collection(fb.db, "users", targetUid, colName);
-              const snap = await fb.s.getDocs(col);
-              const refs = snap.docs.map((d) => d.ref);
-              for (let i = 0; i < refs.length; i += 20) {
-                const chunk = refs.slice(i, i + 20);
-                await Promise.all(chunk.map((r) => fb.s.deleteDoc(r)));
-                docsDeleted += chunk.length;
-              }
-            } catch (e) {
-              if (ci === 0) throw e;
-              console.warn(`Legacy subcollection ${colName} cleanup skipped:`, e?.message || e);
-            }
-          }
-          let fieldsRemoved = 0;
-          const removedFields = [];
-          const userRef = fb.s.doc(fb.db, "users", targetUid);
-          try {
-            const userSnap = fb.s.getDoc ? await fb.s.getDoc(userRef) : null;
-            const exists = userSnap ? (typeof userSnap.exists === "function" ? userSnap.exists() : !!userSnap.exists) : true;
-            if (exists) {
-              const data = userSnap && userSnap.data ? userSnap.data() || {} : null;
-              const fieldsToDrop = {};
-              if (fb.s.deleteField) {
-                DRIVE_INLINE_VISION_FIELDS.forEach((field) => {
-                  if (!data || Object.prototype.hasOwnProperty.call(data, field)) {
-                    fieldsToDrop[field] = fb.s.deleteField();
-                    if (data) removedFields.push(field);
-                  }
-                });
-                const keys = Object.keys(fieldsToDrop);
-                if (keys.length) {
-                  await fb.s.updateDoc(userRef, fieldsToDrop);
-                  fieldsRemoved = data ? removedFields.length : keys.length;
-                }
-              }
-            }
-          } catch (e) {
-            if (e?.code !== "not-found") throw e;
-          }
-          return { docsDeleted, fieldsRemoved, removedFields };
-        },
         syncState = (m) => {
           syncMsg = m;
           const e = $("#syncst");
@@ -1049,119 +1050,9 @@
           const b = $("#bd-sync");
           if (b) b.textContent = m;
         },
-        push = () => {
-          if (!uid || !fb) return Promise.resolve(false);
-          if (Array.isArray(S.visionPics)) ensureVisionBoards();
-          const removed = prune();
-          if (removed) {
-            revision++;
-            if (!persistLocal()) return Promise.resolve(false);
-          }
-          // Vision Board photos stay local on each device (and optional Google Drive) — never sent to Firebase
-          const cloudState = { ...S, uid };
-          delete cloudState.visionBoards;
-          delete cloudState.visionBoardsPending;
-          delete cloudState.visionPics;
-          delete cloudState.visionBoardsInline;
-          delete cloudState.visionUpdatedAt;
-          const pushedUid = uid,
-            pushedRevision = revision;
-          syncState("Syncing…");
-          return (async () => {
-            try {
-              const snapshot = clean(cloudState);
-              if (new Blob([JSON.stringify(snapshot)]).size > limitBytes()) {
-                syncState("Sync blocked: data is too large; local data is kept.");
-                return false;
-              }
-              await fb.s.setDoc(fb.s.doc(fb.db, "users", pushedUid), snapshot);
-              if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push();
-              dirty = 0;
-              const archiveSynced = await flushArchive();
-              if (uid !== pushedUid) return true;
-              if (revision !== pushedRevision) return push();
-              syncState(
-                archiveSynced
-                  ? "Synced " + new Date().toLocaleTimeString()
-                  : "Main data synced; archive pending.",
-              );
-              return archiveSynced;
-            } catch (e) {
-              console.error("Firebase sync failed:", e);
-              syncState("Sync failed: " + e.message);
-              return false;
-            }
-          })();
-        };
-      // ---- archive: entries the size guard removes are first queued, then saved to the account's private
-      // archive in Firebase (users/{uid}/archive), so nothing is ever lost.
-      const AK = KEY + "_arch";
-      const archive = (gone) => {
-          if (!uid || !gone.length) return false;
-          const a = {};
-          gone.forEach((g) => {
-            if (g.k !== undefined) (a[g.sec] = a[g.sec] || {})[g.k] = g.v;
-            else (a[g.sec] = a[g.sec] || []).push(g.v);
-          });
-          try {
-            const q = JSON.parse(localStorage[AK] || "[]");
-            if (!Array.isArray(q)) throw new Error("Archive queue is not an array.");
-            q.push({ id: id(), uid, t: Date.now(), a });
-            localStorage[AK] = JSON.stringify(q);
-            return true;
-          } catch (e) {
-            console.error("Archive queue failed:", e);
-            syncState("Archive failed: " + e.message);
-            return false;
-          }
-        };
+        archive = () => false,
+        flushArchive = () => Promise.resolve(true);
       window.archiveEntries = archive;
-      let flushing = null;
-      const flushArchive = () => {
-          if (!uid || !fb) return Promise.resolve(false);
-          if (flushing) return flushing;
-          const archiveUid = uid;
-          const work = (async () => {
-            let q = [];
-            try {
-              q = JSON.parse(localStorage[AK] || "[]");
-              if (!Array.isArray(q)) throw new Error("Archive queue is not an array.");
-            } catch (e) {
-              console.error("Archive queue could not be read:", e);
-              syncState("Archive queue failed: " + e.message);
-              return false;
-            }
-            const mine = q.filter((x) => x.uid === archiveUid),
-              left = q.filter((x) => x.uid !== archiveUid);
-            let ok = true;
-            for (const x of mine) {
-              try {
-                await fb.s.setDoc(
-                  fb.s.doc(fb.db, "users", archiveUid, "archive", "a" + x.t + x.id),
-                  { t: x.t, json: JSON.stringify(x.a) },
-                );
-              } catch (e) {
-                console.error("Archive upload failed:", e);
-                syncState("Archive upload failed: " + e.message);
-                left.push(x); // keep it and retry on the next sync
-                ok = false;
-              }
-            }
-            try {
-              localStorage[AK] = JSON.stringify(left);
-            } catch (e) {
-              console.error("Archive queue update failed:", e);
-              syncState("Archive queue update failed: " + e.message);
-              ok = false;
-            }
-            return ok;
-          })();
-          flushing = work.finally(() => {
-            flushing = null;
-          });
-          return flushing;
-        };
       // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
       const bytes = () => new Blob([JSON.stringify(S)]).size,
         remoteBytes = () => {
@@ -1173,7 +1064,7 @@
         },
         limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
         prune = (target = limitBytes()) => {
-          if (!uid || remoteBytes() <= target) return 0;
+          if (remoteBytes() <= target) return 0;
           const items = [],
             collectDict = (o, sec, keep = 7) => {
               if (!o) return;
@@ -1255,139 +1146,79 @@
       };
       const guideSuggestionsList = () => {
         const today = td(),
-          soon = dayoff(today, 2),
-          hour = new Date().getHours(),
-          out = [];
+          energy = typeof S.energy === "number" ? S.energy : 80,
+          lowEnergy = energy < 45,
+          candidates = [];
 
-        // 1. Due or planned tasks (top 3 gentle picks)
-        const dueTasks = (S.tasks || [])
-          .filter((task) => {
-            const d = task.pl || task.dl;
-            return d && d <= soon;
-          })
-          .sort((a, b) => (a.pl || a.dl || "9").localeCompare(b.pl || b.dl || "9"));
-        dueTasks.slice(0, 2).forEach((top) => {
-          const due = top.pl || top.dl,
-            tag = due === today ? "Due today" : due < today ? "Waiting for you" : `Due ${due.slice(5)}`;
-          out.push({
+        // Score & pick ONLY the highest-priority actionable suggestions (not everything)
+        (S.tasks || []).forEach((task) => {
+          const d = task.pl || task.dl || "";
+          const overdue = d && d < today;
+          const dueToday = d === today;
+          const eff = +(task.ef || 3);
+          const imp = +(task.im || 3);
+          const urg = eu(task);
+          let score = imp * 10 + urg * 12;
+          if (overdue) score += 25;
+          else if (dueToday) score += 18;
+          if (lowEnergy && !overdue && !dueToday && eff >= 4) score -= 35;
+          if (lowEnergy && eff <= 2) score += 15;
+          candidates.push({
+            score,
             place: "💻 Desk",
-            kicker: tag,
-            title: top.n || "Open task",
-            detail: "Just start with this one small step — no need to finish everything at once.",
+            kicker: overdue ? "Overdue · Priority" : dueToday ? "Due today" : lowEnergy && eff <= 2 ? "Low-energy pick" : "Top priority",
+            title: task.n || "Open task",
+            detail: lowEnergy
+              ? `Energy Mode is ${energy}% — prioritized to fit your pace without draining you.`
+              : "Highest-priority action right now. Start with just 5 minutes.",
             action: "task",
             actionLabel: "Open Desk",
           });
         });
 
-        // 2. Food / water check
-        const mealsToday = (S.food || []).filter((x) => x.d === today),
-          waterToday = (S.water || {})[today] || 0;
-        if (!mealsToday.length || waterToday < 2) {
-          out.push({
+        const waterToday = (S.water || {})[today] || 0;
+        if (waterToday < 3) {
+          candidates.push({
+            score: lowEnergy ? 58 : 42,
             place: "🍎 Fridge",
-            kicker: "Nourishment",
-            title: !mealsToday.length ? "Log a meal or snack today" : "Have a glass of water",
-            detail: "Fueling up gently keeps your energy steady.",
+            kicker: "Energy boost",
+            title: "Have a glass of water",
+            detail: `Logged ${waterToday} glass${waterToday === 1 ? "" : "es"} today. Hydrating first helps focus and energy.`,
             action: "food",
             actionLabel: "Open Fridge",
           });
         }
 
-        // 3. Money check
-        const moneyToday = (S.money || []).filter((x) => x.d === today);
-        if (!moneyToday.length) {
-          out.push({
-            place: "🔐 Safe box",
-            kicker: "Money Check",
-            title: "Quick Safe box check-in",
-            detail: "Jot any spending or income today, or pause an impulse buy.",
-            action: "safe",
-            actionLabel: "Open Safe box",
+        const hour = new Date().getHours();
+        const routineKey = hour < 12 ? "m" : "n";
+        const nextRt = (S.rt?.[routineKey] || []).find((entry) => !S.rtl?.[today + entry.id]);
+        if (nextRt) {
+          candidates.push({
+            score: 48,
+            place: "🌳 Routine",
+            kicker: routineKey === "m" ? "Morning anchor" : "Night anchor",
+            title: nextRt.t,
+            detail: nextRt.time ? `Target time: ${nextRt.time}. One quick check-off keeps your rhythm steady.` : "One quick routine step for right now.",
+            action: "tree",
+            actionLabel: "Open Routine",
           });
         }
 
-        // 4. Move me quest
-        const gymQuests = S.gym?.quests || [],
-          gymDoneToday = gymQuests.some((q) => q.doneDates?.[today]);
-        if (gymQuests.length && !gymDoneToday) {
-          const nextQ = gymQuests.find((q) => !q.skippedDates?.[today]) || gymQuests[0];
-          out.push({
-            place: "🏃 Move me",
-            kicker: "Gentle Movement",
-            title: nextQ ? `Try "${nextQ.title}"` : "Move a little today",
-            detail: "Even a tiny slider nudge counts as moving today.",
-            action: "walk",
-            actionLabel: "Open Move me",
-          });
+        candidates.sort((a, b) => b.score - a.score);
+        if (!candidates.length) {
+          return [
+            {
+              place: "🌙 Rest",
+              kicker: "All clear",
+              title: "Just rest",
+              detail: "Nothing urgent is waiting. Breathe, sip water, or enjoy a guilt-free break.",
+              action: "rest",
+              actionLabel: "Take a rest",
+            },
+          ];
         }
-
-        // 5. Unticked habits (zero-guilt wording)
-        const habits = (S.habits || []).filter((h) => !S.hl?.[today + h.id]);
-        if (habits.length) {
-          const pickH = habits[0];
-          out.push({
-            place: "📌 Habit board",
-            kicker: "Easy Habit",
-            title: pickH.n,
-            detail: "Ready whenever you feel up to ticking one small habit today.",
-            action: "hab",
-            actionLabel: "Open Habit board",
-          });
-        }
-
-        // 6. Backlog task
-        const anyTask = (S.tasks || []).find((t) => !dueTasks.slice(0, 2).includes(t));
-        if (anyTask) {
-          out.push({
-            place: "💻 Desk",
-            kicker: "From your Desk",
-            title: anyTask.n || "Pick a saved task",
-            detail: "A waiting task you could chip away at for 5 minutes.",
-            action: "task",
-            actionLabel: "Open Desk",
-          });
-        }
-
-        // 7. Routine item
-        const routineOrder = hour < 12 ? ["m", "o", "n"] : ["n", "o", "m"];
-        for (const key of routineOrder) {
-          const item = (S.rt?.[key] || []).find(
-            (entry) => !S.rtl?.[today + entry.id],
-          );
-          if (item) {
-            out.push({
-              place: "🌳 Routine",
-              kicker: "Routine Step",
-              title: item.t,
-              detail: "A small routine step for right now.",
-              action: "tree",
-              actionLabel: "Open Routine",
-            });
-            break;
-          }
-        }
-
-        // 8. Quick mind dump or journal
-        out.push({
-          place: "📓 Journal",
-          kicker: "Check-in",
-          title: "Log wake time or mood",
-          detail: "Tap I'm up, Going to bed, or pick how you feel right now.",
-          action: "book",
-          actionLabel: "Open Journal",
-        });
-
-        // 9. Always include guilt-free "Just rest"
-        out.push({
-          place: "🌙 Rest",
-          kicker: "Permission to pause",
-          title: "Just rest",
-          detail: "You do not have to earn rest. Sip some water, breathe, or take a real break without guilt.",
-          action: "rest",
-          actionLabel: "Take a rest",
-        });
-
-        return out;
+        // Only surface the single highest-priority pick (plus at most 1 backup if user taps Next)
+        return candidates.slice(0, 2);
       };
       let guideIdx = 0;
       const guideSuggestion = () => {
@@ -1405,15 +1236,21 @@
       const openGuidePop = (isInitialOpen = false) => {
         const panel = $("#guide");
         if (!panel) return;
-        if (isInitialOpen && (guidePopSessionDismissed || entryGateActive)) return;
-        const today = td(),
-          list = guideSuggestionsList(),
+        const today = td();
+        if (isInitialOpen) {
+          if (guidePopSessionDismissed || entryGateActive) return;
+          if (S.guide?.lastShownDate === today) return;
+          S.guide = { ...(S.guide || {}), lastShownDate: today };
+          guidePopSessionDismissed = true;
+          try { persistLocal(); } catch {}
+        }
+        const list = guideSuggestionsList(),
           idx = ((guideIdx % list.length) + list.length) % list.length,
           s = list[idx],
           reminderDue = S.reminder?.enabled && S.reminder?.lastDate === today;
         panel.innerHTML = `<div class="guide-pop">
           <div class="guide-pop-head">
-            <span class="guide-pop-greet">✦ ${guideGreeting()} · ${idx + 1}/${list.length}</span>
+            <span class="guide-pop-greet">✦ Priority pick${list.length > 1 ? ` · ${idx + 1}/${list.length}` : ""}</span>
             <button type="button" class="s" data-guide-dismiss aria-label="Close suggestion">✕</button>
           </div>
           ${reminderDue ? '<div class="guide-reminder" role="status">⏰ Your scheduled check-in is due.</div>' : ""}
@@ -1424,8 +1261,8 @@
           </div>
           <div class="guide-pop-foot">
             <button type="button" class="g-btn pri" data-guide-action="${s.action}">${esc(s.actionLabel)}</button>
-            <button type="button" class="g-btn" data-guide-next>Next →</button>
-            <button type="button" class="g-btn" data-guide-dismiss>Later</button>
+            ${list.length > 1 ? '<button type="button" class="g-btn" data-guide-next>Next →</button>' : ""}
+            <button type="button" class="g-btn" data-guide-dismiss>Got it</button>
           </div>
         </div>`;
         panel.hidden = false;
@@ -1786,7 +1623,6 @@
         renderGuide();
         clearTimeout(tm);
         if (touch) {
-          if (uid && fb) tm = setTimeout(push, 600);
           scheduleDrivePush(3500);
         }
       };
@@ -2236,8 +2072,13 @@
         const x = (a || [])[i] || {};
         return `<div class=row style="gap:6px"><input type=checkbox style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('${k}',${i},'d',this.checked)" aria-label="done"><input value="${esc(x.t)}" oninput="A.pl('${k}',${i},'t',this.value)"></div>`;
       };
-      const gcs = () =>
-        `<p>Plans live in Google Calendar. No app sign-in needed there.</p><div class=row><button style="flex:1" onclick="A.gcal()">📅 Open Google Calendar</button></div><input id=et placeholder="New event"><div class=row><input id=es type=time value=09:00><input id=ee type=time value=10:00></div><button style="width:100%" onclick="A.cadd()">Add to Google Calendar</button>`;
+      const gcs = () => {
+        const evs = gcalEventsByDate[cd] || [];
+        const evHtml = evs.length
+          ? `<div class="gcal-list">${evs.map((e) => `<div class="gcal-ev" style="--gc:${esc(e.color)}"><span class="gcal-t">${esc(e.time)}</span><b>${esc(e.title)}</b><small>${esc(e.calName)}</small></div>`).join("")}</div>`
+          : `<small class="g-sub">${esc(gcalMsg || "Load your read-only Google Calendar events for this day.")}</small>`;
+        return `<div class="row" style="gap:6px;margin-bottom:6px"><button type="button" class="g-btn sm pri" style="flex:1" onclick="A.gcalLoad()" ${gcalLoading ? "disabled" : ""}>${gcalLoading ? "Loading…" : "↻ Load Events (" + cd + ")"}</button><button type="button" class="g-btn sm" onclick="A.gcal()">↗ Open Calendar</button></div>${evHtml}<div style="margin-top:8px"><input id=et placeholder="New event"><div class=row><input id=es type=time value=09:00><input id=ee type=time value=10:00></div><button style="width:100%" onclick="A.cadd()">Add to Google Calendar</button></div>`;
+      };
       // ---------- period / fertility calculation ----------
       const pShift = (d, n) => {
           const x = new Date(d + "T12:00:00");
@@ -2489,7 +2330,7 @@
             })
             .join("");
         hydrateVisionHdIds(pictures.map((p) => p.hdId).filter(Boolean));
-        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Full quality · saved locally &amp; synced via Google Drive when connected</small></div><div class="vision-head-acts">${uid ? `<button type="button" class="s" onclick="A.vboardDeleteCloud()" title="Delete old Vision Board photos stored in Firebase" ${cloudCleanBusy ? "disabled" : ""}>${cloudCleanBusy ? "Clearing…" : "🗑 Clear Cloud"}</button>` : ""}<span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
+        return `<section class="vision-board"><div class="g-seg tq-tabs"><button class="${isMonthly ? "on" : ""}" onclick="A.vboardMode('monthly')">Monthly vision</button><button class="${isMonthly ? "" : "on"}" onclick="A.vboardMode('yearly')">Year vision</button></div><div class="row"><button class="s" onclick="A.vboardShift(-1)" aria-label="Previous ${isMonthly ? "month" : "year"}">◀</button><b>${heading}</b><button class="s" onclick="A.vboardShift(1)" aria-label="Next ${isMonthly ? "month" : "year"}">▶</button></div><div class="vision-head"><div><b>✨ ${isMonthly ? "Monthly" : "Yearly"} vision board</b><small>Full quality · saved locally &amp; synced via Google Drive when connected</small></div><div class="vision-head-acts"><span>${filledCount}/10</span></div></div>${driveCardHtml(true)}<div class="vision-grid">${slots}</div></section>`;
       };
       const sure = (i) => {
         if (dc != i) {
@@ -2892,7 +2733,19 @@
                   isEdit = expandedManifest.has(m.id),
                   wkHits = w.filter((d) => mnMark(m, d)).length,
                   totalHits = Object.values(m.on || {}).filter(Boolean).length;
-                return (
+                  const stepsArr = Array.isArray(m.steps)
+                    ? m.steps
+                    : m.action
+                      ? String(m.action)
+                          .split(/[,;\n+]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .map((text, idx) => ({ id: `${m.id}_s${idx}`, text, done: false }))
+                      : [];
+                  const stepDoneCount = stepsArr.filter((st) => st.done).length,
+                    stepPct = stepsArr.length ? Math.round((stepDoneCount / stepsArr.length) * 100) : 0,
+                    timelineDates = Object.keys(m.on || {}).filter((d) => m.on[d]).sort().slice(-6);
+                  return (
                   `<div class="mn-card ${isDone ? "is-manifested" : ""}" style="--qc:${p.c}">` +
                   `<div class="mn-head">` +
                   `<span class="mn-cat">${p.e} ${esc(p.k)}</span>` +
@@ -2905,7 +2758,7 @@
                       `<label>Pillar<select onchange="A.mnset('${m.id}','cat',this.value)">${MN_PILLARS.map((pl) => `<option value="${pl.k}" ${m.cat === pl.k ? "selected" : ""}>${pl.e} ${pl.k}</option>`).join("")}</select></label>` +
                       `<label>I am manifesting…<input value="${esc(m.desire || "")}" onchange="A.mnset('${m.id}','desire',this.value)" placeholder="Your desire"></label>` +
                       `<label>How I feel now<input value="${esc(m.feeling || "")}" onchange="A.mnset('${m.id}','feeling',this.value)" placeholder="Grateful, calm, abundant…"></label>` +
-                      `<label>Aligned daily step<input value="${esc(m.action || "")}" onchange="A.mnset('${m.id}','action',this.value)" placeholder="Small aligned action"></label>` +
+                      `<label>Action plan (separate steps with commas)<input value="${esc(m.action || "")}" onchange="A.mnset('${m.id}','action',this.value)" placeholder="Step 1, Step 2"></label>` +
                       `<label>Affirmation<input value="${esc(m.affirmation || "")}" onchange="A.mnset('${m.id}','affirmation',this.value)" placeholder="Short empowering phrase"></label>` +
                       `<button type="button" class="g-btn sm pri" onclick="A.mnedit('${m.id}')">Done editing</button>` +
                       `</div>`
@@ -2914,25 +2767,36 @@
                       (m.feeling
                         ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💗 Feeling</span><span class="mn-tpl-v">${esc(m.feeling)}</span></div>`
                         : "") +
-                      (m.action
-                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">👣 Action</span><span class="mn-tpl-v">${esc(m.action)}</span></div>`
-                        : "") +
                       (m.affirmation
                         ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💬 Affirm</span><span class="mn-tpl-v">“${esc(m.affirmation)}”</span></div>`
                         : "") +
                       (!m.feeling && !m.action && !m.affirmation
-                        ? `<small class="g-sub">Tap ✎ to add your feeling, aligned step, or affirmation.</small>`
+                        ? `<small class="g-sub">Tap ✎ to add your feeling, action steps, or affirmation.</small>`
                         : "") +
                       `</div>`) +
+                  `<div class="mn-steps-box">` +
+                  `<div class="mn-steps-head"><small><b>Action plan</b> · ${stepDoneCount}/${stepsArr.length} (${stepPct}%)</small></div>` +
+                  `<div class="g-bar"><i style="width:${stepPct}%"></i></div>` +
+                  stepsArr
+                    .map(
+                      (st) =>
+                        `<div class="mn-step-row"><label class="${st.done ? "is-done" : ""}"><input type="checkbox" ${st.done ? "checked" : ""} onchange="A.mnsteptog('${m.id}','${st.id}')"><span>${esc(st.text)}</span></label><span class="mn-step-acts"><button type="button" class="s" title="Send step to Tasks" onclick="A.mnsteptotask('${m.id}','${st.id}')">→ Task</button><button type="button" class="s" title="Send step to Habits" onclick="A.mnsteptohabit('${m.id}','${st.id}')">→ Habit</button><button type="button" class="s" onclick="A.mnstepdel('${m.id}','${st.id}')" aria-label="Delete step">${dc === "mns:" + st.id ? "?" : "✕"}</button></span></div>`,
+                    )
+                    .join("") +
+                  `<div class="row" style="gap:6px;margin-top:4px"><input id="mns_${m.id}" placeholder="Add trackable action step…" onkeydown="if(event.key==='Enter')A.mnstepadd('${m.id}')"><button type="button" class="g-btn sm" onclick="A.mnstepadd('${m.id}')">＋ Step</button></div>` +
+                  `</div>` +
                   `<div class="mn-dots">${w
                     .map(
                       (d, di) =>
                         `<a class="${mnMark(m, d) ? "on" : ""}" onclick="A.mntick('${d}','${m.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`,
                     )
                     .join("")}</div>` +
+                  (timelineDates.length
+                    ? `<div class="mn-timeline"><small>Timeline: ${timelineDates.map((d) => `<span>${d.slice(5)}</span>`).join(" → ")}</small></div>`
+                    : "") +
                   `<div class="mn-foot"><span>🔥 ${mnStreak(m)}d streak · ${wkHits}/7 this week</span><span>${totalHits} day${totalHits === 1 ? "" : "s"} practiced</span></div>` +
                   `</div>`
-                );
+                  );
               })
               .join("") ||
             `<div class="g-empty"><b>✨</b>No manifestations ${manifestFilter === "manifested" ? "marked manifested yet" : "here yet"}. Use a template above to set your first intention!</div>`
@@ -4153,8 +4017,9 @@
               `<div class="q-form-row"><input id="wc_n" placeholder="What do you want to buy?" style="flex:2"><input id="wc_p" type="number" min="1" step="any" placeholder="Price (฿)" oninput="A.wcpreview()" style="flex:1;min-width:95px"></div>` +
               `<div id="wc_live" class="wc-live">Enter a price &amp; rate Need / Want — your <b>Should I buy?</b> score calculates automatically (at ${netDaily}฿/day spare).</div>` +
               `<div class="wc-sliders">` +
-              `<label class="wc-sl-row"><span>Need it?</span><input id="wc_need" type="range" min="1" max="10" value="3" oninput="A.wcpreview()"><b id="wc_need_v">3/10</b></label>` +
-              `<label class="wc-sl-row"><span>Want it?</span><input id="wc_want" type="range" min="1" max="10" value="7" oninput="A.wcpreview()"><b id="wc_want_v">7/10</b></label>` +
+              `<label class="wc-sl-row"><span>Need ↔ Want</span><input id="wc_nw" type="range" min="0" max="100" value="60" oninput="A.wcpreview()"><b id="wc_nw_v">Want 60</b></label>` +
+              `<label class="wc-sl-row"><span>Need it?</span><input id="wc_need" type="range" min="1" max="10" value="4" oninput="A.wcpreview()"><b id="wc_need_v">4/10</b></label>` +
+              `<label class="wc-sl-row"><span>Want it?</span><input id="wc_want" type="range" min="1" max="10" value="6" oninput="A.wcpreview()"><b id="wc_want_v">6/10</b></label>` +
               `</div>` +
               `<div class="q-form-row"><label class="fl">Why do I want it?<div class="wc-chips" style="margin:2px 0 4px"><button type="button" onclick="A.wcpick('wc_why','On sale / FOMO',this)">On sale / FOMO</button><button type="button" onclick="A.wcpick('wc_why','Boredom / stress',this)">Boredom</button><button type="button" onclick="A.wcpick('wc_why','Aesthetic / trend',this)">Trend</button><button type="button" onclick="A.wcpick('wc_why','Replace broken item',this)">Replace broken</button></div><input id="wc_why" oninput="A.wcpreview()" placeholder="Or type why…"></label></div>` +
               `<div class="q-form-row"><label class="fl">What will I do if I got it?<div class="wc-chips" style="margin:2px 0 4px"><button type="button" onclick="A.wcpick('wc_use','Use daily',this)">Use daily</button><button type="button" onclick="A.wcpick('wc_use','Use sometimes',this)">Sometimes</button><button type="button" onclick="A.wcpick('wc_use','Probably collect dust',this)">Collect dust</button></div><input id="wc_use" oninput="A.wcpreview()" placeholder="Or type how you will use it…"></label></div>` +
@@ -4188,7 +4053,13 @@
                   `<div>🕒 <b>${st.grossDays.toFixed(1)}</b> full workdays (${st.grossHrs.toFixed(1)} hrs @ ${st.w.daily}฿/day)</div>` +
                   `<div>🔥 Real cost: <strong>${st.netDays.toFixed(1)} days</strong> of leftover pay (${st.netDaily}฿/day after ${st.w.food}฿ food &amp; ${st.w.transport}฿ transport) · ≈ <b>${st.meals}</b> meals (฿50)</div>` +
                   `</div>` +
-                  `<div class="wc-meters"><div class="wc-meter"><b>${item.need}/10</b>Need</div><div class="wc-meter"><b>${item.want}/10</b>Want</div><div class="wc-meter"><b>${st.shouldBuy}/10</b>Auto buy score</div></div>` +
+                  `<div class="wc-meters"><div class="wc-meter"><b>${item.need}/10</b>Need</div><div class="wc-meter"><b>${item.want}/10</b>Want</div><div class="wc-meter"><b>${st.shouldBuy}/10</b>Auto score</div></div>` +
+                  (() => {
+                    const nw = typeof item.needWant === "number" ? item.needWant : Math.round((+item.want || 5) * 10);
+                    const autoRec = nw <= 35 && st.netDays <= 2 ? "Buy" : nw <= 65 && st.netDays <= 5 ? "Wait" : "Drop";
+                    const curRec = item.overrideRec || autoRec;
+                    return `<div class="wc-nw-bar"><label class="wc-sl-row"><span>Need (${100 - nw}) ↔ Want (${nw})</span><input type="range" min="0" max="100" value="${nw}" onchange="A.wcnw('${item.id}',this.value)"></label><div class="row" style="gap:6px;margin-top:4px"><small>Auto: <b>${autoRec}</b></small><select onchange="A.wcrec('${item.id}',this.value)" aria-label="Status override" style="width:auto;padding:3px 6px"><option value="" ${!item.overrideRec ? "selected" : ""}>Auto (${autoRec})</option><option value="Buy" ${curRec === "Buy" && item.overrideRec ? "selected" : ""}>Buy</option><option value="Wait" ${curRec === "Wait" && item.overrideRec ? "selected" : ""}>Wait</option><option value="Drop" ${curRec === "Drop" && item.overrideRec ? "selected" : ""}>Drop</option></select><button type="button" class="g-btn sm" onclick="A.wctotask('${item.id}')">→ Task</button></div></div>`;
+                  })() +
                   (item.why || item.use || item.dispose
                     ? `<div class="wc-qa">` +
                       (item.why ? `<div><span>Why:</span> ${esc(item.why)}</div>` : "") +
@@ -4250,7 +4121,16 @@
             u = eu(t) >= 3;
           return i && u ? 0 : i ? 1 : u ? 2 : 3;
         },
-        sc = (t) => t.im * 3 + eu(t) * 3 - t.ef,
+        sc = (t) => {
+          const base = t.im * 3 + eu(t) * 3 - t.ef;
+          const e = typeof S.energy === "number" ? S.energy : 80;
+          if (e < 45) {
+            const deadlineSoon = dd(t.dl) <= 1 || dd(t.pl) <= 1;
+            if (!deadlineSoon && +t.ef >= 4) return base - 8;
+            if (+t.ef <= 2) return base + 3;
+          }
+          return base;
+        },
         recentDone = () => (S.doneTasks || []).slice(-50);
       let taskPage = "overview",
         taskSection = "tasks",
@@ -4627,7 +4507,7 @@
           const notesCount = ensureNotesList().length;
           if (taskSection === "brain") taskSection = "tasks";
           return (
-            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "notes" ? "NOTES" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "notes" ? `${notesCount} saved note${notesCount === 1 ? "" : "s"}` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "notes" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div></div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "notes" ? "on" : ""}" onclick="A.tsection('notes')">📝 Notes${notesCount ? ` (${notesCount})` : ""}</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
+            `<div class="q-top tq-top"><div class="q-top-row"><div class="q-day">${taskSection == "tasks" ? "TASKS" : taskSection == "notes" ? "NOTES" : "REWARDS"} <small>notebook</small></div><small>${taskSection == "tasks" ? `${all.length} active · ${done.length} done` : taskSection == "notes" ? `${notesCount} saved note${notesCount === 1 ? "" : "s"}` : `${rewards.length} available · ${claimedRewards.length} claimed`}</small></div><div class="g-bar lt"><i style="width:${taskSection == "tasks" ? (all.length ? Math.min(100, (done.length / (done.length + all.length)) * 100) : 100) : taskSection == "notes" ? 100 : (rewards.length ? Math.min(100, (claimedRewards.length / (rewards.length + claimedRewards.length)) * 100) : 100)}%"></i></div><div class="tq-summary"><span>Points <b>${S.pts}</b></span><span>Rewards claimed <b>${S.claimed}</b></span></div>${taskSection === "tasks" ? `<div class="task-energy-row"><label class="wc-sl-row"><span>🔋 Energy</span><input type="range" min="0" max="100" value="${S.energy ?? 80}" oninput="A.setEnergy(this.value)"><b id="task-energy-lbl">${S.energy ?? 80}%</b></label><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">↻ Auto-reschedule</button></div>` : ""}</div><div class="g-seg tq-tabs tq-main-tabs"><button class="${taskSection == "tasks" ? "on" : ""}" onclick="A.tsection('tasks')">♠ Tasks</button><button class="${taskSection == "notes" ? "on" : ""}" onclick="A.tsection('notes')">📝 Notes${notesCount ? ` (${notesCount})` : ""}</button><button class="${taskSection == "rewards" ? "on" : ""}" onclick="A.tsection('rewards')">♦ Rewards</button></div>` +
             (taskSection == "notes"
               ? renderNotesCorner()
               : taskSection == "rewards"
@@ -4980,7 +4860,6 @@
         }
         return b;
       };
-      let acct = "";
       const AV = () =>
           S.prof.img
             ? `<img src="${S.prof.img}" alt="">`
@@ -4995,13 +4874,13 @@
         const loc = ensureWeatherLoc(),
           z = zodiacFromDate(S.prof.birthday);
         return `<h4>👤 Profile</h4><div class=row><span class="av big${S.prof.img ? "" : " raw"}">${AV()}</span><div style="flex:1"><input id=pn placeholder="Your name" value="${esc(S.prof.name)}" onchange="A.pname(this.value)"><input type=file accept="image/*" onchange="A.ppic(this)"></div></div><div class="row" style="margin-top:6px"><label style="flex:1">🎂 Birthday (for Morning Horoscope)<input id="pn-bday" type="date" value="${esc(S.prof.birthday || "")}" onchange="A.pbday(this.value)"></label><div style="min-width:110px;text-align:right"><small class="g-sub">${z ? esc(z.label) : "Not set"}</small></div></div><div class=sum><span>Level<br><b>${1 + Math.floor(S.xp / 100)}</b></span><span>Total XP<br><b>${S.xp}</b></span></div><div class=bar><i style="width:${S.xp % 100}%"></i></div><small>${100 - (S.xp % 100)} XP to the next level</small>
-<h4>☁️ Google Drive Sync (All Data &amp; Photos · Free)</h4>${driveCardHtml(false)}
-<h4>🔥 Optional / Legacy Firebase Account</h4><div class=card><p style="margin-top:0">${acct ? `Signed in as <b>${esc(acct)}</b>` : "Not signed in (optional — Google Drive above handles free sync for all data & photos)."}</p>${acct ? '<button class=s onclick="A.logout()">Sign out</button>' : `<div class=ed><label>Email<input id=lemail type=email placeholder="you@example.com"></label><label>Password<input id=lpw type=password></label></div><div class=row><button style="flex:1" onclick="A.login()">Sign in</button><button onclick="A.signup()">Create account</button></div>`}<p style="margin-bottom:0"><small>Firebase Sync: <span id=syncst>${esc(syncMsg)}</span> <button class=s onclick="A.sync()">↻ Sync now</button></small></p></div>
+<h4>🌗 Appearance &amp; Energy</h4><div class=card><div class="row" style="margin:0 0 8px"><span>Dark glass theme</span><button type="button" class="g-btn sm ${S.darkMode ? "pri" : ""}" onclick="A.toggleDarkMode()">${S.darkMode ? "🌙 Dark Mode ON" : "☀️ Light Mode"}</button></div><label class="wc-sl-row"><span>🔋 Energy Mode</span><input type="range" min="0" max="100" value="${S.energy ?? 80}" oninput="A.setEnergy(this.value)"><b id="energy-val-lbl">${S.energy ?? 80}%</b></label><small>Low energy (&lt;45%) automatically de-prioritizes high-effort tasks while keeping urgent deadlines on top.</small></div>
+<h4>☁️ Google Sign-In &amp; Drive Sync (Free)</h4>${driveCardHtml(false)}
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
-<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div>${uid ? `<div class=row style="margin-top:6px"><button type="button" class="g-btn sm danger" onclick="A.vboardDeleteCloud()" ${cloudCleanBusy ? "disabled" : ""}>${cloudCleanBusy ? "Deleting…" : "🗑 Delete old Vision Board photos from Firebase"}</button></div><div id="cloud-clean-msg" class="g-sub" style="margin-top:4px">${esc(cloudCleanMsg)}</div>` : ""}<small>Vision Board photos stay local on each device and sync at full quality to Google Drive. Firebase never receives Vision Board photos.</small></div>
-<h4>🛋 Arrange room</h4><small>Drag any furniture to where you want it.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Everything saves locally first (offline-ready) and syncs to your Google Drive folder "Wonderland data" at full quality when connected.</small></div>
+<h4>🛋 Arrange room</h4><small>Drag, resize, hide, or move furniture between Main Room and Gym.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       };
       // ---------- level, install, arrange
@@ -5029,13 +4908,54 @@
         e.preventDefault();
         dip = e;
       });
+      const homeSvgMap = new Map();
+      const registerFurnitureHomes = () => {
+        document.querySelectorAll(".w").forEach((g) => {
+          const k = g.dataset.k;
+          if (k && !homeSvgMap.has(k)) {
+            const owner = g.closest("svg");
+            if (owner) homeSvgMap.set(k, owner.id === "sv-gym" ? "gym" : "main");
+          }
+        });
+      };
+      registerFurnitureHomes();
+      function renderHiddenFurnitureBar() {
+        const bar = $("#hidden-f-bar");
+        if (!bar) return;
+        const hiddenKeys = Object.keys(S.hideF || {}).filter((k) => S.hideF[k]);
+        if (!hiddenKeys.length) {
+          bar.hidden = true;
+          bar.innerHTML = "";
+          return;
+        }
+        bar.hidden = false;
+        bar.innerHTML =
+          `<small>Hidden: </small>` +
+          hiddenKeys
+            .map((k) => {
+              const el = document.querySelector(`.w[data-k="${CSS.escape(k)}"]`);
+              const label = el?.dataset.n || el?.querySelector("text.lb")?.textContent || k;
+              return `<button type="button" class="s" onclick="A.showF('${esc(k)}')">👁 ${esc(label)}</button>`;
+            })
+            .join("");
+      }
       function applyPos() {
+        registerFurnitureHomes();
+        const mainLayer = document.getElementById("furniture-layer") || sv;
+        const gymSvg = document.getElementById("sv-gym");
         document.querySelectorAll(".w").forEach((g) => {
           const k = g.dataset.k,
             [b, c] = g.dataset.b.split(" ").map(Number),
             p = S.pos[k] || [0, 0],
             [sx, sy] = S.size[k] || [1, 1],
             [cx, cy] = centers.get(k) || [0, 0];
+          const targetRoom = S.roomMap?.[k] || homeSvgMap.get(k) || "main";
+          if (targetRoom === "gym" && gymSvg && g.closest("svg") !== gymSvg) {
+            gymSvg.appendChild(g);
+          } else if (targetRoom === "main" && mainLayer && g.closest("svg") !== sv) {
+            mainLayer.appendChild(g);
+          }
+          g.style.display = S.hideF?.[k] ? "none" : "";
           g.setAttribute(
             "transform",
             `translate(${b + p[0] + cx - cx * sx} ${c + p[1] + cy - cy * sy}) scale(${sx} ${sy})`,
@@ -5051,8 +4971,8 @@
           }
         });
         applyZ(sv);
-        const gymSvg = document.getElementById("sv-gym");
         if (gymSvg) applyZ(gymSvg);
+        renderHiddenFurnitureBar();
       }
       // ---- layers: furniture keep their DOM "slots"; we only swap which furniture sits in which slot
       const zSlots = new Map(),
@@ -5123,6 +5043,16 @@
         if (b) {
           b.textContent = S.labelHide[selK] ? "🙈 Hidden" : "👁 Visible";
           b.classList.toggle("on", !!S.labelHide[selK]);
+        }
+        const fh = $("#fh");
+        if (fh && selK) {
+          fh.textContent = S.hideF?.[selK] ? "👁 Show item" : "🙈 Hide item";
+          fh.classList.toggle("on", !!S.hideF?.[selK]);
+        }
+        const fr = $("#fr");
+        if (fr && selK) {
+          const curRoom = S.roomMap?.[selK] || homeSvgMap.get(selK) || "main";
+          fr.textContent = curRoom === "gym" ? "🏠 Move to Main" : "🚪 Move to Gym";
         }
       }
       function bindArrangeSvg(targetSvg) {
@@ -5538,53 +5468,16 @@
         briefLoading = true;
         briefStatusErr = "";
         R();
-        const weather = await fetchWeatherSnapshot(forceRefresh);
-        const ctx = buildBriefContext(weather);
-        const endpoint = "/api/gemini/brief";
-        const onGithubPages = /(?:^|\.)github\.io$/i.test(location.hostname || "");
-        if (onGithubPages) {
-          cache[section] = buildLocalFallbackBrief(section, ctx);
-          cache[section].staticNote =
-            "Running on GitHub Pages (Live Weather + PM2.5 + Local Analysis).";
-          briefLoading = false;
-          save(false);
-          R();
-          return;
-        }
         try {
-          const res = await fetch(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ section, context: ctx }),
-          });
-          const payload = await res.json().catch(() => null);
-          if (!res.ok || !payload?.ok) {
-            const errMsg = payload?.error || `HTTP ${res.status}`;
-            const fb = buildLocalFallbackBrief(section, ctx);
-            if (res.status === 404 || res.status === 405) {
-              fb.staticNote =
-                "Static host detected (Live Weather + PM2.5 + Local Analysis active).";
-            } else {
-              fb.serverNotice = errMsg;
-            }
-            cache[section] = fb;
-          } else {
-            cache[section] = {
-              mode: "gemini",
-              model: payload.model || "gemini-4-hydrogen",
-              fetchedAt: Date.now(),
-              weather,
-              data: payload.data || {},
-              sources: payload.sources || [],
-            };
-          }
+          const weather = await fetchWeatherSnapshot(forceRefresh);
+          const ctx = buildBriefContext(weather);
+          const localBrief = buildLocalFallbackBrief(section, ctx);
+          localBrief.staticNote =
+            "Live Open-Meteo Weather + PM2.5 + Local Analysis (100% free, no AI API).";
+          cache[section] = localBrief;
           save(false);
         } catch (err) {
-          const fb = buildLocalFallbackBrief(section, ctx);
-          fb.serverNotice =
-            `Offline or server unavailable (${err?.message || "network error"}) — showing local analysis.`;
-          cache[section] = fb;
-          save(false);
+          briefStatusErr = err?.message || "Could not refresh brief.";
         } finally {
           briefLoading = false;
           R();
@@ -5977,38 +5870,27 @@
           const targetWeek = wStart || weekStartOf(td());
           openWeeklyRecapPop(targetWeek, false);
         },
-        login: async () => {
-          syncState("Connecting…");
-          await fbReady;
-          if (!fb || !FB.apiKey)
-            return alert(
-              "Firebase config was not loaded. Check firebase-config.js.",
-            );
-          const email = v("lemail").trim(),
-            pw = v("lpw");
-          if (!email || !pw) return alert("Enter your email and password.");
-          try {
-            await fb.a.signInWithEmailAndPassword(fb.auth, email, pw);
-            R();
-          } catch (e) {
-            alert(`Sign-in failed: ${e.message}`);
-          }
+        toggleDarkMode: () => {
+          S.darkMode = !S.darkMode;
+          applyTheme();
+          save();
+          R();
         },
-        signup: async () => {
-          await fbReady;
-          if (!fb || !FB.apiKey)
-            return alert(
-              "Firebase config was not loaded. Check firebase-config.js.",
-            );
-          const email = v("lemail").trim(),
-            pw = v("lpw");
-          if (!email || !pw) return alert("Enter your email and password.");
-          try {
-            await fb.a.createUserWithEmailAndPassword(fb.auth, email, pw);
-            R();
-          } catch (e) {
-            alert(`Could not create account: ${e.message}`);
+        setEnergy: (val) => {
+          S.energy = Math.max(0, Math.min(100, Math.round(+val || 0)));
+          const el = $("#energy-val-lbl");
+          if (el) el.textContent = S.energy + "%";
+          const el2 = $("#task-energy-lbl");
+          if (el2) el2.textContent = S.energy + "%";
+          save();
+          if (curF === vTask) R();
+        },
+        gcalLoad: async () => {
+          if (!driveAccessToken) {
+            const ok = await A.driveConnect(false);
+            if (!ok) return;
           }
+          await fetchGoogleCalendarEvents(cd);
         },
         gcal: () =>
           window.open(
@@ -6126,12 +6008,21 @@
         mnadd: () => {
           const desire = v("mnd").trim();
           if (!desire) return alert("Write what you are manifesting first.");
+          const actionText = v("mna").trim();
+          const steps = actionText
+            ? actionText
+                .split(/[,;\n+]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .map((text) => ({ id: id(), text, done: false }))
+            : [];
           ensureManifestations().unshift({
             id: id(),
             cat: v("mnc") || "Mindset",
             desire,
             feeling: v("mnf").trim(),
-            action: v("mna").trim(),
+            action: actionText,
+            steps,
             affirmation: v("mnp").trim(),
             status: "active",
             on: {},
@@ -6141,6 +6032,77 @@
           xp(3);
           save();
           R();
+        },
+        mnensureSteps: (m) => {
+          if (!Array.isArray(m.steps)) {
+            m.steps = m.action
+              ? String(m.action)
+                  .split(/[,;\n+]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((text) => ({ id: id(), text, done: false }))
+              : [];
+          }
+          return m.steps;
+        },
+        mnstepadd: (mid) => {
+          const m = ensureManifestations().find((x) => x.id === mid);
+          const inp = document.getElementById("mns_" + mid);
+          const text = (inp?.value || "").trim();
+          if (!m || !text) return;
+          A.mnensureSteps(m).push({ id: id(), text, done: false });
+          save();
+          R();
+        },
+        mnsteptog: (mid, sid) => {
+          const m = ensureManifestations().find((x) => x.id === mid);
+          if (!m) return;
+          const st = A.mnensureSteps(m).find((x) => x.id === sid);
+          if (!st) return;
+          st.done = !st.done;
+          if (st.done) xp(3);
+          save();
+          R();
+        },
+        mnstepdel: (mid, sid) => {
+          if (!sure("mns:" + sid)) return;
+          const m = ensureManifestations().find((x) => x.id === mid);
+          if (!m) return;
+          m.steps = A.mnensureSteps(m).filter((x) => x.id !== sid);
+          save();
+          R();
+        },
+        mnsteptotask: (mid, sid) => {
+          const m = ensureManifestations().find((x) => x.id === mid);
+          if (!m) return;
+          const st = A.mnensureSteps(m).find((x) => x.id === sid);
+          if (!st) return;
+          S.tasks = S.tasks || [];
+          S.tasks.push({
+            id: id(),
+            n: st.text,
+            cat: ensureTaskCategories()[0].id,
+            im: 4,
+            ur: 3,
+            ef: 2,
+            pl: td(),
+            rep: "none",
+            no: `From Manifest: ${m.desire}`,
+          });
+          xp(2);
+          save();
+          alert(`Added "${st.text}" to Tasks!`);
+        },
+        mnsteptohabit: (mid, sid) => {
+          const m = ensureManifestations().find((x) => x.id === mid);
+          if (!m) return;
+          const st = A.mnensureSteps(m).find((x) => x.id === sid);
+          if (!st) return;
+          S.habits = S.habits || [];
+          S.habits.push({ id: id(), n: st.text });
+          xp(2);
+          save();
+          alert(`Added "${st.text}" to Habits!`);
         },
         mnedit: (mid) => {
           if (expandedManifest.has(mid)) expandedManifest.delete(mid);
@@ -6366,45 +6328,6 @@
           } else visionYear = String(+visionYear + delta);
           R();
         },
-        vboardDeleteCloud: () => {
-          if (!uid || !fb) {
-            setCloudCleanMsg("Sign in to Firebase first to clear old cloud photos.");
-            setDriveMsg("Sign in to Firebase first to clear old cloud photos.");
-            syncState("Sign in to Firebase first.");
-            return;
-          }
-          driveOpenConfirm(
-            "Delete old Firebase Vision Board photos?",
-            "This permanently removes any Vision Board photos & fields previously uploaded to Firebase (your local photos on this device and Google Drive backups will NOT be deleted).",
-            "Delete from Firebase",
-            async () => {
-              cloudCleanBusy = true;
-              setCloudCleanMsg("Deleting old Vision Board photos from Firebase…");
-              setDriveMsg("Deleting old Vision Board photos from Firebase…");
-              syncState("Deleting old Vision Board photos from Firebase…");
-              R();
-              try {
-                const res = await deleteCloudVisionBoards(uid);
-                const msg =
-                  res.docsDeleted === 0 && res.fieldsRemoved === 0
-                    ? "No old Vision Board photos or fields found in Firebase (already clean)."
-                    : `Deleted ${res.docsDeleted} Vision Board doc(s) and cleared ${res.fieldsRemoved} field(s)${res.removedFields?.length ? ` (${res.removedFields.join(", ")})` : ""} from Firebase.`;
-                setCloudCleanMsg(msg);
-                syncState(msg);
-                setDriveMsg(msg);
-              } catch (e) {
-                console.error("Firebase vision cleanup failed:", e);
-                const errMsg = `Could not delete Firebase vision photos: ${e?.code ? `${e.code}: ` : ""}${e?.message || e}`;
-                setCloudCleanMsg(errMsg);
-                syncState(errMsg);
-                setDriveMsg(errMsg);
-              } finally {
-                cloudCleanBusy = false;
-                R();
-              }
-            },
-          );
-        },
         driveConfirmOk: async () => {
           const fn = pendingDriveAction;
           pendingDriveAction = null;
@@ -6426,16 +6349,16 @@
         },
         driveSwitchAccount: () => A.driveConnect(true),
         driveConnect: async (forceChooser = true) => {
-          if (driveBusy) return;
+          if (driveBusy) return false;
           driveBusy = true;
           driveSigningIn = true;
-          setDriveMsg("Choose the Google account to use for Drive…");
+          setDriveMsg("Choose the Google account to use for Drive & Calendar…");
           R();
           try {
             const cfg = await resolveDriveConfig();
-            if (!cfg?.apiKey) {
+            if (!cfg?.oAuthClientId) {
               throw new Error(
-                "Could not load Google Drive configuration. Please refresh the page and try again.",
+                "Could not load Google OAuth Client ID. Check firebase-drive-config.js.",
               );
             }
             if (forceChooser) {
@@ -6444,7 +6367,7 @@
             const ok = await ensureDriveAccess(true, forceChooser);
             if (!ok) {
               setDriveMsg("Sign-in cancelled or access was not granted.");
-              return;
+              return false;
             }
             setDriveMsg(
               `Connected as ${driveEmail || driveUser?.email || "Google user"} · Folder: "Wonderland data"`,
@@ -6453,17 +6376,11 @@
             driveSigningIn = false;
             R();
             await A.driveSyncAll({ silentFirstCheck: true });
+            return true;
           } catch (e) {
             console.error("Google Drive sign-in failed:", e);
-            let msg = `Could not connect Google Drive: ${e?.message || e}`;
-            if (e?.code === "auth/popup-closed-by-user") msg = "Sign-in cancelled.";
-            else if (e?.code === "auth/popup-blocked")
-              msg = "Popup was blocked by your browser — allow popups for this site and try again.";
-            else if (e?.code === "auth/unauthorized-domain")
-              msg = `Domain "${location.hostname}" is not yet authorized in Firebase Console → Authentication → Settings → Authorized domains.`;
-            else if (e?.code === "auth/operation-not-allowed")
-              msg = "Google Sign-In is not enabled in the Firebase project yet.";
-            setDriveMsg(msg);
+            setDriveMsg(e?.message || "Could not connect Google Drive.");
+            return false;
           } finally {
             driveSigningIn = false;
             driveBusy = false;
@@ -6476,17 +6393,16 @@
           const oldToken = driveAccessToken;
           driveAccessToken = null;
           driveUser = null;
+          driveStorageQuota = null;
           driveLinked = false;
-          driveSilentTried = false;
+          gcalEventsByDate = {};
+          gcalMsg = "";
           setDriveEmail("");
           try { localStorage.removeItem(KEY + "_gdrive_linked"); } catch {}
           try {
             if (oldToken && window.google?.accounts?.oauth2?.revoke) {
               window.google.accounts.oauth2.revoke(oldToken, () => {});
             }
-          } catch {}
-          try {
-            if (driveAuthObj) await driveAuthObj.a.signOut(driveAuthObj.auth);
           } catch {}
           setDriveMsg("Disconnected from Google Drive.");
           R();
@@ -6767,10 +6683,6 @@
                 if (!driveApplyAppBackup(payload, false)) return;
                 markDriveSynced();
                 setDriveMsg(`App data restored from Drive (${driveLastSync}).`);
-                if (uid && fb) {
-                  dirty = 1;
-                  push();
-                }
               },
             );
           } catch (e) {
@@ -7384,8 +7296,16 @@
           A.wcpreview();
         },
         wcpreview: () => {
-          const need = +($("#wc_need")?.value || 3),
-            want = +($("#wc_want")?.value || 7),
+          const nwEl = $("#wc_nw");
+          if (nwEl) {
+            const nw = +nwEl.value;
+            if ($("#wc_nw_v"))
+              $("#wc_nw_v").textContent = nw <= 35 ? `Need ${100 - nw}` : nw >= 65 ? `Want ${nw}` : `Mix ${nw}`;
+            if ($("#wc_need")) $("#wc_need").value = Math.max(1, Math.min(10, Math.round((100 - nw) / 10) || 1));
+            if ($("#wc_want")) $("#wc_want").value = Math.max(1, Math.min(10, Math.round(nw / 10) || 1));
+          }
+          const need = +($("#wc_need")?.value || 4),
+            want = +($("#wc_want")?.value || 6),
             why = ($("#wc_why")?.value || "").trim(),
             use = ($("#wc_use")?.value || "").trim(),
             dispose = ($("#wc_dispose")?.value || "").trim(),
@@ -7406,6 +7326,41 @@
           live.className = `wc-live ${st.cls === "is-ok" ? "ok" : ""}`;
           live.innerHTML = `⏱ <b>${st.grossDays.toFixed(1)} workdays</b> (${st.grossHrs.toFixed(1)} hrs) · 🔥 <b>${st.netDays.toFixed(1)} spare days</b> drained (≈ ${st.meals} meals)<br>${st.verdict}`;
         },
+        wcnw: (wid, val) => {
+          const item = ensureWishCart().find((x) => x.id === wid);
+          if (!item) return;
+          const nw = Math.max(0, Math.min(100, Math.round(+val || 0)));
+          item.needWant = nw;
+          item.need = Math.max(1, Math.min(10, Math.round((100 - nw) / 10) || 1));
+          item.want = Math.max(1, Math.min(10, Math.round(nw / 10) || 1));
+          save();
+          R();
+        },
+        wcrec: (wid, val) => {
+          const item = ensureWishCart().find((x) => x.id === wid);
+          if (!item) return;
+          if (val) item.overrideRec = val;
+          else delete item.overrideRec;
+          save();
+          R();
+        },
+        wctotask: (wid) => {
+          const item = ensureWishCart().find((x) => x.id === wid);
+          if (!item) return;
+          S.tasks = S.tasks || [];
+          S.tasks.push({
+            id: id(),
+            n: `Decide/Buy: ${item.name} (฿${fmtM(item.price)})`,
+            cat: ensureTaskCategories()[0].id,
+            im: 3,
+            ur: 2,
+            ef: 1,
+            pl: td(),
+            rep: "none",
+          });
+          save();
+          alert(`Added "${item.name}" to Tasks!`);
+        },
         wcadd: () => {
           const name = ($("#wc_n")?.value || "").trim(),
             price = Math.max(0, +($("#wc_p")?.value || 0));
@@ -7421,8 +7376,9 @@
             else $("#wc_p")?.focus();
             return;
           }
-          const need = +($("#wc_need")?.value || 3),
-            want = +($("#wc_want")?.value || 7),
+          const needWant = +($("#wc_nw")?.value || 60),
+            need = +($("#wc_need")?.value || 4),
+            want = +($("#wc_want")?.value || 6),
             why = ($("#wc_why")?.value || "").trim(),
             use = ($("#wc_use")?.value || "").trim(),
             dispose = ($("#wc_dispose")?.value || "").trim(),
@@ -7431,6 +7387,7 @@
             id: id(),
             name,
             price,
+            needWant,
             need,
             want,
             shouldBuy,
@@ -8604,6 +8561,60 @@
           updateHide();
           save();
         },
+        hideF: () => {
+          if (!selK) return alert("Tap a furniture first.");
+          S.hideF = S.hideF || {};
+          S.hideF[selK] = !S.hideF[selK];
+          applyPos();
+          updateHide();
+          save();
+        },
+        showF: (k) => {
+          if (!k || !S.hideF) return;
+          delete S.hideF[k];
+          applyPos();
+          if (selK === k) updateHide();
+          save();
+        },
+        moveRoom: () => {
+          if (!selK) return alert("Tap a furniture first.");
+          const gymSvg = document.getElementById("sv-gym");
+          if (!gymSvg) {
+            return alert("Open Gym room once first so both rooms are ready.");
+          }
+          S.roomMap = S.roomMap || {};
+          const curRoom = S.roomMap[selK] || homeSvgMap.get(selK) || "main";
+          const nextRoom = curRoom === "gym" ? "main" : "gym";
+          S.roomMap[selK] = nextRoom;
+          S.pos[selK] = [0, 0];
+          applyPos();
+          updateHide();
+          save();
+        },
+        autoReschedule: () => {
+          const today = td();
+          const plan = (S.plan[today] = S.plan[today] || {});
+          plan.s = plan.s || {};
+          const tasks = [...(S.tasks || [])].sort((a, b) => sc(b) - sc(a));
+          const nowHr = Math.max(8, Math.min(20, new Date().getHours()));
+          let slot = nowHr;
+          let placed = 0;
+          tasks.forEach((task) => {
+            while (slot <= 22 && plan.s[slot]) slot++;
+            if (slot > 22) return;
+            plan.s[slot] = task.n || "Task";
+            task.pl = today;
+            slot++;
+            placed++;
+          });
+          save();
+          R();
+          alert(
+            placed
+              ? `Auto-rescheduled ${placed} task${placed === 1 ? "" : "s"} into free slots today (ordered by Priority + Energy ${S.energy ?? 80}%).`
+              : "No free slots left between now and 22:00 today.",
+          );
+        },
         zmove: (d) => {
           if (!selK) return alert("Tap a furniture first.");
           const root = roomSvgFor(),
@@ -8638,6 +8649,8 @@
         },
         rlay: () => {
           S.pos = {};
+          S.hideF = {};
+          S.roomMap = {};
           save();
           applyPos();
         },
@@ -8784,40 +8797,7 @@
           save();
           R();
         },
-        logout: async () => {
-          clearTimeout(tm);
-          if (uid && fb && (dirty || S.t)) {
-            const synced = await push();
-            if (!synced) {
-              return alert(
-                "Sign-out canceled because the latest data could not sync. Your data is still saved on this device. Try again when online.",
-              );
-            }
-          }
-          if (unsub) {
-            unsub();
-            unsub = null;
-          }
-          try {
-            await fb.a.signOut(fb.auth);
-          } catch (e) {
-            console.error("Sign-out failed:", e);
-            return alert(`Sign-out failed: ${e.message}`);
-          }
-          const keepLocalBoards = S.visionBoards;
-          uid = null;
-          acct = "";
-          S = { ...D, visionBoards: keepLocalBoards || { monthly: {}, yearly: {} } };
-          revision++;
-          dirty = 0;
-          localStorage[KEY] = JSON.stringify(S);
-          try {
-            window.guard && window.guard();
-          } catch {}
-          applyPos();
-          badge();
-          R();
-        },
+        logout: async () => A.driveDisconnect(),
         ppic: (i) => {
           const f = i.files[0];
           if (!f) return;
@@ -8980,10 +8960,7 @@
           const a = calcStats().attrs.find((x) => x.k === k);
           if (a) show(`${a.icon} ${k} guide`, () => vStatGuide(k));
         },
-        sync: () => {
-          if (!uid || !fb) return alert("Sign in first to sync.");
-          push();
-        },
+        sync: () => A.driveSyncAll(),
         // storage housekeeping
         slim: () => {
           S.storeLimit = Math.max(1, Math.min(500, +v("slim") || 500));
@@ -9105,126 +9082,11 @@
         A.close();
       });
       window.addEventListener("online", () => {
-        flushArchive();
-        if (uid && fb && dirty) push();
+        if (driveAccessToken && S.driveAutoSync !== false && dirty) scheduleDrivePush(1500);
       });
-      // ---------- Firebase sync (loads only when configured; app works locally without it)
-      const fbReady = (async () => {
-        if (!FB.apiKey) return null;
-        try {
-          const u = "https://www.gstatic.com/firebasejs/10.12.2/firebase-",
-            [a, p, s] = await Promise.all(
-              ["app", "auth", "firestore"].map((m) => import(u + m + ".js")),
-            ),
-            app = a.initializeApp(FB);
-          fb = { a: p, s, auth: p.getAuth(app), db: s.getFirestore(app) };
-          // Replace local state with the cloud copy for this account, while keeping Vision Board photos local to this device.
-          const adopt = async (r) => {
-            const localBoardsBefore = clean(S.visionBoards || { monthly: {}, yearly: {} });
-            const next = { ...D, ...r, uid, visionBoards: localBoardsBefore };
-            delete next.visionBoardsInline;
-            delete next.visionBoardsPending;
-            delete next.visionPics;
-            delete next.visionUpdatedAt;
-            const trimmed =
-              (next.doneTasks || []).length > 50 ||
-              (next.claimedRewards || []).length > 50;
-            next.doneTasks = (next.doneTasks || []).slice(-50);
-            next.claimedRewards = (next.claimedRewards || []).slice(-50);
-            ensureVisionBoards(next);
-            if (!persistLocal(next)) return;
-            S = next;
-            collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
-            ensureHomePreferences();
-            ensureBrainDump(S);
-            revision++;
-            dirty = 0;
-            try {
-              window.guard && window.guard();
-            } catch {}
-            applyPos();
-            badge();
-            renderOneThingBar();
-            renderGuide();
-            syncState("Synced " + new Date().toLocaleTimeString());
-            if (!document.activeElement.matches("input,textarea")) R();
-            hydrateVisionBoardHd(S.visionBoards);
-            if (trimmed) {
-              dirty = 1;
-              clearTimeout(tm);
-              tm = setTimeout(() => push(), 600);
-            }
-          };
-          p.onAuthStateChanged(fb.auth, (us) => {
-            uid = us?.uid || null;
-            acct = us?.email || "";
-            if (unsub) {
-              unsub();
-              unsub = null;
-            }
-            if (curF == vSet || curF == vVisionBoard) R();
-            if (!uid) return syncState("Not signed in");
-            flushArchive();
-            let first = true;
-            unsub = s.onSnapshot(
-              s.doc(fb.db, "users", uid),
-              (d) => {
-                const r = d.data(),
-                  mine = S.uid === uid; // local copy already belongs to this account
-                if (!r) {
-                  // Brand-new account: keep guest data and local Vision Board photos.
-                  if (S.uid && S.uid !== uid) {
-                    const keepBoards = S.visionBoards;
-                    S = { ...D, visionBoards: keepBoards || { monthly: {}, yearly: {} } };
-                    revision++;
-                  }
-                  S.uid = uid;
-                  S.t = Date.now();
-                  revision++;
-                  first = false;
-                  return push();
-                }
-                if (d.metadata.hasPendingWrites) return; // echo of our own local write
-                if (first && !mine) {
-                  // First time this account is used on this device: the cloud is the truth for app data.
-                  if (!S.uid && S.t) {
-                    try {
-                      localStorage[KEY + "_guest"] = JSON.stringify(S);
-                    } catch (e) {
-                      console.error("Guest data backup failed:", e);
-                      syncState("Guest backup failed: " + e.message);
-                      return;
-                    }
-                  }
-                  adopt(r).catch((e) => {
-                    console.error("Cloud data could not be adopted:", e);
-                    syncState("Cloud data could not be loaded: " + e.message);
-                  });
-                } else if (r.t > S.t) {
-                  adopt(r).catch((e) => {
-                    console.error("Cloud data could not be adopted:", e);
-                    syncState("Cloud data could not be loaded: " + e.message);
-                  });
-                } else if (r.t < S.t) {
-                  push();
-                } else if (!S.uid) S.uid = uid;
-                first = false;
-              },
-              (e) => {
-                console.error("Firestore listener failed:", e);
-                syncState("Sync failed: " + e.message);
-              },
-            );
-          });
-          return fb;
-        } catch (e) {
-          console.error("Firebase init failed:", e);
-          syncState("Firebase unavailable");
-          return null;
-        }
-      })();
-      if (driveLinked) {
-        initDriveAuth().catch((e) => console.warn("Drive session restore skipped:", e));
+      // ---------- Pure Google Drive & Calendar only (offline-first IndexedDB + localStorage; no Firebase)
+      if (driveLinked && driveEmail) {
+        driveMsg = `Signed in as ${driveEmail} · Tap Sync All Now when ready to refresh Drive & Calendar.`;
       }
       // ---------- optional background image for the room and the page (dimmed; default if missing)
       (function () {

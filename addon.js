@@ -367,8 +367,11 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       `<div class=rt-head><span>Time</span><span>Task</span><span>Tick</span><span></span></div><div class="rt-timeline">` +
       entries
         .map(
-          ({ x, state }) =>
-            `<div class="rt-item rt-tl ${state}"><div class=rt-line><input class=rt-time type=time lang=en-GB value="${esc(x.time || "")}" onchange="RT.time('${k}','${x.id}',this.value)" aria-label="Time for ${esc(x.t)}"><span class=rt-name style="${rtOn(x.id) ? "text-decoration:line-through;opacity:.7" : ""}">${esc(x.t)}${state === "is-now" ? '<span class="rt-now-tag">● Now</span>' : ""}</span><input type=checkbox ${rtOn(x.id) ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div>${k == "o" ? `<details class=rt-note-editor><summary id=rs_${x.id}>${x.no ? "📝 Edit note" : "📝 Add note"}</summary><textarea rows=2 placeholder="Add a note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details><div id=rn_${x.id} class=rt-note-preview ${x.no ? "" : "hidden"}>${esc(x.no || "")}</div>` : ""}</div>`,
+          ({ x, state }) => {
+            const doneToday = rtOn(x.id);
+            const actual = (S.rtlTime && S.rtlTime[td() + x.id]) || "";
+            return `<div class="rt-item rt-tl ${state}"><div class=rt-line><input class=rt-time type=time lang=en-GB value="${esc(x.time || "")}" onchange="RT.time('${k}','${x.id}',this.value)" aria-label="Target time for ${esc(x.t)}"><span class=rt-name style="${doneToday ? "text-decoration:line-through;opacity:.7" : ""}">${esc(x.t)}${state === "is-now" && !doneToday ? '<span class="rt-now-tag">● Now</span>' : ""}${doneToday && actual ? `<small class="rt-actual">✓ ${esc(actual)}</small>` : ""}</span><input type=checkbox ${doneToday ? "checked" : ""} onchange="RT.tk('${x.id}')" aria-label="Complete ${esc(x.t)}"><button class=s onclick="RT.del('${k}','${x.id}')" aria-label="Delete routine item">${dc == x.id ? "?" : "✕"}</button></div>${k == "o" ? `<details class=rt-note-editor><summary id=rs_${x.id}>${x.no ? "📝 Edit note" : "📝 Add note"}</summary><textarea rows=2 placeholder="Add a note" onchange="RT.note('${k}','${x.id}',this.value)">${esc(x.no || "")}</textarea></details><div id=rn_${x.id} class=rt-note-preview ${x.no ? "" : "hidden"}>${esc(x.no || "")}</div>` : ""}</div>`;
+          },
         )
         .join("") +
       `</div><div class="row rt-add"><input id=ra_${k} placeholder="Add routine task" onkeydown="event.key=='Enter'&&RT.add('${k}')"><button class=s onclick="RT.add('${k}')">＋</button></div></div>`
@@ -512,8 +515,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
 
   window.RT = {
     tk: (i) => {
-      S.rtl[td() + i] = !S.rtl[td() + i];
-      if (S.rtl[td() + i]) xp(2);
+      const key = td() + i;
+      S.rtl[key] = !S.rtl[key];
+      S.rtlTime = S.rtlTime || {};
+      if (S.rtl[key]) {
+        const now = new Date();
+        S.rtlTime[key] = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        xp(2);
+      } else {
+        delete S.rtlTime[key];
+      }
       save();
       R();
       drawTree();
@@ -1519,79 +1530,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     });
     localStorage[queueKey] = JSON.stringify(kept);
   };
-  const clearCloudArchive = async (targetUid) => {
-    if (!targetUid || !fb) return;
-    const snapshot = await fb.s.getDocs(
-      fb.s.collection(fb.db, "users", targetUid, "archive"),
-    );
-    for (let i = 0; i < snapshot.docs.length; i += 400) {
-      const batch = fb.s.writeBatch(fb.db);
-      snapshot.docs
-        .slice(i, i + 400)
-        .forEach((document) => batch.delete(document.ref));
-      await batch.commit();
-    }
-  };
-  const cleanCloudArchiveHistory = async (targetUid, cutoff) => {
-    if (!targetUid || !fb) return 0;
-    const snapshot = await fb.s.getDocs(
-      fb.s.collection(fb.db, "users", targetUid, "archive"),
-    );
-    let removed = 0;
-    for (const document of snapshot.docs) {
-      const record = document.data();
-      let data;
-      try {
-        data = JSON.parse(record.json || "{}");
-      } catch (error) {
-        throw new Error(`Could not read archived data ${document.id}: ${error.message}`);
-      }
-      const count = filterArchivedHistory(data, cutoff);
-      if (!count) continue;
-      removed += count;
-      if (Object.keys(data).length)
-        await fb.s.setDoc(document.ref, {
-          ...record,
-          json: JSON.stringify(data),
-        });
-      else await fb.s.deleteDoc(document.ref);
-    }
-    return removed;
-  };
   const saveReset = async () => {
     save();
     R();
-    if (!persistLocal()) return false;
-    if (!uid || !fb) return true;
-    clearTimeout(tm);
-    return push();
+    return persistLocal();
   };
   const blankState = () => JSON.parse(JSON.stringify(D));
-  const accountArchiveUid = () => uid || S.uid || null;
   let dis = 0;
   window.LK = {
     arch: async () => {
-      if (!uid || !fb) return alert("Sign in first to download your archive.");
-      try {
-        await flushArchive();
-        const snap = await fb.s.getDocs(
-            fb.s.collection(fb.db, "users", uid, "archive"),
-          ),
-          chunks = snap.docs
-            .map((d) => ({ saved: new Date(d.data().t).toISOString(), data: JSON.parse(d.data().json || "{}") }))
-            .sort((p, q) => (p.saved < q.saved ? -1 : 1));
-        if (!chunks.length) return alert("Nothing has been archived yet.");
-        const u = URL.createObjectURL(
-            new Blob([JSON.stringify({ account: acct, chunks }, null, 1)], { type: "application/json" }),
-          ),
-          l = document.createElement("a");
-        l.href = u;
-        l.download = "wonderland-archive-" + td() + ".json";
-        l.click();
-        setTimeout(() => URL.revokeObjectURL(u), 3000);
-      } catch (e) {
-        alert("Could not read the archive: " + e.message);
-      }
+      alert("Firebase archive has been removed. All backups now live in your Google Drive folder \"Wonderland data\".");
     },
     save: () => {
       S.link = { bud: +v("lkb") || 0, focus: Math.max(1, +v("lkf") || 2) };
@@ -1607,14 +1555,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         )
       )
         return;
-      const targetUid = uid,
-        ownerUid = accountArchiveUid();
       try {
-        clearPendingArchive(ownerUid, cutoff);
-        const archivedRemoved = await cleanCloudArchiveHistory(
-          targetUid,
-          cutoff,
-        );
         const oldTasks = (S.doneTasks || []).filter(
             (task) =>
               task.completedDate && task.completedDate < cutoff,
@@ -1632,13 +1573,8 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         });
         save();
         R();
-        if (targetUid && fb) {
-          clearTimeout(tm);
-          if (!(await push()))
-            throw new Error("The changes could not be synced to Firebase.");
-        }
         alert(
-          `Removed ${oldTasks} completed task records and ${oldHabits.length} habit check-ins older than six months.${archivedRemoved ? ` Also removed ${archivedRemoved} archived copies.` : ""}`,
+          `Removed ${oldTasks} completed task records and ${oldHabits.length} habit check-ins older than six months.`,
         );
       } catch (error) {
         console.error("Old history cleanup failed:", error);
@@ -1653,11 +1589,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       )
         return;
       if (!(await exportX(false))) return;
-      const targetUid = uid,
-        ownerUid = accountArchiveUid();
       try {
-        clearPendingArchive(ownerUid);
-        await clearCloudArchive(targetUid);
         ensureVisionBoards();
         const settings = JSON.parse(
           JSON.stringify({
@@ -1667,6 +1599,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
             labelPos: S.labelPos,
             labelFont: S.labelFont,
             labelHide: S.labelHide,
+            hideF: S.hideF,
+            roomMap: S.roomMap,
+            darkMode: S.darkMode,
+            energy: S.energy,
             guide: S.guide,
             reminder: S.reminder,
             goals: S.goals,
@@ -1683,16 +1619,10 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
           }),
         );
         S = { ...blankState(), ...settings };
-        if (ownerUid) S.uid = ownerUid;
         S.t = Date.now();
         window.guard();
-        if (!(await saveReset()) && targetUid && fb)
-          throw new Error("The reset could not be synced to Firebase.");
-        alert(
-          ownerUid && !targetUid
-            ? "Tracker data was exported and reset locally. Sign in to remove any archived cloud copies. Vision boards were kept."
-            : "Tracker data was exported and reset. Vision boards were kept.",
-        );
+        await saveReset();
+        alert("Tracker data was exported and reset. Vision boards were kept.");
       } catch (error) {
         console.error("Tracker reset failed:", error);
         alert(
@@ -1703,31 +1633,20 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     deleteAll: async () => {
       if (
         !confirm(
-          "Permanently delete all app data, including vision-board pictures, from this device and Firebase? This cannot be undone.",
+          "Permanently delete all app data on this device, including vision-board pictures? This cannot be undone.",
         )
       )
         return;
-      const targetUid = uid;
       try {
-        clearPendingArchive(targetUid || S.uid || null);
         S = blankState();
-        if (targetUid) S.uid = targetUid;
         S.t = Date.now();
         window.guard();
-        if (!(await saveReset()) && targetUid && fb)
-          throw new Error("The cleared data could not be synced to Firebase.");
-        await clearCloudArchive(targetUid);
+        await saveReset();
         localStorage.removeItem(KEY + "_guest");
-        alert(
-          targetUid && fb
-            ? "All app data and archived records were deleted from this device and Firebase."
-            : "All app data was deleted from this device. Sign in and repeat this action to delete any Firebase data.",
-        );
+        alert("All app data was deleted from this device.");
       } catch (error) {
         console.error("Full data deletion failed:", error);
-        alert(
-          `Local app data was cleared, but cloud deletion may be incomplete: ${error.message}`,
-        );
+        alert(`Could not clear app data: ${error.message}`);
       }
     },
     dis: () => {
