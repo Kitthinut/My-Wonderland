@@ -645,9 +645,14 @@
             };
             const timer = setTimeout(() => finish(null, "timeout"), interactive ? 60000 : 6000);
             try {
+              if (interactive) {
+                try { window.google?.accounts?.id?.disableAutoSelect?.(); } catch {}
+              }
+              const promptMode = interactive ? "select_account" : "none";
               driveTokenClient = window.google.accounts.oauth2.initTokenClient({
                 client_id: cfg.oAuthClientId,
                 scope: DRIVE_SCOPES.join(" "),
+                prompt: promptMode,
                 callback: (resp) => {
                   clearTimeout(timer);
                   if (resp?.access_token) {
@@ -662,10 +667,8 @@
                   finish(null, err?.type || "cancelled");
                 },
               });
-              const reqOpts = {
-                prompt: forceChooser ? "select_account" : interactive ? "select_account" : "none",
-              };
-              if (!forceChooser && hint) reqOpts.login_hint = hint;
+              const reqOpts = { prompt: promptMode };
+              if (!interactive && hint) reqOpts.login_hint = hint;
               driveTokenClient.requestAccessToken(reqOpts);
             } catch {
               clearTimeout(timer);
@@ -6342,7 +6345,7 @@
         },
         gcalLoad: async () => {
           if (!driveAccessToken) {
-            const ok = await A.driveConnect(false);
+            const ok = await A.driveConnect(true);
             if (!ok) return;
           }
           await fetchGoogleCalendarEvents(cd);
