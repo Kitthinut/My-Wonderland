@@ -2319,13 +2319,32 @@
       };
       const autoSlotTasksForDate = (targetDate = cd || td(), showAlert = false) => {
         const d = targetDate || td();
+        const todayStr = td();
+        const isToday = d === todayStr;
+        const now = new Date();
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+        const minHour = isToday ? now.getHours() + 1 : 0;
         const P = ensurePlanDay(d);
         const workHours = HRS.filter((h) => !!P.work[h]);
         const usingWorkBlocks = workHours.length > 0;
         const candidateHours = usingWorkBlocks
-          ? workHours
-          : HRS.filter((h) => h >= 9 && h <= 17 && !slotLabelFor(d, h));
-        // Clear existing task times on candidate slots ONLY for tasks currently placed in them so re-ordering stays clean
+          ? workHours.filter((h) => h >= minHour)
+          : HRS.filter(
+              (h) =>
+                h >= Math.max(9, minHour) &&
+                h <= (isToday ? 23 : 17) &&
+                !slotLabelFor(d, h),
+            );
+        const en = typeof S.energy === "number" ? S.energy : 80;
+        if (!candidateHours.length) {
+          lastEnergyMoveMsg = isToday
+            ? usingWorkBlocks
+              ? "All of today's Work Sessions have passed — mark a later hour or switch to tomorrow."
+              : "No future hours left today — switch to tomorrow or pick a slot manually."
+            : "No free work slots left — mark Work Session hours first.";
+          if (showAlert) alert(lastEnergyMoveMsg);
+          return { placed: 0, usingWorkBlocks, totalSlots: 0 };
+        }
         const poolSet = new Set(candidateHours);
         const tasksToPlace = [...(S.tasks || [])]
           .filter((t) => {
@@ -2335,13 +2354,18 @@
             return plannedToday || dueSoon || unscheduled;
           })
           .sort((a, b) => sc(b) - sc(a));
-        // Clear times on tasks previously inside candidate slots so energy re-ordering swaps them smoothly
+        // Clear times on tasks inside candidate slots or already past on today so energy re-ordering moves them forward
         tasksToPlace.forEach((t) => {
           if (t.pl === d) {
             const sh = parseHourOf(t.tstart);
-            if (sh >= 0 && poolSet.has(sh)) {
-              delete t.tstart;
-              delete t.tend;
+            if (sh >= 0) {
+              const endMins = parseMinsOf(t.tend);
+              const isPastToday =
+                isToday && (endMins > 0 ? endMins <= nowMins : sh < minHour);
+              if (poolSet.has(sh) || isPastToday) {
+                delete t.tstart;
+                delete t.tend;
+              }
             }
           }
         });
@@ -2357,12 +2381,10 @@
           task.tend = `${pad(Math.min(24, h + 1))}:00`;
           placed++;
         }
-        const en = typeof S.energy === "number" ? S.energy : 80;
+        const startHint = isToday ? ` (from ${pad(candidateHours[0])}:00)` : "";
         lastEnergyMoveMsg = placed
-          ? `Moved ${placed} task${placed === 1 ? "" : "s"} into ${usingWorkBlocks ? "your Work Sessions" : "free daytime slots"} for ${en}% energy.`
-          : candidateHours.length
-            ? "No active tasks waiting to fill open slots."
-            : "No free work slots left today — mark Work Session hours first.";
+          ? `Moved ${placed} task${placed === 1 ? "" : "s"} into ${usingWorkBlocks ? "your upcoming Work Sessions" : "upcoming free slots"}${startHint} for ${en}% energy.`
+          : "No active tasks waiting to fill open slots.";
         if (showAlert) alert(lastEnergyMoveMsg);
         return { placed, usingWorkBlocks, totalSlots: candidateHours.length };
       };
@@ -6459,9 +6481,27 @@
             return;
           }
           const P = ensurePlanDay(d);
-          const pool = HRS.filter((h) => P.work[h]);
-          const fallback = pool.length ? pool : HRS.filter((h) => h >= 9 && h <= 20 && !slotLabelFor(d, h));
-          const free = fallback.find((h) => tasksAtHour(d, h).active.length === 0) ?? fallback[0] ?? 9;
+          const isToday = d === td();
+          const minHour = isToday ? new Date().getHours() + 1 : 0;
+          const pool = HRS.filter((h) => P.work[h] && h >= minHour);
+          const fallback = pool.length
+            ? pool
+            : HRS.filter(
+                (h) =>
+                  h >= Math.max(9, minHour) &&
+                  h <= (isToday ? 23 : 20) &&
+                  !slotLabelFor(d, h),
+              );
+          if (!fallback.length) {
+            return alert(
+              isToday
+                ? "No future hours left today — switch to tomorrow or tap a slot directly."
+                : "No free slots available on this day.",
+            );
+          }
+          const free =
+            fallback.find((h) => tasksAtHour(d, h).active.length === 0) ??
+            fallback[0];
           t.pl = d;
           t.tstart = `${pad(free)}:00`;
           t.tend = `${pad(Math.min(24, free + 1))}:00`;
