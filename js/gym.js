@@ -1908,6 +1908,7 @@
   let wmDraftHeads = []; // [{ id, name }]
   let wmDraftMoves = []; // [{ id, headId, name, sets }]
   let wmTimer = null; // { qid, mid, headName, name, totalSets, curSet, durSecs, remSecs, running, endAt, finished, msg, iv }
+  const wmTimerDismissed = new Set(); // quest IDs where user explicitly closed the auto-shown timer
   let wmAudioCtx = null;
 
   const parseTimedMove = (raw) => {
@@ -2023,6 +2024,17 @@
     }
     return null;
   };
+  const findFirstTimedMove = (q, d = td()) => {
+    if (!q || q.doneDates?.[d]) return null;
+    const list = orderedMovesOf(q);
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!moveDone(q, m.id, d)) {
+        return parseTimedMove(m.sets) ? m : null;
+      }
+    }
+    return null;
+  };
   const updateWmTimerDom = () => {
     if (!wmTimer) return;
     const pct = Math.min(
@@ -2088,48 +2100,77 @@
     }, 200);
   };
   const renderWmTimerCard = (qid, compact = false) => {
-    if (!wmTimer || wmTimer.qid !== qid) return "";
+    const isLive = wmTimer && wmTimer.qid === qid;
+    let t = isLive ? wmTimer : null;
+    if (!t) {
+      if (wmTimerDismissed.has(qid)) return "";
+      const q = findQ(qid);
+      const firstTimed = findFirstTimedMove(q, td());
+      const parsed = firstTimed && parseTimedMove(firstTimed.sets);
+      if (!firstTimed || !parsed) return "";
+      const headName = firstTimed.headId
+        ? (q.session?.heads || []).find((h) => h.id === firstTimed.headId)?.name || ""
+        : "";
+      t = {
+        qid: q.id,
+        mid: firstTimed.id,
+        headName,
+        name: firstTimed.name,
+        totalSets: parsed.sets,
+        curSet: 1,
+        durSecs: parsed.secs,
+        remSecs: parsed.secs,
+        running: false,
+        finished: false,
+        msg: "First up — press Start",
+        isPreview: true,
+      };
+    }
     const pct = Math.min(
       100,
-      Math.max(0, Math.round(((wmTimer.durSecs - wmTimer.remSecs) / Math.max(1, wmTimer.durSecs)) * 100)),
+      Math.max(0, Math.round(((t.durSecs - t.remSecs) / Math.max(1, t.durSecs)) * 100)),
     );
     const setDots =
-      wmTimer.totalSets > 1
-        ? `<span class="wm-tm-dots">${Array.from({ length: wmTimer.totalSets }, (_, idx) => {
+      t.totalSets > 1
+        ? `<span class="wm-tm-dots">${Array.from({ length: t.totalSets }, (_, idx) => {
             const sn = idx + 1;
             const cls =
-              wmTimer.finished || sn < wmTimer.curSet
+              t.finished || sn < t.curSet
                 ? "is-done"
-                : sn === wmTimer.curSet
+                : sn === t.curSet
                   ? "is-cur"
                   : "";
             return `<i class="${cls}" title="Set ${sn}"></i>`;
           }).join("")}</span>`
         : "";
-    return `<div class="wm-timer-card${wmTimer.running ? " is-run" : ""}${wmTimer.finished ? " is-done" : ""}${compact ? " is-compact" : ""}" onclick="event.stopPropagation()">
+    const clockAttr = t.isPreview ? "" : " data-wm-tm-clock";
+    const barAttr = t.isPreview ? "" : " data-wm-tm-bar";
+    return `<div class="wm-timer-card${t.running ? " is-run" : ""}${t.finished ? " is-done" : ""}${compact ? " is-compact" : ""}" onclick="event.stopPropagation()">
       <div class="wm-tm-top">
         <div class="wm-tm-meta">
-          ${wmTimer.headName ? `<small class="wm-tm-head">${esc(wmTimer.headName)}</small>` : ""}
-          <b>⏱ ${esc(wmTimer.name)}</b>
-          ${wmTimer.totalSets > 1 ? `<span class="wm-tm-set">Set ${Math.min(wmTimer.curSet, wmTimer.totalSets)}/${wmTimer.totalSets} ${setDots}</span>` : ""}
+          ${t.headName ? `<small class="wm-tm-head">${esc(t.headName)}</small>` : ""}
+          <b>⏱ ${esc(t.name)}</b>
+          ${t.totalSets > 1 ? `<span class="wm-tm-set">Set ${Math.min(t.curSet, t.totalSets)}/${t.totalSets} ${setDots}</span>` : ""}
         </div>
-        <button type="button" class="x" onclick="WM.timerClose()" aria-label="Close timer">✕</button>
+        <button type="button" class="x" onclick="WM.timerClose('${t.qid}')" aria-label="Close timer">✕</button>
       </div>
       <div class="wm-tm-main">
-        <span class="wm-tm-clock" data-wm-tm-clock>${fmtTimer(wmTimer.remSecs)}</span>
-        <div class="wm-tm-status">${esc(wmTimer.msg)}</div>
+        <span class="wm-tm-clock"${clockAttr}>${fmtTimer(t.remSecs)}</span>
+        <div class="wm-tm-status">${esc(t.msg)}</div>
       </div>
-      <div class="wm-tm-bar-bg"><i data-wm-tm-bar style="width:${pct}%"></i></div>
+      <div class="wm-tm-bar-bg"><i${barAttr} style="width:${pct}%"></i></div>
       <div class="wm-tm-acts">
         ${
-          wmTimer.finished
-            ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Run again</button>`
-            : wmTimer.running
-              ? `<button type="button" class="g-btn sm gold" onclick="WM.timerPause()">⏸ Pause</button>`
-              : `<button type="button" class="g-btn sm pri" onclick="WM.timerStart()">▶ ${wmTimer.remSecs < wmTimer.durSecs ? "Resume" : "Start"}</button>`
+          t.isPreview
+            ? `<button type="button" class="g-btn sm pri" onclick="WM.timerQuickStart('${t.qid}','${t.mid}')">▶ Start</button>`
+            : t.finished
+              ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Run again</button>`
+              : t.running
+                ? `<button type="button" class="g-btn sm gold" onclick="WM.timerPause()">⏸ Pause</button>`
+                : `<button type="button" class="g-btn sm pri" onclick="WM.timerStart()">▶ ${t.remSecs < t.durSecs ? "Resume" : "Start"}</button>`
         }
-        ${!wmTimer.finished ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Reset</button>` : ""}
-        ${!wmTimer.finished && wmTimer.totalSets > 1 && wmTimer.curSet < wmTimer.totalSets ? `<button type="button" class="g-btn sm" onclick="WM.timerNextSet()">⏭ Next set</button>` : ""}
+        ${!t.isPreview && !t.finished ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Reset</button>` : ""}
+        ${!t.isPreview && !t.finished && t.totalSets > 1 && t.curSet < t.totalSets ? `<button type="button" class="g-btn sm" onclick="WM.timerNextSet()">⏭ Next set</button>` : ""}
       </div>
     </div>`;
   };
@@ -2595,7 +2636,12 @@
 
   window.WM = {
     tab: (t) => { wmTab = t; editingQuestId = null; R(); },
-    open: (qid) => { activeQuestId = qid; editingQuestId = null; R(); },
+    open: (qid) => {
+      activeQuestId = qid;
+      editingQuestId = null;
+      if (qid) wmTimerDismissed.delete(qid);
+      R();
+    },
     toggleAdd: () => {
       wmAdding = !wmAdding;
       if (wmAdding) {
@@ -2683,6 +2729,7 @@
         // Automatically show timer (waiting for Start) if the next unchecked task is timed
         const nextTimed = findNextTimedMoveAfter(q, mid, d);
         if (nextTimed) {
+          wmTimerDismissed.delete(qid);
           prepareWmTimer(q, nextTimed, `Up next after ${move.name} — press Start`);
         }
       } else {
@@ -2705,7 +2752,19 @@
       const q = findQ(qid);
       const move = q?.session?.moves?.find((x) => x.id === mid);
       if (!q || !move) return;
+      wmTimerDismissed.delete(qid);
       if (!prepareWmTimer(q, move, "Ready — press Start")) return;
+      R();
+    },
+    timerQuickStart: (qid, mid) => {
+      const q = findQ(qid);
+      const move = q?.session?.moves?.find((x) => x.id === mid);
+      if (!q || !move) return;
+      wmTimerDismissed.delete(qid);
+      if (!prepareWmTimer(q, move, "Running…")) return;
+      wmTimer.running = true;
+      wmTimer.endAt = Date.now() + wmTimer.remSecs * 1000;
+      startWmTimerIv();
       R();
     },
     timerStart: () => {
@@ -2743,9 +2802,13 @@
       wmTimer.msg = `Set ${wmTimer.curSet} ready — press Start`;
       R();
     },
-    timerClose: () => {
-      stopWmTimerIv();
-      wmTimer = null;
+    timerClose: (qid) => {
+      const targetQid = qid || wmTimer?.qid;
+      if (targetQid) wmTimerDismissed.add(targetQid);
+      if (!qid || wmTimer?.qid === qid) {
+        stopWmTimerIv();
+        wmTimer = null;
+      }
       R();
     },
     previewProgress: (qid, val, target, unit) => {

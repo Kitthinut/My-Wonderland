@@ -24,7 +24,7 @@
       rel="stylesheet"
     />
     <title>Wonderland</title>
-    <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/style.css?v=55" />
   </head>
   <body>
     <div id="wl-loader" class="wl-loader" aria-live="polite" aria-label="Loading My Wonderland">
@@ -158,7 +158,7 @@
       </g>
     </svg>
 
-    <script src="firebase-drive-config.js?v=53"></script>
+    <script src="firebase-drive-config.js?v=55"></script>
     <script>
       (async () => {
         const loaderStart = Date.now();
@@ -200,7 +200,7 @@
         );
         fragments.forEach((fragment) => layer.insertAdjacentHTML("beforeend", fragment));
 
-        const JS_V = "53";
+        const JS_V = "55";
         for (const src of [
           `js/app.js?v=${JS_V}`,
           `addon.js?v=${JS_V}`,

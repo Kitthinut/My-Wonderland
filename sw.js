@@ -1,11 +1,11 @@
-const CACHE = "wonderland-v53";
+const CACHE = "wonderland-v55";
 const PRECACHE = [
   "./",
   "index.html",
-  "css/style.css",
-  "js/app.js?v=53",
-  "js/gym.js?v=53",
-  "addon.js?v=53",
+  "css/style.css?v=55",
+  "js/app.js?v=55",
+  "js/gym.js?v=55",
+  "addon.js?v=55",
   "assets/bookshelf.png",
   "assets/broom.png",
   "assets/calendar.png",
@@ -78,7 +78,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: "no-cache" })
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
