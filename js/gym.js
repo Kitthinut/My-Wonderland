@@ -800,8 +800,49 @@
     if (!S.gym) return 0;
     let ch = 0;
     const d = td();
-    // A skipped quest is not a completed quest: exclude it from both habit mirrors.
-    const active = S.gym.quests.filter((q) => !q.skippedDates?.[d]);
+    S.habits = S.habits || [];
+    S.hl = S.hl || {};
+    const quests = S.gym.quests || [];
+    // Track each main Walk Machine task individually (never count sub-tasks).
+    const activeHabitIds = new Set();
+    quests.forEach((q) => {
+      const hid = `h_gym_q_${q.id}`;
+      activeHabitIds.add(hid);
+      const label = `${attrStyle(q.attr).suit} ${q.title}`.trim();
+      let h = S.habits.find((x) => x.id === hid);
+      if (!h) {
+        h = { id: hid, n: label };
+        S.habits.push(h);
+        ch = 1;
+      } else if (h.n !== label) {
+        h.n = label;
+        ch = 1;
+      }
+      // Mirror every recorded completion date for this main quest.
+      const doneDates = q.doneDates || {};
+      Object.entries(doneDates).forEach(([dk, on]) => {
+        const key = dk + hid;
+        if (on && !S.hl[key]) {
+          S.hl[key] = true;
+          ch = 1;
+        }
+      });
+      // Remove any stale habit ticks for this quest that are no longer done.
+      Object.keys(S.hl).forEach((key) => {
+        if (key.slice(10) === hid && !doneDates[key.slice(0, 10)]) {
+          delete S.hl[key];
+          ch = 1;
+        }
+      });
+    });
+    // Prune habits for deleted Walk Machine quests.
+    const beforeLen = S.habits.length;
+    S.habits = S.habits.filter(
+      (h) => !String(h.id).startsWith("h_gym_q_") || activeHabitIds.has(h.id),
+    );
+    if (S.habits.length !== beforeLen) ch = 1;
+    // Also keep legacy summary mirrors synced if present.
+    const active = quests.filter((q) => !q.skippedDates?.[d]);
     const anyDone = active.some((q) => q.doneDates?.[d]);
     const anyStreak = active.some((q) => streakOf(q, d) >= 3);
     const map = { h_gym_q: anyDone, h_gym_str: anyStreak };
@@ -817,6 +858,52 @@
       }
     });
     return ch;
+  };
+
+  // Single source of truth for completing/undoing a main quest (with XP & log).
+  const applyQuestDone = (q, d, done) => {
+    if (!q) return false;
+    q.doneDates = q.doneDates || {};
+    S.gym.recentLogs = S.gym.recentLogs || [];
+    const cur = !!q.doneDates[d];
+    if (done === cur) return false;
+    if (!done) {
+      delete q.doneDates[d];
+      const log = S.gym.recentLogs.find((r) => r.qid === q.id && r.d === d);
+      if (log?.xpg && typeof xp === "function") xp(-log.xpg);
+      S.gym.recentLogs = S.gym.recentLogs.filter((r) => !(r.qid === q.id && r.d === d));
+    } else {
+      q.doneDates[d] = true;
+      if (q.skippedDates) delete q.skippedDates[d];
+      const xpg = Math.round((q.xp || 100) / 10);
+      xp(xpg);
+      S.gym.recentLogs.unshift({
+        id: id(), qid: q.id, d, xpg,
+        title: q.session?.name || q.title,
+        meta: `${d} · ${q.target} ${q.unit}`,
+        vol: `+${q.xp || 100} XP`,
+      });
+      S.gym.recentLogs = S.gym.recentLogs.slice(0, 50);
+    }
+    return true;
+  };
+
+  // When a quest has sub-tasks, finishing all of them finishes the main task too.
+  // Unchecking any sub-task cleanly un-finishes the main task so both stay in sync.
+  const syncQuestDoneFromMoves = (q, d = td()) => {
+    const moves = q?.session?.moves || [];
+    if (!moves.length) return false;
+    const allDone = moves.every((m) => moveDone(q, m.id, d));
+    if (allDone && !q.doneDates?.[d]) {
+      return applyQuestDone(q, d, true);
+    }
+    if (!allDone && q.doneDates?.[d]) {
+      if (q.progressDates && q.progressDates[d] >= (q.target || 1)) {
+        delete q.progressDates[d];
+      }
+      return applyQuestDone(q, d, false);
+    }
+    return false;
   };
 
   // Quest progress is stored per date, so each new day starts fresh automatically.
@@ -1972,6 +2059,7 @@
       q.moveLog = q.moveLog || {};
       const list = q.moveLog[d] || (q.moveLog[d] = []);
       if (!list.includes(finishedMid)) list.push(finishedMid);
+      syncQuestDoneFromMoves(q, d);
     }
     wmTimer.finished = true;
     wmTimer.msg = `${finishedName} completed ✓`;
@@ -2338,11 +2426,11 @@
             : ""
         }
         <div class="g-bar lt"><i id="mm-bar-${q.id}" style="width:${pct}%"></i></div>
-        <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} sub-quests done`}</small>
+        <small style="opacity:.85">${isDone ? "Completed today ✔" : `${mDone}/${moves.length} sub-tasks done`}</small>
       </div>
 
       <button class="g-btn block ${isDone ? "" : allTicked ? "gold" : "pri"}" onclick="WM.toggle('${q.id}')">
-        ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete quest" : "▶ Complete quest (+XP)"}
+        ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All sub-tasks done · Complete quest" : "▶ Complete quest (+XP)"}
       </button>
 
       ${renderWmTimerCard(q.id, false)}
@@ -2560,26 +2648,7 @@
       const q = findQ(qid);
       if (!q) return;
       const d = td();
-      q.doneDates = q.doneDates || {};
-      S.gym.recentLogs = S.gym.recentLogs || [];
-      if (q.doneDates[d]) {
-        delete q.doneDates[d];
-        const log = S.gym.recentLogs.find((r) => r.qid === q.id && r.d === d);
-        if (log?.xpg && typeof xp === "function") xp(-log.xpg);
-        S.gym.recentLogs = S.gym.recentLogs.filter((r) => !(r.qid === q.id && r.d === d));
-      } else {
-        q.doneDates[d] = true;
-        if (q.skippedDates) delete q.skippedDates[d];
-        const xpg = Math.round((q.xp || 100) / 10);
-        xp(xpg);
-        S.gym.recentLogs.unshift({
-          id: id(), qid: q.id, d, xpg,
-          title: q.session?.name || q.title,
-          meta: `${d} · ${q.target} ${q.unit}`,
-          vol: `+${q.xp || 100} XP`,
-        });
-        S.gym.recentLogs = S.gym.recentLogs.slice(0, 50);
-      }
+      applyQuestDone(q, d, !q.doneDates?.[d]);
       syncAll();
     },
     skip: (qid) => {
@@ -2590,7 +2659,7 @@
       if (q.skippedDates[d]) delete q.skippedDates[d];
       else {
         q.skippedDates[d] = true;
-        if (q.doneDates?.[d]) WM.toggle(qid);
+        if (q.doneDates?.[d]) applyQuestDone(q, d, false);
       }
       activeQuestId = null;
       syncAll();
@@ -2629,6 +2698,7 @@
         }
       }
       if (!list.length) delete q.moveLog[d];
+      syncQuestDoneFromMoves(q, d);
       syncAll();
     },
     timerOpen: (qid, mid) => {
@@ -2764,6 +2834,7 @@
         stopWmTimerIv();
         wmTimer = null;
       }
+      syncQuestDoneFromMoves(q, td());
       syncAll();
     },
     editMove: (qid, mid) => {

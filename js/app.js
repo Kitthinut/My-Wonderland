@@ -3100,6 +3100,8 @@
         habitGraphAnchor = td(),
         habitGraphScope = "all",
         habitGraphFocus = "",
+        habitChartType = "bar",
+        habitTableOpen = false,
         jrnTrackRange = "w",
         jrnTrackAnchor = td(),
         dc = null,
@@ -3252,68 +3254,10 @@
                 ? allHabits.filter((h) => !isAuto(h))
                 : habitGraphScope === "auto"
                   ? allHabits.filter(isAuto)
-                  : allHabits,
-            W = 360,
-            H = 124,
-            padL = 24,
-            padR = 10,
-            padT = 8,
-            padB = 18,
-            iw = W - padL - padR,
-            ih = H - padT - padB,
-            maxY = P.range === "y" ? 100 : Math.max(1, P.buckets.length),
-            xAt = (i) =>
-              padL +
-              (P.buckets.length > 1
-                ? (i / (P.buckets.length - 1)) * iw
-                : iw / 2),
-            yAt = (val) => padT + ih - (val / maxY) * ih,
-            yTicks =
-              P.range === "y"
-                ? [0, 50, 100]
-                : [0, Math.round(maxY / 2), maxY],
-            gridSvg = yTicks
-              .map(
-                (v) =>
-                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${P.range === "y" ? v + "%" : v}</text>`,
-              )
-              .join(""),
-            xLblStep = P.range === "m" ? 5 : 1,
-            xSvg = P.buckets
-              .map((b, i) => {
-                if (
-                  P.range === "m" &&
-                  i !== 0 &&
-                  i !== P.buckets.length - 1 &&
-                  (i + 1) % xLblStep !== 0
-                )
-                  return "";
-                const cur = b.dates.includes(today);
-                return `<text x="${xAt(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="8" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#9b8ea6"}">${esc(b.short)}</text>`;
-              })
-              .join("");
+                  : allHabits;
 
           const series = habits.map((h) => {
             const c = hc(allHabits.indexOf(h), h);
-            let run = 0;
-            const pts = P.buckets.map((b, i) => {
-              if (P.range === "y") {
-                if (b.dates[0] > today) return { b, i, val: null, raw: 0 };
-                const denom =
-                    b.dates.filter((d) => d <= today).length || b.dates.length,
-                  done = b.dates.filter((d) => S.hl[d + h.id]).length;
-                return {
-                  b,
-                  i,
-                  val: Math.round((done / Math.max(1, denom)) * 100),
-                  raw: done,
-                };
-              }
-              if (b.key > today) return { b, i, val: null, raw: 0 };
-              const ticked = !!S.hl[b.key + h.id];
-              if (ticked) run++;
-              return { b, i, val: run, raw: ticked ? 1 : 0 };
-            });
             const totalDone = P.buckets.reduce(
               (acc, b) =>
                 acc + b.dates.filter((d) => d <= today && S.hl[d + h.id]).length,
@@ -3329,102 +3273,173 @@
             return {
               h,
               c,
-              pts,
               totalDone,
+              denomDays,
               pct: Math.round((totalDone / denomDays) * 100),
             };
           });
 
-          const hasFocus =
-            !!habitGraphFocus &&
-            series.some((s) => s.h.id === habitGraphFocus);
-          const linesSvg = series
-            .map(({ h, c, pts }) => {
-              const valid = pts.filter((p) => p.val != null);
-              if (!valid.length) return "";
-              const isSolo = hasFocus && habitGraphFocus === h.id,
-                focused = !hasFocus || isSolo,
-                op = focused ? "0.92" : "0.12",
-                sw = isSolo ? "2.4" : "1.75";
-              const path = valid
-                .map(
-                  (p, idx) =>
-                    `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.val).toFixed(1)}`,
-                )
-                .join(" ");
-              const dotList = isSolo ? valid : [valid[valid.length - 1]];
-              const dots = dotList
-                .map(
-                  (p) =>
-                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.val).toFixed(1)}" r="${isSolo ? "2.4" : "2.6"}" fill="${c}" opacity="${op}"><title>${esc(h.n)} · ${esc(p.b.label)}: ${P.range === "y" ? p.val + "% (" + p.raw + "d)" : p.val + "/" + (p.i + 1) + (p.raw ? " ✓" : "")}</title></circle>`,
-                )
-                .join("");
-              return `<path d="${path}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>${dots}`;
-            })
-            .join("");
+          const focusSeries =
+            series.find((s) => s.h.id === habitGraphFocus) || null;
+          const activeList = focusSeries ? [focusSeries] : series;
 
-          const legend = series.length
-            ? `<div class="hb-legend">${series
-                .map(({ h, c, totalDone, pct }) => {
-                  const active = habitGraphFocus === h.id;
-                  return `<button type="button" class="hb-leg-chip ${active ? "on" : ""} ${hasFocus && !active ? "dim" : ""}" onclick="A.hgfocus('${h.id}')"><i style="background:${c}"></i><span>${esc(h.n)}</span><b>${P.range === "y" ? pct + "%" : totalDone}</b></button>`;
-                })
-                .join("")}</div>`
-            : "";
+          const bars = P.buckets.map((b, i) => {
+            const pastDates = b.dates.filter((d) => d <= today);
+            const isFuture = pastDates.length === 0;
+            const isCur = b.dates.includes(today);
+            if (isFuture || !activeList.length) {
+              return { b, i, pct: 0, done: 0, total: 0, isFuture: true, isCur };
+            }
+            const done = pastDates.reduce(
+              (acc, d) =>
+                acc + activeList.filter((s) => !!S.hl[d + s.h.id]).length,
+              0,
+            );
+            const total = pastDates.length * activeList.length;
+            const pct = total ? Math.round((done / total) * 100) : 0;
+            return { b, i, pct, done, total, isFuture: false, isCur };
+          });
 
-          const tableHtml = habits.length
-            ? `<div class="hb-matrix-wrap"><table class="hb-matrix"><thead><tr><th>${P.range === "y" ? "Month" : "Day"}</th>${series
-                .map(
-                  ({ h, c, totalDone, pct }) =>
-                    `<th title="${esc(h.n)} (${pct}%)"><span class="hb-th-wrap"><i class="hb-dot" style="background:${c}"></i><span class="hb-th-name">${esc(h.n)}</span></span><small>${P.range === "y" ? pct + "%" : totalDone + "/" + P.buckets.length}</small><span class="hb-mini-bar"><i style="width:${pct}%;background:${c}"></i></span></th>`,
-                )
-                .join("")}<th>Total</th></tr></thead><tbody>${P.buckets
-                .map((b) => {
-                  const isCur = b.dates.includes(today);
-                  let rowDone = 0,
-                    rowDenom = 0;
-                  const cells = series
-                    .map(({ h, c }) => {
-                      if (P.range === "y") {
-                        const done = b.dates.filter(
-                            (d) => d <= today && S.hl[d + h.id],
-                          ).length,
-                          denom = b.dates.filter((d) => d <= today).length,
-                          pct = denom ? Math.round((done / denom) * 100) : null;
-                        if (denom) {
-                          rowDone += done;
-                          rowDenom += denom;
-                        }
-                        return `<td><span class="hb-ycell" style="${pct ? `background:color-mix(in srgb,${c} ${Math.max(18, Math.round(pct * 0.48))}%,#fff);color:#2f2a5a` : ""}" title="${esc(h.n)} · ${esc(b.label)}: ${done}/${denom} (${pct ?? 0}%)">${pct == null ? "—" : done}</span></td>`;
-                      }
-                      const d = b.key,
-                        on = !!S.hl[d + h.id],
-                        locked = isAuto(h) && autoLock(d);
-                      if (on) rowDone++;
-                      rowDenom++;
-                      return `<td>${locked ? `<span class="hb-cell locked ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" title="${esc(h.n)} (auto)">${on ? "✓" : "·"}</span>` : `<button type="button" class="hb-cell ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" onclick="A.tick('${d}','${h.id}')" title="${esc(h.n)} · ${d}">${on ? "✓" : "·"}</button>`}</td>`;
-                    })
-                    .join("");
-                  const rowPct =
-                    P.range === "y"
-                      ? rowDenom
-                        ? Math.round((rowDone / rowDenom) * 100)
-                        : 0
-                      : habits.length
-                        ? Math.round((rowDone / habits.length) * 100)
-                        : 0;
-                  const rowTotal =
-                    P.range === "y"
-                      ? rowDenom
-                        ? rowPct + "%"
-                        : "—"
-                      : `${rowDone}/${habits.length}`;
-                  return `<tr class="${isCur ? "is-today" : ""}"><td class="hb-row-day">${isCur ? "★ " : ""}${esc(b.label)}</td>${cells}<td class="hb-row-tot"><span>${rowTotal}</span><span class="hb-mini-bar"><i style="width:${rowPct}%"></i></span></td></tr>`;
-                })
-                .join("")}</tbody></table></div>`
+          const validBars = bars.filter((x) => !x.isFuture);
+          const avgPct = validBars.length
+            ? Math.round(
+                validBars.reduce((acc, x) => acc + x.pct, 0) / validBars.length,
+              )
+            : 0;
+          const bestBar = validBars.reduce(
+            (best, x) => (!best || x.pct > best.pct ? x : best),
+            null,
+          );
+          const fullDays = validBars.filter((x) => x.pct === 100).length;
+
+          const barColor = (pct) => {
+            if (focusSeries) return focusSeries.c;
+            if (pct >= 100) return "#3fa36c";
+            if (pct >= 65) return "#8f6fe0";
+            if (pct >= 30) return "#e2a93b";
+            return "#d98ca3";
+          };
+
+          const showLblEvery = P.range === "m" ? 5 : 1;
+          const lineSvg = (() => {
+            const W = 400,
+              H = 210,
+              padL = 30,
+              padR = 12,
+              padT = 14,
+              padB = 26,
+              iw = W - padL - padR,
+              ih = H - padT - padB,
+              xAt = (i) =>
+                padL +
+                (bars.length > 1 ? (i / (bars.length - 1)) * iw : iw / 2),
+              yAt = (val) => padT + ih - (val / 100) * ih,
+              strokeC = focusSeries ? focusSeries.c : "#8f6fe0",
+              gradId = "hbAreaG";
+            const grid = [0, 50, 100]
+              .map(
+                (v) =>
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" class="hb-svg-grid"/><text x="${padL - 6}" y="${(yAt(v) + 3.5).toFixed(1)}" text-anchor="end" class="hb-svg-tick">${v}%</text>`,
+              )
+              .join("");
+            const avgLine = validBars.length
+              ? `<line x1="${padL}" y1="${yAt(avgPct).toFixed(1)}" x2="${W - padR}" y2="${yAt(avgPct).toFixed(1)}" stroke="${strokeC}" stroke-width="1" stroke-dasharray="4 3" opacity="0.5"/>`
+              : "";
+            const xLbls = bars
+              .map(({ b, i, isCur }) => {
+                const showLbl =
+                  P.range !== "m" ||
+                  i === 0 ||
+                  i === bars.length - 1 ||
+                  (i + 1) % showLblEvery === 0;
+                if (!showLbl) return "";
+                const lbl = P.range === "y" ? b.short.slice(0, 1) : b.short;
+                return `<text x="${xAt(i).toFixed(1)}" y="${H - 7}" text-anchor="middle" class="hb-svg-lbl${isCur ? " is-cur" : ""}">${esc(lbl)}</text>`;
+              })
+              .join("");
+            const pts = bars.filter((p) => !p.isFuture);
+            if (!pts.length) {
+              return `<svg viewBox="0 0 ${W} ${H}" class="hb-hero-svg">${grid}${xLbls}</svg>`;
+            }
+            const linePath = pts
+              .map(
+                (p, idx) =>
+                  `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.pct).toFixed(1)}`,
+              )
+              .join(" ");
+            const areaPath = `${linePath} L${xAt(pts[pts.length - 1].i).toFixed(1)},${yAt(0).toFixed(1)} L${xAt(pts[0].i).toFixed(1)},${yAt(0).toFixed(1)} Z`;
+            const dots = pts
+              .map(
+                (p) =>
+                  `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.pct).toFixed(1)}" r="${P.range === "m" ? (p.isCur ? 3.5 : 2.2) : p.isCur ? 4.5 : 3.4}" fill="${p.isCur ? "#fff" : barColor(p.pct)}" stroke="${barColor(p.pct)}" stroke-width="${p.isCur ? 2.2 : 1.2}"><title>${esc(p.b.label)}: ${p.done}/${p.total} (${p.pct}%)</title></circle>`,
+              )
+              .join("");
+            return `<svg viewBox="0 0 ${W} ${H}" class="hb-hero-svg" role="img" aria-label="Habit completion trend">
+              <defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${strokeC}" stop-opacity="0.34"/><stop offset="100%" stop-color="${strokeC}" stop-opacity="0.02"/></linearGradient></defs>
+              ${grid}${avgLine}
+              ${pts.length > 1 ? `<path d="${areaPath}" fill="url(#${gradId})"/><path d="${linePath}" fill="none" stroke="${strokeC}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
+              ${dots}${xLbls}
+            </svg>`;
+          })();
+
+          const barPlot = `<div class="hb-bars is-hero${P.range === "m" ? " is-month" : ""}" role="img" aria-label="Habit completion bars">
+            <div class="hb-avg-line" style="bottom:${Math.min(96, Math.max(4, avgPct))}%" title="Average ${avgPct}%"></div>
+            ${bars
+              .map(({ b, i, pct, done, total, isFuture, isCur }) => {
+                const showLbl =
+                  P.range !== "m" ||
+                  i === 0 ||
+                  i === bars.length - 1 ||
+                  (i + 1) % showLblEvery === 0;
+                const hPct = isFuture ? 0 : Math.max(pct ? 6 : 2, pct);
+                const lbl = P.range === "y" ? b.short.slice(0, 1) : b.short;
+                const tip = isFuture
+                  ? `${b.label}: upcoming`
+                  : `${b.label}: ${done}/${total} (${pct}%)`;
+                return `<div class="hb-bar-col${isCur ? " is-cur" : ""}${isFuture ? " is-fut" : ""}" title="${esc(tip)}">
+                  ${P.range !== "m" && !isFuture ? `<em class="hb-bar-val">${P.range === "w" && activeList.length === 1 ? (pct ? "✓" : "") : pct ? pct + "%" : ""}</em>` : ""}
+                  <div class="hb-bar-track"><i style="height:${hPct}%;background:${isFuture ? "transparent" : barColor(pct)}"></i></div>
+                  <span class="hb-bar-lbl">${showLbl ? esc(lbl) : ""}</span>
+                </div>`;
+              })
+              .join("")}
+          </div>`;
+
+          const chartHtml = habits.length
+            ? `<div class="hb-hero-stats">
+                <div class="hb-stat-main">${focusSeries ? `<i class="hb-dot" style="background:${focusSeries.c}"></i><b>${esc(focusSeries.h.n)}</b> <span>${focusSeries.pct}%</span>` : `<b>${avgPct}%</b> <span>avg</span>`}</div>
+                <small>${focusSeries ? `${focusSeries.totalDone}/${focusSeries.denomDays} done` : `${fullDays} full · best ${bestBar ? bestBar.pct + "%" : "—"}`}</small>
+                ${focusSeries ? `<button type="button" class="hb-clr-btn" onclick="A.hgfocus('${focusSeries.h.id}')">✕ All</button>` : ""}
+              </div>
+              ${habitChartType === "line" ? lineSvg : barPlot}`
             : `<div class="g-empty"><b>✍️</b>No habits match this filter yet.</div>`;
 
-          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits overview</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg>` : ""}${legend}${tableHtml}</div>`;
+          return `<div class="q-card hb-analytics is-hero-card" style="--qc:#8f6fe0;display:block;cursor:default">
+            <div class="hb-ana-bar">
+              <div class="hb-seg-mini">
+                <button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">W</button>
+                <button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">M</button>
+                <button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Y</button>
+              </div>
+              <div class="hb-nav">
+                <button type="button" class="hb-nav-btn" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button>
+                <b>${esc(P.title)}</b>
+                <button type="button" class="hb-nav-btn" onclick="A.hgnav(1)" aria-label="Next period">▶</button>
+              </div>
+              <div class="hb-ctrl-end">
+                <div class="hb-scope">
+                  <button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All</button>
+                  <button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Man</button>
+                  <button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button>
+                </div>
+                <div class="hb-seg-mini">
+                  <button type="button" class="${habitChartType === "bar" ? "on" : ""}" onclick="A.hgchart('bar')" title="Bar chart">▊</button>
+                  <button type="button" class="${habitChartType === "line" ? "on" : ""}" onclick="A.hgchart('line')" title="Line chart">╱</button>
+                </div>
+              </div>
+            </div>
+            ${chartHtml}
+          </div>`;
         };
         const HABIT_SYNC_SRC = {
           h_morn: "Routine",
@@ -3436,56 +3451,153 @@
           h_macro: "Fridge",
           h_water: "Fridge",
           h_jour: "Journal",
+          h_gym_q: "Walk Machine",
+          h_gym_str: "Walk Machine",
         };
+        const habitSyncSrc = (hid) =>
+          HABIT_SYNC_SRC[hid] ||
+          (String(hid).startsWith("h_gym_q_") ? "Walk Machine" : "App");
         const vHab = () => {
           const today = td(),
+            P = hbPeriod(habitGraphRange, habitGraphAnchor),
             all = S.habits || [],
             au = all.filter(isAuto),
-            mn = all.filter((h) => !isAuto(h)),
+            scoped =
+              habitGraphScope === "manual"
+                ? all.filter((h) => !isAuto(h))
+                : habitGraphScope === "auto"
+                  ? au
+                  : all,
             todayDone = all.filter((h) => !!S.hl[today + h.id]).length,
             todayPct = all.length ? Math.round((todayDone / all.length) * 100) : 0,
             todayChecks = all.length
-              ? `<div class="hb-today-card">
-                  <div class="hb-today-head"><b>✨ Today · ${today}</b><span><b>${todayDone}/${all.length}</b> done (${todayPct}%)</span></div>
-                  <div class="g-bar hb-today-bar"><i style="width:${todayPct}%"></i></div>
-                  <div class="hb-today-grid">${all
-                    .map((h) => {
-                      const c = hc(all.indexOf(h), h),
-                        on = !!S.hl[today + h.id],
-                        auto = isAuto(h),
-                        locked = auto && autoLock(today),
-                        st = streak(h.id),
-                        inner = `<span class="hb-chk-dot" style="${on ? `background:${c};border-color:${c};color:#fff` : `border-color:${c}`}">${on ? "✓" : ""}</span><span class="hb-chk-txt"><b>${esc(h.n)}</b><small>${auto ? `Auto · ${esc(HABIT_SYNC_SRC[h.id] || "App")}` : st ? `🔥 ${st}d streak` : "Tap to tick"}</small></span>`;
-                      return locked
-                        ? `<div class="hb-today-pill is-auto${on ? " on" : ""}" style="--hc:${c}" title="Auto-tracked from ${esc(HABIT_SYNC_SRC[h.id] || "App")}">${inner}</div>`
-                        : `<button type="button" class="hb-today-pill${on ? " on" : ""}" style="--hc:${c}" onclick="A.tick('${today}','${h.id}')" aria-pressed="${on}">${inner}</button>`;
-                    })
-                    .join("")}</div>
-                </div>`
+              ? `<div class="hb-today-grid is-compact">${all
+                  .map((h) => {
+                    const c = hc(all.indexOf(h), h),
+                      on = !!S.hl[today + h.id],
+                      auto = isAuto(h),
+                      locked = auto && autoLock(today),
+                      st = streak(h.id),
+                      meta = auto
+                        ? `<em class="hb-chk-tag">auto</em>`
+                        : st
+                          ? `<em class="hb-chk-tag">🔥${st}</em>`
+                          : "",
+                      inner = `<span class="hb-chk-dot" style="${on ? `background:${c};border-color:${c};color:#fff` : `border-color:${c}`}">${on ? "✓" : ""}</span><span class="hb-chk-name">${esc(h.n)}</span>${meta}`;
+                    return locked
+                      ? `<div class="hb-today-pill is-auto is-slim${on ? " on" : ""}" style="--hc:${c}" title="${esc(h.n)} · Auto from ${esc(habitSyncSrc(h.id))}">${inner}</div>`
+                      : `<button type="button" class="hb-today-pill is-slim${on ? " on" : ""}" style="--hc:${c}" onclick="A.tick('${today}','${h.id}')" aria-pressed="${on}" title="${esc(h.n)}${st ? ` · ${st}d streak` : ""}">${inner}</button>`;
+                  })
+                  .join("")}</div>`
+              : `<small class="hb-muted">No habits yet.</small>`,
+            topicSeries = scoped.map((h) => {
+              const c = hc(all.indexOf(h), h);
+              const totalDone = P.buckets.reduce(
+                (acc, b) =>
+                  acc + b.dates.filter((d) => d <= today && S.hl[d + h.id]).length,
+                0,
+              );
+              const denomDays = Math.max(
+                1,
+                P.buckets.reduce(
+                  (acc, b) => acc + b.dates.filter((d) => d <= today).length,
+                  0,
+                ),
+              );
+              return { h, c, totalDone, denomDays, pct: Math.round((totalDone / denomDays) * 100) };
+            }),
+            hasFocus = topicSeries.some((s) => s.h.id === habitGraphFocus),
+            topicsGrid = topicSeries.length
+              ? `<div class="hb-legend-grid">${topicSeries
+                  .map(({ h, c, totalDone, denomDays, pct }) => {
+                    const active = habitGraphFocus === h.id;
+                    return `<button type="button" class="hb-leg-row${active ? " on" : ""}${hasFocus && !active ? " dim" : ""}" onclick="A.hgfocus('${h.id}')" title="Tap to focus ${esc(h.n)} on graph">
+                      <span class="hb-leg-top"><i class="hb-dot" style="background:${c}"></i><span class="hb-leg-name">${esc(h.n)}</span><b>${pct}%</b></span>
+                      <span class="hb-mini-bar"><i style="width:${pct}%;background:${c}"></i></span>
+                      <small class="hb-leg-cnt">${totalDone}/${denomDays}</small>
+                    </button>`;
+                  })
+                  .join("")}</div>`
+              : `<small class="hb-muted">No topics in this filter.</small>`,
+            tableHtml = scoped.length
+              ? `<div class="hb-matrix-wrap"><table class="hb-matrix"><thead><tr><th>${P.range === "y" ? "Mo" : "Day"}</th>${topicSeries
+                  .map(
+                    ({ h, c, totalDone, pct }) =>
+                      `<th title="${esc(h.n)} (${pct}%)"><span class="hb-th-wrap"><i class="hb-dot" style="background:${c}"></i><span class="hb-th-name">${esc(h.n)}</span></span><small>${P.range === "y" ? pct + "%" : totalDone + "/" + P.buckets.length}</small><span class="hb-mini-bar"><i style="width:${pct}%;background:${c}"></i></span></th>`,
+                  )
+                  .join("")}<th>Tot</th></tr></thead><tbody>${P.buckets
+                  .map((b) => {
+                    const isCur = b.dates.includes(today);
+                    let rowDone = 0,
+                      rowDenom = 0;
+                    const cells = topicSeries
+                      .map(({ h, c }) => {
+                        if (P.range === "y") {
+                          const done = b.dates.filter(
+                              (d) => d <= today && S.hl[d + h.id],
+                            ).length,
+                            denom = b.dates.filter((d) => d <= today).length,
+                            pct = denom ? Math.round((done / denom) * 100) : null;
+                          if (denom) {
+                            rowDone += done;
+                            rowDenom += denom;
+                          }
+                          return `<td><span class="hb-ycell" style="${pct ? `background:color-mix(in srgb,${c} ${Math.max(18, Math.round(pct * 0.48))}%,#fff);color:#2f2a5a` : ""}" title="${esc(h.n)} · ${esc(b.label)}: ${done}/${denom} (${pct ?? 0}%)">${pct == null ? "—" : done}</span></td>`;
+                        }
+                        const d = b.key,
+                          on = !!S.hl[d + h.id],
+                          locked = isAuto(h) && autoLock(d);
+                        if (on) rowDone++;
+                        rowDenom++;
+                        return `<td>${locked ? `<span class="hb-cell locked ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" title="${esc(h.n)} (auto)">${on ? "✓" : "·"}</span>` : `<button type="button" class="hb-cell ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" onclick="A.tick('${d}','${h.id}')" title="${esc(h.n)} · ${d}">${on ? "✓" : "·"}</button>`}</td>`;
+                      })
+                      .join("");
+                    const rowPct =
+                      P.range === "y"
+                        ? rowDenom
+                          ? Math.round((rowDone / rowDenom) * 100)
+                          : 0
+                        : scoped.length
+                          ? Math.round((rowDone / scoped.length) * 100)
+                          : 0;
+                    const rowTotal =
+                      P.range === "y"
+                        ? rowDenom
+                          ? rowPct + "%"
+                          : "—"
+                        : `${rowDone}/${scoped.length}`;
+                    return `<tr class="${isCur ? "is-today" : ""}"><td class="hb-row-day">${isCur ? "★ " : ""}${esc(b.label)}</td>${cells}<td class="hb-row-tot"><span>${rowTotal}</span><span class="hb-mini-bar"><i style="width:${rowPct}%"></i></span></td></tr>`;
+                  })
+                  .join("")}</tbody></table></div>`
               : "",
             autoBadges = au
               .map(
                 (h) =>
-                  `<span class="hb-sync-badge" title="Auto-checked from ${esc(HABIT_SYNC_SRC[h.id] || "App")}">${esc(h.n.replace(/^[^\s]+\s*/, ""))} · Synced from ${esc(HABIT_SYNC_SRC[h.id] || "App")}</span>`,
+                  `<div class="hb-auto-item"><span class="hb-dot" style="background:${hc(all.indexOf(h), h)}"></span><span class="hb-auto-name">${esc(h.n)}</span><small>${esc(habitSyncSrc(h.id))}</small></div>`,
               )
-              .join(" "),
+              .join(""),
             manageRows = all
               .map((h) => {
                 const c = hc(all.indexOf(h), h),
                   auto = isAuto(h),
-                  src = HABIT_SYNC_SRC[h.id] || "App",
                   o = hx == h.id;
-                return `<div class="hb-mgr-row"><span class="hb-dot" style="background:${c}"></span>${o ? `<input class="hb-mgr-in" value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Color for ${esc(h.n)}">` : `<span class="hb-mgr-name">${esc(h.n)}${auto ? ` <span class="hb-sync-badge">Synced from ${esc(src)}</span>` : ""}</span><small class="hb-mgr-st">🔥 ${streak(h.id)}d</small>`}<button type="button" class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button type="button" class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></div>`;
+                return `<div class="hb-mgr-row${o ? " is-edit" : ""}"><span class="hb-dot" style="background:${c}"></span>${o ? `<input class="hb-mgr-in" value="${esc(h.n)}" onchange="A.hset('${h.id}',this.value)"><input type=color value="${c}" onchange="A.hcolor('${h.id}',this.value)" aria-label="Color for ${esc(h.n)}">` : `<span class="hb-mgr-name" title="${esc(h.n)}">${esc(h.n)}</span><small class="hb-mgr-st">${auto ? "🔗" : `🔥${streak(h.id)}`}</small>`}<button type="button" class=s onclick="A.hx('${h.id}')" aria-label="Edit">${o ? "✔" : "✎"}</button><button type="button" class=s onclick="A.hdel('${h.id}')" aria-label="Delete">${dc == h.id ? "?" : "✕"}</button></div>`;
               })
               .join("");
+
           return (
-            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class="g-bar lt" style="margin-top:6px"><i style="width:${todayPct}%"></i></div><div class=g-sub style="color:#ffe3ef;margin-top:4px">${todayDone}/${all.length} checked today · tap any habit card below or a table cell to toggle.</div></div>` +
-            todayChecks +
-            `<div class=row style="margin:6px 0"><input id=hn placeholder="New habit…" onkeydown="if(event.key==='Enter')A.hadd()"><button class="g-btn pri sm" onclick="A.hadd()">＋ Add</button></div>` +
+            `<div class="q-top hb-top-compact" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${todayDone}/${all.length} today (${todayPct}%)</small></div><div class="g-bar lt" style="margin-top:4px"><i style="width:${todayPct}%"></i></div></div>` +
             vHabitAnalytics() +
-            `<details class="g-more" ${hx ? "open" : ""}><summary>✎ Manage habits (${all.length}) · sources, colors &amp; streaks</summary><div class="hb-mgr-list">${manageRows || "<small>No habits yet.</small>"}</div></details>` +
-            (au.length ? `<details class="g-more" style="margin-top:6px"><summary>🔗 Auto-tracked sources (${au.length})</summary><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${autoBadges}</div></details>` : "") +
-            `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default;margin-top:8px"><div class=q-title>📝 Note for today</div><textarea id=nt rows=2 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
+            `<div class="hb-side-grid">` +
+              `<details class="g-more hb-drop"><summary>✓ Today &amp; Add (${todayDone}/${all.length})</summary><div class="hb-drop-body">${todayChecks}<div class="row hb-add-row" style="margin:6px 0 0!important"><input id=hn placeholder="New habit…" onkeydown="if(event.key==='Enter')A.hadd()"><button class="g-btn pri sm" onclick="A.hadd()">＋ Add</button></div></div></details>` +
+              `<details class="g-more hb-drop" ${hx || habitTableOpen ? "open" : ""}><summary>🏷 Topics &amp; Manage (${all.length})</summary><div class="hb-drop-body">` +
+                `<div class="hb-sub-lbl">Tap a topic to filter graph</div>${topicsGrid}` +
+                (scoped.length ? `<div class="hb-table-toggle"><button type="button" class="hb-tbl-btn${habitTableOpen ? " on" : ""}" onclick="A.hgtable()">${habitTableOpen ? "▴ Hide check table" : "▾ Show check table"}</button></div>${habitTableOpen ? tableHtml : ""}` : "") +
+                `<div class="hb-sub-lbl" style="margin-top:8px">Manage habits</div><div class="hb-mgr-list is-2col">${manageRows || "<small>No habits yet.</small>"}</div>` +
+                (au.length ? `<div class="hb-sub-lbl" style="margin-top:8px">Auto-tracked (${au.length})</div><div class="hb-auto-grid">${autoBadges}</div>` : "") +
+              `</div></details>` +
+            `</div>` +
+            `<details class="g-more hb-note-fold"><summary>📝 Today's note${S.notes[today] ? " · saved" : ""}</summary><textarea id=nt rows=2 onchange="A.note()" style="margin-top:6px">${esc(S.notes[today])}</textarea></details>`
           );
         };
       const MN_PILLARS = VISION_CAT_STYLE;
@@ -7266,6 +7378,14 @@
         },
         hgfocus: (hid) => {
           habitGraphFocus = habitGraphFocus === hid ? "" : hid;
+          R();
+        },
+        hgtable: () => {
+          habitTableOpen = !habitTableOpen;
+          R();
+        },
+        hgchart: (t) => {
+          habitChartType = t === "line" ? "line" : "bar";
           R();
         },
         jtrrange: (r) => {
