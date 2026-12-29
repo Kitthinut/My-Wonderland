@@ -657,7 +657,8 @@
       q.freq = q.freq || "Daily";
       q.diff = q.diff || "Medium";
       q.xp = Math.max(10, +q.xp || 100);
-      q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
+      q.session = q.session || { name: q.title, duration: "25 min", heads: [], moves: [] };
+      q.session.heads = Array.isArray(q.session.heads) ? q.session.heads : [];
       q.session.moves = q.session.moves || [];
       delete q.cur;
       delete q.streak;
@@ -1814,6 +1815,239 @@
   let activeQuestId = null; // null = list, id = workout detail
   let wmAdding = false;
   let editingQuestId = null; // quest ID currently being edited (list or detail)
+  let addingHeadFor = null; // quest ID or "draft" when adding a sub-head inline
+  let editingHeadId = null; // sub-head ID being renamed inline
+  let editingMoveId = null; // move ID being edited inline
+  let wmDraftHeads = []; // [{ id, name }]
+  let wmDraftMoves = []; // [{ id, headId, name, sets }]
+  let wmTimer = null; // { qid, mid, headName, name, totalSets, curSet, durSecs, remSecs, running, endAt, finished, msg, iv }
+  let wmAudioCtx = null;
+
+  const parseTimedMove = (raw) => {
+    const s = String(raw || "").trim().toLowerCase();
+    if (!s) return null;
+    let sets = 1;
+    let rest = s;
+    const setM = /^(\d+)\s*[x×]\s*(.+)$/.exec(s);
+    if (setM) {
+      sets = Math.max(1, parseInt(setM[1], 10) || 1);
+      rest = setM[2].trim();
+    }
+    const colonM = /^(\d+):([0-5]?\d)(?:\s*(?:min|mins|m|sec|secs|s)?)?$/.exec(rest);
+    if (colonM) {
+      const secs = parseInt(colonM[1], 10) * 60 + parseInt(colonM[2], 10);
+      return secs > 0 ? { sets, secs } : null;
+    }
+    const unitM = /^(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)(?:\b|$)/.exec(rest);
+    if (unitM) {
+      const num = parseFloat(unitM[1]);
+      const u = unitM[2];
+      if (!Number.isFinite(num) || num <= 0) return null;
+      if (u.startsWith("h")) return { sets, secs: Math.max(1, Math.round(num * 3600)) };
+      if (u.startsWith("m")) return { sets, secs: Math.max(1, Math.round(num * 60)) };
+      return { sets, secs: Math.max(1, Math.round(num)) };
+    }
+    return null;
+  };
+  const fmtTimer = (sec) => {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  };
+  const orderedMovesOf = (q) => {
+    const heads = q?.session?.heads || [];
+    const moves = q?.session?.moves || [];
+    const headIds = new Set(heads.map((h) => h.id));
+    const out = [];
+    heads.forEach((h) => {
+      moves.forEach((m) => { if (m.headId === h.id) out.push(m); });
+    });
+    moves.forEach((m) => {
+      if (!m.headId || !headIds.has(m.headId)) out.push(m);
+    });
+    return out;
+  };
+  const playTimerChime = (final = true) => {
+    try {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      wmAudioCtx = wmAudioCtx || new C();
+      if (wmAudioCtx.state === "suspended") wmAudioCtx.resume();
+      const ctx = wmAudioCtx;
+      const notes = final ? [784, 988, 1318] : [660, 880];
+      notes.forEach((hz, i) => {
+        const t = ctx.currentTime + i * 0.18;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g);
+        g.connect(ctx.destination);
+        o.start(t);
+        o.stop(t + 0.18);
+      });
+    } catch {}
+  };
+  const stopWmTimerIv = () => {
+    if (wmTimer?.iv) {
+      clearInterval(wmTimer.iv);
+      wmTimer.iv = null;
+    }
+  };
+  const prepareWmTimer = (q, move, msg = "") => {
+    const parsed = parseTimedMove(move?.sets);
+    if (!q || !move || !parsed) return false;
+    stopWmTimerIv();
+    const headName = move.headId
+      ? (q.session?.heads || []).find((h) => h.id === move.headId)?.name || ""
+      : "";
+    wmTimer = {
+      qid: q.id,
+      mid: move.id,
+      headName,
+      name: move.name,
+      totalSets: parsed.sets,
+      curSet: 1,
+      durSecs: parsed.secs,
+      remSecs: parsed.secs,
+      running: false,
+      endAt: 0,
+      finished: false,
+      msg: msg || "Ready — press Start",
+      iv: null,
+    };
+    return true;
+  };
+  const findNextTimedMoveAfter = (q, mid, d = td()) => {
+    const list = orderedMovesOf(q);
+    const idx = list.findIndex((m) => m.id === mid);
+    if (idx < 0) return null;
+    for (let i = idx + 1; i < list.length; i++) {
+      const m = list[i];
+      if (!moveDone(q, m.id, d)) {
+        if (parseTimedMove(m.sets)) return m;
+        // Only auto-show timer for the very next unchecked task
+        return null;
+      }
+    }
+    return null;
+  };
+  const updateWmTimerDom = () => {
+    if (!wmTimer) return;
+    const pct = Math.min(
+      100,
+      Math.max(0, Math.round(((wmTimer.durSecs - wmTimer.remSecs) / Math.max(1, wmTimer.durSecs)) * 100)),
+    );
+    document.querySelectorAll("[data-wm-tm-clock]").forEach((el) => {
+      el.textContent = fmtTimer(wmTimer.remSecs);
+    });
+    document.querySelectorAll("[data-wm-tm-bar]").forEach((el) => {
+      el.style.width = `${pct}%`;
+    });
+  };
+  const onWmTimerFinish = () => {
+    if (!wmTimer) return;
+    stopWmTimerIv();
+    wmTimer.running = false;
+    wmTimer.remSecs = 0;
+    const q = findQ(wmTimer.qid);
+    const d = td();
+    if (wmTimer.curSet < wmTimer.totalSets) {
+      playTimerChime(false);
+      wmTimer.curSet += 1;
+      wmTimer.remSecs = wmTimer.durSecs;
+      wmTimer.msg = `Set ${wmTimer.curSet - 1} done! Press Start for Set ${wmTimer.curSet}`;
+      R();
+      return;
+    }
+    // Final set done — auto-tick this move
+    playTimerChime(true);
+    const finishedMid = wmTimer.mid;
+    const finishedName = wmTimer.name;
+    if (q && q.session?.moves?.some((x) => x.id === finishedMid)) {
+      q.moveLog = q.moveLog || {};
+      const list = q.moveLog[d] || (q.moveLog[d] = []);
+      if (!list.includes(finishedMid)) list.push(finishedMid);
+    }
+    wmTimer.finished = true;
+    wmTimer.msg = `${finishedName} completed ✓`;
+    // Queue next unchecked timed task if it immediately follows
+    const nextTimed = q ? findNextTimedMoveAfter(q, finishedMid, d) : null;
+    if (nextTimed) {
+      prepareWmTimer(q, nextTimed, `Up next after ${finishedName} — press Start`);
+    }
+    syncAll();
+  };
+  const startWmTimerIv = () => {
+    stopWmTimerIv();
+    if (!wmTimer || !wmTimer.running) return;
+    wmTimer.iv = setInterval(() => {
+      if (!wmTimer || !wmTimer.running) {
+        stopWmTimerIv();
+        return;
+      }
+      const rem = (wmTimer.endAt - Date.now()) / 1000;
+      if (rem <= 0) {
+        onWmTimerFinish();
+      } else {
+        wmTimer.remSecs = rem;
+        updateWmTimerDom();
+      }
+    }, 200);
+  };
+  const renderWmTimerCard = (qid, compact = false) => {
+    if (!wmTimer || wmTimer.qid !== qid) return "";
+    const pct = Math.min(
+      100,
+      Math.max(0, Math.round(((wmTimer.durSecs - wmTimer.remSecs) / Math.max(1, wmTimer.durSecs)) * 100)),
+    );
+    const setDots =
+      wmTimer.totalSets > 1
+        ? `<span class="wm-tm-dots">${Array.from({ length: wmTimer.totalSets }, (_, idx) => {
+            const sn = idx + 1;
+            const cls =
+              wmTimer.finished || sn < wmTimer.curSet
+                ? "is-done"
+                : sn === wmTimer.curSet
+                  ? "is-cur"
+                  : "";
+            return `<i class="${cls}" title="Set ${sn}"></i>`;
+          }).join("")}</span>`
+        : "";
+    return `<div class="wm-timer-card${wmTimer.running ? " is-run" : ""}${wmTimer.finished ? " is-done" : ""}${compact ? " is-compact" : ""}" onclick="event.stopPropagation()">
+      <div class="wm-tm-top">
+        <div class="wm-tm-meta">
+          ${wmTimer.headName ? `<small class="wm-tm-head">${esc(wmTimer.headName)}</small>` : ""}
+          <b>⏱ ${esc(wmTimer.name)}</b>
+          ${wmTimer.totalSets > 1 ? `<span class="wm-tm-set">Set ${Math.min(wmTimer.curSet, wmTimer.totalSets)}/${wmTimer.totalSets} ${setDots}</span>` : ""}
+        </div>
+        <button type="button" class="x" onclick="WM.timerClose()" aria-label="Close timer">✕</button>
+      </div>
+      <div class="wm-tm-main">
+        <span class="wm-tm-clock" data-wm-tm-clock>${fmtTimer(wmTimer.remSecs)}</span>
+        <div class="wm-tm-status">${esc(wmTimer.msg)}</div>
+      </div>
+      <div class="wm-tm-bar-bg"><i data-wm-tm-bar style="width:${pct}%"></i></div>
+      <div class="wm-tm-acts">
+        ${
+          wmTimer.finished
+            ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Run again</button>`
+            : wmTimer.running
+              ? `<button type="button" class="g-btn sm gold" onclick="WM.timerPause()">⏸ Pause</button>`
+              : `<button type="button" class="g-btn sm pri" onclick="WM.timerStart()">▶ ${wmTimer.remSecs < wmTimer.durSecs ? "Resume" : "Start"}</button>`
+        }
+        ${!wmTimer.finished ? `<button type="button" class="g-btn sm" onclick="WM.timerReset()">↺ Reset</button>` : ""}
+        ${!wmTimer.finished && wmTimer.totalSets > 1 && wmTimer.curSet < wmTimer.totalSets ? `<button type="button" class="g-btn sm" onclick="WM.timerNextSet()">⏭ Next set</button>` : ""}
+      </div>
+    </div>`;
+  };
+
+  const renderMoveColsHead = () =>
+    `<div class="mv-cols-head"><span>Sub-task</span><span>Reps × times / time</span></div>`;
 
   const renderQuestForm = (q) => {
     const isEdit = !!q;
@@ -1829,11 +2063,76 @@
     const opts = (arr, cur, label = (x) => x) =>
       arr.map((o) => `<option value="${o}" ${cur === o ? "selected" : ""}>${label(o)}</option>`).join("");
 
+    const draftSection = isEdit
+      ? ""
+      : (() => {
+          const headGroups = wmDraftHeads
+            .map((h) => {
+              const items = wmDraftMoves.filter((m) => m.headId === h.id);
+              return `<div class="mv-head-group is-draft">
+                <div class="mv-head-bar">
+                  <b>${esc(h.name)}</b>
+                  <small>${items.length} task${items.length === 1 ? "" : "s"}</small>
+                  <button type="button" class="x rm" title="Remove sub-head" onclick="WM.draftDelHead('${h.id}')">✕</button>
+                </div>
+                ${items.length ? renderMoveColsHead() : ""}
+                ${items
+                  .map(
+                    (m) =>
+                      `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></div>`,
+                  )
+                  .join("")}
+                <div class="mv-add-grid">
+                  <input id="wm-dm-name-${h.id}" placeholder="Sub-task (e.g. Push up)" onkeydown="if(event.key==='Enter'){event.preventDefault();WM.draftAddMove('${h.id}');}">
+                  <input id="wm-dm-sets-${h.id}" placeholder="2×10 times / 3×45 secs" onkeydown="if(event.key==='Enter'){event.preventDefault();WM.draftAddMove('${h.id}');}">
+                  <button type="button" class="g-btn sm pri" onclick="WM.draftAddMove('${h.id}')">＋</button>
+                </div>
+              </div>`;
+            })
+            .join("");
+          const loose = wmDraftMoves.filter(
+            (m) => !m.headId || !wmDraftHeads.some((h) => h.id === m.headId),
+          );
+          const looseHtml = loose.length
+            ? `<div class="mv-head-group is-draft">${wmDraftHeads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.length}</small></div>` : ""}${renderMoveColsHead()}${loose
+                .map(
+                  (m) =>
+                    `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></div>`,
+                )
+                .join("")}</div>`
+            : "";
+          return `<div class="mv-draft-box">
+            <div class="mv-section-head">
+              <b>Routine sub-heads &amp; sub-tasks</b>
+              <button type="button" class="g-btn sm" onclick="WM.draftToggleHead()">${addingHeadFor === "draft" ? "Cancel" : "＋ Sub-head"}</button>
+            </div>
+            ${
+              addingHeadFor === "draft"
+                ? `<div class="mv-head-add">
+                    <input id="wm-draft-head-in" placeholder="Sub-head (e.g. Warm up, Main set)" onkeydown="if(event.key==='Enter'){event.preventDefault();WM.draftAddHead();}">
+                    <button type="button" class="g-btn sm pri" onclick="WM.draftAddHead()">Add</button>
+                  </div>`
+                : ""
+            }
+            ${headGroups}
+            ${looseHtml}
+            ${
+              !wmDraftHeads.length
+                ? `<div class="mv-add-grid" style="margin-top:4px">
+                    <input id="wm-dm-name-__none" placeholder="Sub-task (e.g. Plank)" onkeydown="if(event.key==='Enter'){event.preventDefault();WM.draftAddMove('');}">
+                    <input id="wm-dm-sets-__none" placeholder="3×45 secs / 2×10 times" onkeydown="if(event.key==='Enter'){event.preventDefault();WM.draftAddMove('');}">
+                    <button type="button" class="g-btn sm pri" onclick="WM.draftAddMove('')">＋</button>
+                  </div>`
+                : ""
+            }
+          </div>`;
+        })();
+
     return `
       <div class="q-form">
         <div class="q-form-title">${isEdit ? "✎ Edit Quest" : "♠ New Quest"}</div>
         <div class="q-form-row">
-          <input id="${pfx}-title" value="${esc(title)}" placeholder="Quest title (e.g. Squats 3×12)" maxlength="80"
+          <input id="${pfx}-title" value="${esc(title)}" placeholder="Quest title (e.g. Full Body Workout)" maxlength="80"
                  onkeydown="event.key=='Enter'&&WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">
         </div>
         <div class="q-form-row">
@@ -1865,14 +2164,14 @@
         <div class="q-form-row">
           <label>Starter exercises
             <select id="${pfx}-tpl">
-              <option value="">Just the quest itself</option>
+              <option value="">Use custom sub-heads below / quest itself</option>
               ${Object.keys(TEMPLATES).map((t) => `<option value="${t}">${t}</option>`).join("")}
             </select>
           </label>
-        </div>`}
+        </div>${draftSection}`}
         <div class="q-form-acts">
-          <button class="g-btn sm" onclick="WM.${isEdit ? "cancelEdit()" : "toggleAdd()"}">Cancel</button>
-          <button class="g-btn sm pri" onclick="WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">${isEdit ? "Save changes" : "Add quest"}</button>
+          <button type="button" class="g-btn sm" onclick="WM.${isEdit ? "cancelEdit()" : "toggleAdd()"}">Cancel</button>
+          <button type="button" class="g-btn sm pri" onclick="WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">${isEdit ? "Save changes" : "Add quest"}</button>
         </div>
       </div>`;
   };
@@ -1946,14 +2245,29 @@
                         : ""
                     }
                     <div class="g-bar" style="margin-top:4px"><i id="mm-bar-${q.id}" style="width:${pct}%"></i></div>
+                    ${renderWmTimerCard(q.id, true)}
                     ${
-                      moves.length
-                        ? `<div class="mm-sublist" onclick="event.stopPropagation()">${moves
-                            .map((m) => {
+                      moves.length || (q.session?.heads || []).length
+                        ? (() => {
+                            const heads = q.session?.heads || [];
+                            const renderItem = (m) => {
                               const md = moveDone(q, m.id, d);
-                              return `<div class="mm-subitem ${md ? "done" : ""}" role="checkbox" aria-checked="${md}" tabindex="0" onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))"><span class="mm-subbox">${md ? "✓" : ""}</span><span>${esc(m.name)}</span><small style="margin-left:auto;opacity:.75">${esc(m.sets)}</small></div>`;
-                            })
-                            .join("")}</div>`
+                              const timed = parseTimedMove(m.sets);
+                              const isActiveTm = wmTimer && wmTimer.qid === q.id && wmTimer.mid === m.id;
+                              return `<div class="mm-subitem ${md ? "done" : ""}${isActiveTm ? " is-tm-active" : ""}" role="checkbox" aria-checked="${md}" tabindex="0" onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))"><span class="mm-subbox">${md ? "✓" : ""}</span><span class="mm-subname">${esc(m.name)}</span><small class="mm-subsets">${esc(m.sets)}</small>${timed && !md ? `<button type="button" class="wm-tm-trig" title="Open timer for ${esc(m.name)}" onclick="event.stopPropagation();WM.timerOpen('${q.id}','${m.id}')">⏱</button>` : ""}</div>`;
+                            };
+                            const headIds = new Set(heads.map((h) => h.id));
+                            const headBlocks = heads.map((h) => {
+                              const hm = moves.filter((m) => m.headId === h.id);
+                              const hd = hm.filter((m) => moveDone(q, m.id, d)).length;
+                              return `<div class="mm-subhead"><span>${esc(h.name)}</span><small>${hd}/${hm.length}</small></div>${hm.map(renderItem).join("")}`;
+                            }).join("");
+                            const loose = moves.filter((m) => !m.headId || !headIds.has(m.headId));
+                            const looseBlock = loose.length
+                              ? `${heads.length ? `<div class="mm-subhead"><span>General</span><small>${loose.filter((m) => moveDone(q, m.id, d)).length}/${loose.length}</small></div>` : ""}${loose.map(renderItem).join("")}`
+                              : "";
+                            return `<div class="mm-sublist" onclick="event.stopPropagation()">${headBlocks}${looseBlock}</div>`;
+                          })()
                         : ""
                     }
                   </div>
@@ -2031,30 +2345,115 @@
         ${isDone ? "✔ Completed today · tap to undo" : allTicked ? "🎉 All moves done · Complete quest" : "▶ Complete quest (+XP)"}
       </button>
 
-      <div class="g-h">Sub-quests</div>
-      <div class="mv-list" style="margin-top:0">
-        ${
-          moves.length
-            ? moves
-                .map(
-                  (m) => `
-          <div class="mv ${moveDone(q, m.id, d) ? "done" : ""}" tabindex="0" role="checkbox" aria-checked="${moveDone(q, m.id, d)}"
-               onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))">
-            <span class="bx">✓</span>
-            <span class="nm">${esc(m.name)}</span>
-            <span class="st">${esc(m.sets)}</span>
-            <button class="x" title="Edit" aria-label="Edit ${esc(m.name)}" onclick="event.stopPropagation();WM.editMove('${q.id}','${m.id}')">✎</button>
-            <button class="x rm" title="Remove" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
-          </div>`,
-                )
-                .join("")
-            : `<div class="g-empty"><b>♣</b>No exercises yet. Add one below or pick a preset.</div>`
-        }
+      ${renderWmTimerCard(q.id, false)}
+
+      <div class="mv-section-head">
+        <div class="g-h" style="margin:0">Sub-heads &amp; sub-tasks</div>
+        <button type="button" class="g-btn sm" onclick="WM.toggleAddHead('${q.id}')">${addingHeadFor === q.id ? "Cancel" : "＋ Sub-head"}</button>
+      </div>
+      ${
+        addingHeadFor === q.id
+          ? `<div class="mv-head-add">
+              <input id="wm-new-head" placeholder="Sub-head name (e.g. Warm up, Main set, Cool down)" onkeydown="if(event.key==='Enter')WM.addHead('${q.id}')">
+              <button type="button" class="g-btn sm pri" onclick="WM.addHead('${q.id}')">Add</button>
+            </div>`
+          : ""
+      }
+      <div class="mv-list" style="margin-top:6px">
+        ${(() => {
+          const heads = sess.heads || [];
+          const headIds = new Set(heads.map((h) => h.id));
+          const renderMoveRow = (m) => {
+            const isDoneM = moveDone(q, m.id, d);
+            if (editingMoveId === m.id) {
+              const headOpts =
+                `<option value="">General (no sub-head)</option>` +
+                heads
+                  .map(
+                    (h) =>
+                      `<option value="${esc(h.id)}" ${m.headId === h.id ? "selected" : ""}>${esc(h.name)}</option>`,
+                  )
+                  .join("");
+              return `<div class="mv-edit-row">
+                <div class="mv-add-grid">
+                  <input id="wm-em-name" value="${esc(m.name)}" placeholder="Sub-task name" onkeydown="if(event.key==='Enter')WM.saveMove('${q.id}','${m.id}')">
+                  <input id="wm-em-sets" value="${esc(m.sets || "")}" placeholder="2×10 times / 3×45 secs" onkeydown="if(event.key==='Enter')WM.saveMove('${q.id}','${m.id}')">
+                </div>
+                <div class="mv-edit-foot">
+                  ${heads.length ? `<select id="wm-em-head" aria-label="Sub-head">${headOpts}</select>` : `<span></span>`}
+                  <div class="mv-edit-btns">
+                    <button type="button" class="g-btn sm" onclick="WM.cancelMoveEdit()">Cancel</button>
+                    <button type="button" class="g-btn sm pri" onclick="WM.saveMove('${q.id}','${m.id}')">Save</button>
+                  </div>
+                </div>
+              </div>`;
+            }
+            const timed = parseTimedMove(m.sets);
+            const isActiveTm = wmTimer && wmTimer.qid === q.id && wmTimer.mid === m.id;
+            return `<div class="mv ${isDoneM ? "done" : ""}${isActiveTm ? " is-tm-active" : ""}" tabindex="0" role="checkbox" aria-checked="${isDoneM}"
+              onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))">
+              <span class="bx">✓</span>
+              <span class="nm">${esc(m.name)}</span>
+              <span class="st">${esc(m.sets || "—")}</span>
+              ${timed && !isDoneM ? `<button type="button" class="x wm-tm-trig" title="Start timer" aria-label="Open timer for ${esc(m.name)}" onclick="event.stopPropagation();WM.timerOpen('${q.id}','${m.id}')">⏱</button>` : ""}
+              <button type="button" class="x" title="Edit" aria-label="Edit ${esc(m.name)}" onclick="event.stopPropagation();WM.editMove('${q.id}','${m.id}')">✎</button>
+              <button type="button" class="x rm" title="Remove" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
+            </div>`;
+          };
+          const headGroupsHtml = heads
+            .map((h) => {
+              const items = moves.filter((m) => m.headId === h.id);
+              const doneCnt = items.filter((m) => moveDone(q, m.id, d)).length;
+              const isRenaming = editingHeadId === h.id;
+              return `<div class="mv-head-group">
+                <div class="mv-head-bar">
+                  ${
+                    isRenaming
+                      ? `<input id="wm-eh-in" class="mv-head-edit-in" value="${esc(h.name)}" onkeydown="if(event.key==='Enter')WM.saveHead('${q.id}','${h.id}')">
+                         <button type="button" class="g-btn sm pri" onclick="WM.saveHead('${q.id}','${h.id}')">Save</button>
+                         <button type="button" class="g-btn sm" onclick="WM.startEditHead(null)">✕</button>`
+                      : `<b>${esc(h.name)}</b>
+                         <small>${doneCnt}/${items.length}</small>
+                         <button type="button" class="x" title="Rename sub-head" onclick="WM.startEditHead('${h.id}')">✎</button>
+                         <button type="button" class="x rm" title="Delete sub-head" onclick="WM.delHead('${q.id}','${h.id}')">✕</button>`
+                  }
+                </div>
+                ${items.length ? renderMoveColsHead() : ""}
+                ${items.map(renderMoveRow).join("") || `<small class="mv-empty-hint">Add a sub-task below for ${esc(h.name)}.</small>`}
+                <div class="mv-add-grid">
+                  <input id="wm-mv-name-${h.id}" placeholder="Add sub-task (e.g. Push up)" onkeydown="if(event.key==='Enter')WM.addMoveInHead('${q.id}','${h.id}')">
+                  <input id="wm-mv-sets-${h.id}" placeholder="Reps / time (e.g. 2×10 times)" onkeydown="if(event.key==='Enter')WM.addMoveInHead('${q.id}','${h.id}')">
+                  <button type="button" class="g-btn sm pri" aria-label="Add sub-task to ${esc(h.name)}" onclick="WM.addMoveInHead('${q.id}','${h.id}')">＋</button>
+                </div>
+              </div>`;
+            })
+            .join("");
+          const loose = moves.filter((m) => !m.headId || !headIds.has(m.headId));
+          const looseHtml = loose.length
+            ? `<div class="${heads.length ? "mv-head-group" : ""}">
+                ${heads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.filter((m) => moveDone(q, m.id, d)).length}/${loose.length}</small></div>` : ""}
+                ${renderMoveColsHead()}
+                ${loose.map(renderMoveRow).join("")}
+              </div>`
+            : !heads.length
+              ? `<div class="g-empty"><b>♣</b>No exercises yet. Tap <b>＋ Sub-head</b> or add a sub-task below.</div>`
+              : "";
+          return headGroupsHtml + looseHtml;
+        })()}
       </div>
 
-      <div class="mv-add">
-        <input id="wm-new-move" placeholder="Add exercise · sets (e.g. Plank · 3×45s)" onkeydown="event.key=='Enter'&&WM.addMove('${q.id}')">
-        <button class="g-btn pri" aria-label="Add exercise" onclick="WM.addMove('${q.id}')">＋</button>
+      <div class="mv-quick-add">
+        ${renderMoveColsHead()}
+        <div class="mv-add-grid">
+          <input id="wm-new-move-name" placeholder="Sub-task (e.g. Plank)" onkeydown="if(event.key==='Enter')WM.addMove('${q.id}')">
+          <input id="wm-new-move-sets" placeholder="3×45 secs / 2×10 times" onkeydown="if(event.key==='Enter')WM.addMove('${q.id}')">
+          <button type="button" class="g-btn pri" aria-label="Add exercise" onclick="WM.addMove('${q.id}')">＋</button>
+        </div>
+        ${
+          (sess.heads || []).length
+            ? `<select id="wm-new-move-head" class="mv-head-pick" aria-label="Assign to sub-head"><option value="">→ Add to General</option>${(sess.heads || []).map((h) => `<option value="${esc(h.id)}">→ ${esc(h.name)}</option>`).join("")}</select>`
+            : ""
+        }
       </div>
 
       <details class="g-more">
@@ -2111,7 +2510,12 @@
     open: (qid) => { activeQuestId = qid; editingQuestId = null; R(); },
     toggleAdd: () => {
       wmAdding = !wmAdding;
-      if (wmAdding) editingQuestId = null;
+      if (wmAdding) {
+        editingQuestId = null;
+        wmDraftHeads = [];
+        wmDraftMoves = [];
+        addingHeadFor = null;
+      }
       R();
       if (wmAdding) focusEl("wm-nw-title");
     },
@@ -2135,7 +2539,8 @@
         title: vals.title, freq: vals.freq, diff: vals.diff, attr: vals.attr,
         target: vals.target, unit: vals.unit, xp: vals.xp,
       });
-      q.session = q.session || { name: vals.title, duration: vals.duration, moves: [] };
+      q.session = q.session || { name: vals.title, duration: vals.duration, heads: [], moves: [] };
+      q.session.heads = q.session.heads || [];
       if (!q.session.name || q.session.name === oldTitle) q.session.name = vals.title;
       q.session.duration = vals.duration;
       editingQuestId = null;
@@ -2158,7 +2563,6 @@
       q.doneDates = q.doneDates || {};
       S.gym.recentLogs = S.gym.recentLogs || [];
       if (q.doneDates[d]) {
-        // Undo: remove completion and refund the XP that was granted for it.
         delete q.doneDates[d];
         const log = S.gym.recentLogs.find((r) => r.qid === q.id && r.d === d);
         if (log?.xpg && typeof xp === "function") xp(-log.xpg);
@@ -2186,22 +2590,93 @@
       if (q.skippedDates[d]) delete q.skippedDates[d];
       else {
         q.skippedDates[d] = true;
-        if (q.doneDates?.[d]) WM.toggle(qid); // skipping a finished quest undoes it first
+        if (q.doneDates?.[d]) WM.toggle(qid);
       }
       activeQuestId = null;
       syncAll();
     },
     moveTick: (qid, mid) => {
       const q = findQ(qid);
-      if (!q?.session?.moves?.some((x) => x.id === mid)) return;
+      const move = q?.session?.moves?.find((x) => x.id === mid);
+      if (!move) return;
       const d = td();
       q.moveLog = q.moveLog || {};
       const list = q.moveLog[d] || (q.moveLog[d] = []);
       const i = list.indexOf(mid);
-      if (i >= 0) list.splice(i, 1);
-      else list.push(mid);
+      const markingDone = i < 0;
+      if (markingDone) {
+        list.push(mid);
+        // Stop timer if the user manually ticked the active timer move
+        if (wmTimer && wmTimer.qid === qid && wmTimer.mid === mid) {
+          stopWmTimerIv();
+          wmTimer = null;
+        }
+        // Automatically show timer (waiting for Start) if the next unchecked task is timed
+        const nextTimed = findNextTimedMoveAfter(q, mid, d);
+        if (nextTimed) {
+          prepareWmTimer(q, nextTimed, `Up next after ${move.name} — press Start`);
+        }
+      } else {
+        // Unticking cleanly handles both manual and auto-ticked moves
+        list.splice(i, 1);
+        if (wmTimer && wmTimer.qid === qid && wmTimer.mid === mid) {
+          stopWmTimerIv();
+          if (parseTimedMove(move.sets)) {
+            prepareWmTimer(q, move, "Unchecked — ready to run again");
+          } else {
+            wmTimer = null;
+          }
+        }
+      }
       if (!list.length) delete q.moveLog[d];
       syncAll();
+    },
+    timerOpen: (qid, mid) => {
+      const q = findQ(qid);
+      const move = q?.session?.moves?.find((x) => x.id === mid);
+      if (!q || !move) return;
+      if (!prepareWmTimer(q, move, "Ready — press Start")) return;
+      R();
+    },
+    timerStart: () => {
+      if (!wmTimer || wmTimer.finished) return;
+      wmTimer.running = true;
+      wmTimer.endAt = Date.now() + wmTimer.remSecs * 1000;
+      wmTimer.msg = "Running…";
+      startWmTimerIv();
+      R();
+    },
+    timerPause: () => {
+      if (!wmTimer || !wmTimer.running) return;
+      wmTimer.remSecs = Math.max(0, (wmTimer.endAt - Date.now()) / 1000);
+      wmTimer.running = false;
+      stopWmTimerIv();
+      wmTimer.msg = "Paused — press Resume";
+      R();
+    },
+    timerReset: () => {
+      if (!wmTimer) return;
+      stopWmTimerIv();
+      wmTimer.running = false;
+      wmTimer.finished = false;
+      wmTimer.curSet = 1;
+      wmTimer.remSecs = wmTimer.durSecs;
+      wmTimer.msg = "Ready — press Start";
+      R();
+    },
+    timerNextSet: () => {
+      if (!wmTimer || wmTimer.curSet >= wmTimer.totalSets) return;
+      stopWmTimerIv();
+      wmTimer.running = false;
+      wmTimer.curSet += 1;
+      wmTimer.remSecs = wmTimer.durSecs;
+      wmTimer.msg = `Set ${wmTimer.curSet} ready — press Start`;
+      R();
+    },
+    timerClose: () => {
+      stopWmTimerIv();
+      wmTimer = null;
+      R();
     },
     previewProgress: (qid, val, target, unit) => {
       const n = +val || 0;
@@ -2228,6 +2703,54 @@
       }
       syncAll();
     },
+    toggleAddHead: (qid) => {
+      addingHeadFor = addingHeadFor === qid ? null : qid;
+      editingHeadId = null;
+      R();
+      if (addingHeadFor === qid) focusEl("wm-new-head");
+    },
+    addHead: (qid) => {
+      const q = findQ(qid);
+      const val = (document.getElementById("wm-new-head")?.value || "").trim();
+      if (!q || !val) return;
+      q.session = q.session || { name: q.title, duration: "25 min", heads: [], moves: [] };
+      q.session.heads = q.session.heads || [];
+      const h = { id: id(), name: val };
+      q.session.heads.push(h);
+      addingHeadFor = null;
+      syncAll();
+      focusEl(`wm-mv-name-${h.id}`);
+    },
+    startEditHead: (hid) => {
+      editingHeadId = hid || null;
+      R();
+      if (editingHeadId) focusEl("wm-eh-in");
+    },
+    saveHead: (qid, hid) => {
+      const q = findQ(qid);
+      const h = (q?.session?.heads || []).find((x) => x.id === hid);
+      const val = (document.getElementById("wm-eh-in")?.value || "").trim();
+      if (!h || !val) return;
+      h.name = val;
+      editingHeadId = null;
+      syncAll();
+    },
+    delHead: (qid, hid) => {
+      const q = findQ(qid);
+      if (!q?.session?.heads) return;
+      const children = (q.session.moves || []).filter((m) => m.headId === hid);
+      if (
+        children.length &&
+        !confirm(
+          `Remove sub-head? Its ${children.length} sub-task${children.length === 1 ? "" : "s"} will move to General.`,
+        )
+      )
+        return;
+      q.session.heads = q.session.heads.filter((x) => x.id !== hid);
+      children.forEach((m) => delete m.headId);
+      if (editingHeadId === hid) editingHeadId = null;
+      syncAll();
+    },
     delMove: (qid, mid) => {
       const q = findQ(qid);
       if (!q?.session?.moves) return;
@@ -2236,43 +2759,146 @@
         q.moveLog[k] = q.moveLog[k].filter((x) => x !== mid);
         if (!q.moveLog[k].length) delete q.moveLog[k];
       });
+      if (editingMoveId === mid) editingMoveId = null;
+      if (wmTimer && wmTimer.qid === qid && wmTimer.mid === mid) {
+        stopWmTimerIv();
+        wmTimer = null;
+      }
       syncAll();
     },
     editMove: (qid, mid) => {
+      editingMoveId = editingMoveId === mid ? null : mid;
+      R();
+      if (editingMoveId) focusEl("wm-em-name");
+    },
+    cancelMoveEdit: () => {
+      editingMoveId = null;
+      R();
+    },
+    saveMove: (qid, mid) => {
       const q = findQ(qid);
       const m = q?.session?.moves?.find((x) => x.id === mid);
       if (!m) return;
-      const v = prompt("Edit exercise (name · sets)", `${m.name} · ${m.sets}`);
-      if (v == null) return;
-      const [name, sets] = v.split("·").map((s) => s.trim());
+      const name = (document.getElementById("wm-em-name")?.value || "").trim();
       if (!name) return;
+      const sets = (document.getElementById("wm-em-sets")?.value || "").trim();
+      const headSel = document.getElementById("wm-em-head");
       m.name = name;
-      m.sets = sets || m.sets;
+      m.sets = sets || "3×10";
+      if (headSel) {
+        if (headSel.value) m.headId = headSel.value;
+        else delete m.headId;
+      }
+      if (wmTimer && wmTimer.qid === qid && wmTimer.mid === mid) {
+        stopWmTimerIv();
+        if (parseTimedMove(m.sets)) {
+          prepareWmTimer(q, m, "Updated — press Start");
+        } else {
+          wmTimer = null;
+        }
+      }
+      editingMoveId = null;
       syncAll();
+    },
+    addMoveInHead: (qid, hid) => {
+      const q = findQ(qid);
+      const name = (document.getElementById(`wm-mv-name-${hid}`)?.value || "").trim();
+      const sets = (document.getElementById(`wm-mv-sets-${hid}`)?.value || "").trim();
+      if (!q || !name) return;
+      q.session = q.session || { name: q.title, duration: "25 min", heads: [], moves: [] };
+      q.session.moves.push({
+        id: id(),
+        headId: hid,
+        name,
+        sets: sets || "3×10",
+      });
+      syncAll();
+      focusEl(`wm-mv-name-${hid}`);
     },
     addMove: (qid) => {
       const q = findQ(qid);
-      const inp = document.getElementById("wm-new-move");
-      const val = inp?.value.trim();
-      if (!q || !val) return;
-      const [name, sets] = val.split("·").map((s) => s.trim());
-      q.session = q.session || { name: q.title, duration: "25 min", moves: [] };
-      q.session.moves.push({ id: id(), name: name || val, sets: sets || "3×10" });
+      const nameEl = document.getElementById("wm-new-move-name");
+      const setsEl = document.getElementById("wm-new-move-sets");
+      const headEl = document.getElementById("wm-new-move-head");
+      const rawName = (nameEl?.value || "").trim();
+      const rawSets = (setsEl?.value || "").trim();
+      if (!q || !rawName) return;
+      let name = rawName;
+      let sets = rawSets;
+      if (!sets && rawName.includes("·")) {
+        const parts = rawName.split("·").map((s) => s.trim());
+        name = parts[0] || rawName;
+        sets = parts[1] || "";
+      }
+      q.session = q.session || { name: q.title, duration: "25 min", heads: [], moves: [] };
+      const move = { id: id(), name, sets: sets || "3×10" };
+      if (headEl?.value) move.headId = headEl.value;
+      q.session.moves.push(move);
       syncAll();
-      focusEl("wm-new-move");
+      focusEl("wm-new-move-name");
+    },
+    draftToggleHead: () => {
+      addingHeadFor = addingHeadFor === "draft" ? null : "draft";
+      R();
+      if (addingHeadFor === "draft") focusEl("wm-draft-head-in");
+    },
+    draftAddHead: () => {
+      const val = (document.getElementById("wm-draft-head-in")?.value || "").trim();
+      if (!val) return;
+      const h = { id: id(), name: val };
+      wmDraftHeads.push(h);
+      addingHeadFor = null;
+      R();
+      focusEl(`wm-dm-name-${h.id}`);
+    },
+    draftDelHead: (hid) => {
+      wmDraftHeads = wmDraftHeads.filter((h) => h.id !== hid);
+      wmDraftMoves = wmDraftMoves.map((m) =>
+        m.headId === hid ? { ...m, headId: "" } : m,
+      );
+      R();
+    },
+    draftAddMove: (hid) => {
+      const key = hid || "__none";
+      const name = (document.getElementById(`wm-dm-name-${key}`)?.value || "").trim();
+      const sets = (document.getElementById(`wm-dm-sets-${key}`)?.value || "").trim();
+      if (!name) return;
+      wmDraftMoves.push({
+        id: id(),
+        headId: hid || "",
+        name,
+        sets: sets || "3×10",
+      });
+      R();
+      focusEl(`wm-dm-name-${key}`);
+    },
+    draftDelMove: (mid) => {
+      wmDraftMoves = wmDraftMoves.filter((m) => m.id !== mid);
+      R();
     },
     addQuest: () => {
       const vals = readQuestForm("wm-nw");
       if (!vals.title) return flagBad("wm-nw");
-      const moves = vals.tpl && TEMPLATES[vals.tpl]
-        ? tplMoves(vals.tpl)
-        : [{ id: id(), name: vals.title, sets: `${vals.target} ${vals.unit}` }];
+      const hasDraft = wmDraftHeads.length > 0 || wmDraftMoves.length > 0;
+      const heads = hasDraft ? wmDraftHeads.map((h) => ({ ...h })) : [];
+      const moves = hasDraft
+        ? wmDraftMoves.map((m) => {
+            const out = { id: m.id, name: m.name, sets: m.sets || "3×10" };
+            if (m.headId) out.headId = m.headId;
+            return out;
+          })
+        : vals.tpl && TEMPLATES[vals.tpl]
+          ? tplMoves(vals.tpl)
+          : [{ id: id(), name: vals.title, sets: `${vals.target} ${vals.unit}` }];
       S.gym.quests.unshift({
         id: id(), title: vals.title, freq: vals.freq, diff: vals.diff,
         target: vals.target, unit: vals.unit, attr: vals.attr, xp: vals.xp,
         doneDates: {}, skippedDates: {}, moveLog: {}, progressDates: {},
-        session: { name: vals.title, duration: vals.duration, moves },
+        session: { name: vals.title, duration: vals.duration, heads, moves },
       });
+      wmDraftHeads = [];
+      wmDraftMoves = [];
+      addingHeadFor = null;
       wmAdding = false;
       wmTab = "todo";
       syncAll();
@@ -2281,8 +2907,9 @@
       const q = findQ(activeQuestId);
       if (!q || !TEMPLATES[type]) return;
       if ((q.session?.moves || []).length && !confirm(`Replace the current exercises with the ${type} preset?`)) return;
-      q.session = q.session || { name: q.title, duration: "30 min", moves: [] };
+      q.session = q.session || { name: q.title, duration: "30 min", heads: [], moves: [] };
       q.session.name = `${type} Session`;
+      q.session.heads = [];
       q.session.moves = tplMoves(type);
       q.moveLog = {};
       syncAll();
