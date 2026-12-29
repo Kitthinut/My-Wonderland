@@ -2203,22 +2203,39 @@
         return `${f(h)} – ${f(h + 1)}`;
       },
         HRS = [...Array(24)].map((_, i) => i),
-        REPS = ["none", "daily", "weekly", "monthly"],
+        REPS = ["none", "daily", "everyN", "weekly", "monthly", "yearly"],
         RLB = {
           none: "None",
           daily: "Daily",
+          everyN: "Every N days",
           weekly: "Weekly",
           monthly: "Monthly",
+          yearly: "Yearly",
         },
         repMatch = (r, k) => {
-          if (!r || !r.from || k < r.from || !r.t) return false;
+          if (!r || !r.from || k < r.from || (!r.t && !r.work)) return false;
           const a = new Date(r.from + "T12:00:00"),
-            b = new Date(k + "T12:00:00");
+            b = new Date(k + "T12:00:00"),
+            diffDays = Math.round((b - a) / 864e5);
           if (r.rep == "daily") return true;
+          if (r.rep == "everyN") {
+            const step = Math.max(1, Math.round(+r.every || 2));
+            return diffDays >= 0 && diffDays % step === 0;
+          }
           if (r.rep == "weekly")
+            return a.getDay() == b.getDay() && diffDays % 7 == 0;
+          if (r.rep == "yearly") {
+            const lastY = new Date(
+              b.getFullYear(),
+              a.getMonth() + 1,
+              0,
+            ).getDate();
             return (
-              a.getDay() == b.getDay() && Math.round((b - a) / 864e5) % 7 == 0
+              b.getMonth() == a.getMonth() &&
+              (b.getDate() == a.getDate() ||
+                (a.getDate() > lastY && b.getDate() == lastY))
             );
+          }
           const last = new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate();
           return (
             b.getDate() == a.getDate() ||
@@ -2227,9 +2244,29 @@
         },
         repFor = (h, k) =>
           (S.calRep || []).find((r) => r.h == h && repMatch(r, k || cd));
-      const pln = (k, i, a) => {
+      const priRow = (i, a) => {
         const x = (a || [])[i] || {};
-        return `<div class=row style="gap:6px"><input type=checkbox style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('${k}',${i},'d',this.checked)" aria-label="done"><input value="${esc(x.t)}" oninput="A.pl('${k}',${i},'t',this.value)"></div>`;
+        const sortedTasks = (S.tasks || [])
+          .slice()
+          .sort((A1, B1) => sc(B1) - sc(A1));
+        const matchedLive = x.taskId
+          ? sortedTasks.find((t) => t.id === x.taskId)
+          : null;
+        const legacyVal = !matchedLive && x.t ? `__legacy__:${x.t}` : "";
+        const opts =
+          `<option value="">— Pick a task —</option>` +
+          (legacyVal
+            ? `<option value="${esc(legacyVal)}" selected>${esc(x.t)} (custom)</option>`
+            : "") +
+          sortedTasks
+            .map((t) => {
+              const lbl = taskDisplayTitle(t);
+              const sel =
+                matchedLive && matchedLive.id === t.id ? " selected" : "";
+              return `<option value="${esc(t.id)}"${sel}>${QT[qd(t)]} ${t.parentId ? "↳ " : ""}${esc(lbl)}</option>`;
+            })
+            .join("");
+        return `<div class="row cal-pri-row" style="gap:6px"><input type="checkbox" style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('pri',${i},'d',this.checked)" aria-label="done"><select class="cal-pri-sel" onchange="A.plPriPick(${i},this.value)" aria-label="Top priority ${i + 1}">${opts}</select>${matchedLive ? `<button type="button" class="s" title="Open task" onclick="A.tchip('${matchedLive.id}')">↗</button>` : ""}</div>`;
       };
       const gcs = () => {
         const evs = gcalEventsByDate[cd] || [];
@@ -2343,6 +2380,9 @@
       };
       let slotSelDate = "",
         slotSelHours = new Set(),
+        slotRepMode = "none",
+        slotRepEveryN = 2,
+        aptFormOpen = false,
         lastEnergyMoveMsg = "";
       const ensurePlanDay = (d = cd || td()) => {
         const P = (S.plan[d] = S.plan[d] || {});
@@ -2353,10 +2393,16 @@
       const slotLabelFor = (d, h) => {
         const P = S.plan[d] || {};
         if (P.s && P.s[h] !== undefined) return P.s[h];
-        const hit = (S.calRep || []).find((r) => +r.h === +h && repMatch(r, d));
+        const hit = (S.calRep || []).find(
+          (r) => +r.h === +h && r.t && repMatch(r, d),
+        );
         return hit ? hit.t : "";
       };
-      const isWorkSlot = (d, h) => !!(S.plan[d]?.work && S.plan[d].work[h]);
+      const isWorkSlot = (d, h) =>
+        !!(
+          (S.plan[d]?.work && S.plan[d].work[h]) ||
+          (S.calRep || []).some((r) => +r.h === +h && r.work && repMatch(r, d))
+        );
       const parseHourOf = (hhmm) => {
         if (!hhmm || typeof hhmm !== "string") return -1;
         const m = /^(\d{1,2}):(\d{2})/.exec(hhmm.trim());
@@ -2380,6 +2426,19 @@
         const next = Math.min(23 * 60 + 59, mins + 60);
         return `${pad(Math.floor(next / 60))}:${pad(next % 60)}`;
       };
+      const aptsOnDate = (d) =>
+        (S.plan[d]?.apt || []).filter((x) => x && (x.t || "").trim());
+      const aptsAtHour = (d, h) => {
+        const slotStart = h * 60;
+        const slotEnd = (h + 1) * 60;
+        return aptsOnDate(d).filter((x) => {
+          const sm = parseMinsOf(x.time);
+          if (sm < 0) return false;
+          const emRaw = parseMinsOf(x.end);
+          const em = emRaw > sm ? emRaw : Math.min(1440, sm + 60);
+          return sm < slotEnd && em > slotStart;
+        });
+      };
       const tasksAtHour = (d, h) => {
         const slotStart = h * 60;
         const slotEnd = (h + 1) * 60;
@@ -2394,7 +2453,8 @@
         const done = (S.doneTasks || [])
           .filter((x) => {
             const t = x.task;
-            if (!t || x.completedDate !== d) return false;
+            if (!t) return false;
+            if (x.completedDate !== d && t.pl !== d) return false;
             const sm = parseMinsOf(t.tstart);
             if (sm < 0) return false;
             const emRaw = parseMinsOf(t.tend);
@@ -2421,25 +2481,48 @@
         return ranges.join(", ");
       };
       const hhLabel = (h) => `${pad(h)}:00`;
-      const energyHintFor = (en) =>
-        en < 45
-          ? "Low energy — moving lighter wins first while keeping urgent deadlines."
-          : en < 75
-            ? "Steady energy — balanced priority order in your work slots."
-            : "Full energy — putting highest-impact tasks in your best work slots.";
+      const ENERGY_LV_LABELS = {
+        1: "Very Low",
+        2: "Low",
+        3: "Medium",
+        4: "High",
+        5: "Full",
+      };
+      const energyProfileFor = (en) => {
+        const v = Math.max(0, Math.min(100, Math.round(Number.isFinite(+en) ? +en : 80)));
+        if (v < 25) return { label: "Drained", maxEffort: 1 };
+        if (v < 45) return { label: "Low", maxEffort: 2 };
+        if (v < 65) return { label: "Steady", maxEffort: 3 };
+        if (v < 85) return { label: "Good", maxEffort: 4 };
+        return { label: "Full", maxEffort: 5 };
+      };
+      const taskEnergyLevel = (t) =>
+        Math.max(1, Math.min(5, Math.round(+(t?.energyReq || t?.ef || 2) || 2)));
+      const energyHintFor = (en) => {
+        const p = energyProfileFor(en);
+        if (p.label === "Drained")
+          return "Drained — keeping only ⚡1 & deadlines today; moving heavier tasks to tomorrow+.";
+        if (p.label === "Low")
+          return "Low energy — keeping ≤ ⚡2 & deadlines today; deferring heavier non-deadline tasks.";
+        if (p.label === "Steady")
+          return "Steady — keeping ≤ ⚡3 & deadlines today; moving ⚡4–5 non-deadline tasks forward.";
+        if (p.label === "Good")
+          return "Good energy — keeping ≤ ⚡4 today; extra tasks overflow to tomorrow+.";
+        return "Full energy — all tasks welcome in your best work slots.";
+      };
       const energySliderHtml = (lblId = "energy-val-lbl", showAutoBtn = true) => {
         const en = typeof S.energy === "number" ? S.energy : 80;
-        const modeTag = en < 45 ? "Low" : en < 75 ? "Steady" : "High";
+        const prof = energyProfileFor(en);
         return `<div class="wl-energy-ctl">
           <div class="wl-energy-head">
-            <span>🔋 Energy Mode · <b>${modeTag}</b></span>
+            <span>🔋 Energy Mode · <b data-energy-mode>${prof.label} (≤ ⚡${prof.maxEffort})</b></span>
             <b id="${lblId}" class="wl-energy-pct">${en}%</b>
           </div>
           <input class="wl-energy-range" type="range" min="0" max="100" step="1" value="${en}"
             aria-label="Energy Mode slider"
             oninput="A.previewEnergy(this.value)"
             onchange="A.setEnergy(this.value, true)">
-          <div class="wl-energy-scale"><span>Low 0%</span><span>Steady 50%</span><span>Full 100%</span></div>
+          <div class="wl-energy-scale"><span>0% Drained</span><span>25% Low</span><span>50% Steady</span><span>75% Good</span><span>100% Full</span></div>
           <div class="wl-energy-foot">
             <small>${esc(lastEnergyMoveMsg || energyHintFor(en))}</small>
             ${showAutoBtn ? `<button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">↻ Fit tasks</button>` : ""}
@@ -2453,10 +2536,12 @@
         const now = new Date();
         const nowMins = now.getHours() * 60 + now.getMinutes();
         const minHour = isToday ? now.getHours() + 1 : 0;
+        const en = typeof S.energy === "number" ? S.energy : 80;
+        const prof = energyProfileFor(en);
         const P = ensurePlanDay(d);
         const workHours = HRS.filter((h) => !!P.work[h]);
         const usingWorkBlocks = workHours.length > 0;
-        const candidateHours = usingWorkBlocks
+        const todaySlots = usingWorkBlocks
           ? workHours.filter((h) => h >= minHour)
           : HRS.filter(
               (h) =>
@@ -2464,58 +2549,182 @@
                 h <= (isToday ? 23 : 17) &&
                 !slotLabelFor(d, h),
             );
-        const en = typeof S.energy === "number" ? S.energy : 80;
-        if (!candidateHours.length) {
-          lastEnergyMoveMsg = isToday
-            ? usingWorkBlocks
-              ? "All of today's Work Sessions have passed — mark a later hour or switch to tomorrow."
-              : "No future hours left today — switch to tomorrow or pick a slot manually."
-            : "No free work slots left — mark Work Session hours first.";
-          if (showAlert) alert(lastEnergyMoveMsg);
-          return { placed: 0, usingWorkBlocks, totalSlots: 0 };
-        }
-        const poolSet = new Set(candidateHours);
-        const tasksToPlace = [...(S.tasks || [])]
+        const todayPoolSet = new Set(todaySlots);
+        const isDueOnOrBefore = (t, dayStr) => !!(t.dl && t.dl <= dayStr);
+        const tasksToConsider = [...(S.tasks || [])]
           .filter((t) => {
             const plannedToday = t.pl === d;
-            const dueSoon = t.dl && t.dl <= d;
+            const dueSoon = isDueOnOrBefore(t, d);
             const unscheduled = !t.pl || !t.tstart;
-            return plannedToday || dueSoon || unscheduled;
+            const deferredFromHere = t.autoDeferredFrom === d;
+            return plannedToday || dueSoon || unscheduled || deferredFromHere;
           })
           .sort((a, b) => sc(b) - sc(a));
-        // Clear times on tasks inside candidate slots or already past on today so energy re-ordering moves them forward
-        tasksToPlace.forEach((t) => {
+        const movingIds = new Set(tasksToConsider.map((t) => t.id));
+        const keepToday = [];
+        const deferList = [];
+        for (const task of tasksToConsider) {
+          const reqLv = taskEnergyLevel(task);
+          const mustDoToday = isDueOnOrBefore(task, d);
+          const fitsEnergy = reqLv <= prof.maxEffort;
+          if (mustDoToday || fitsEnergy) keepToday.push(task);
+          else deferList.push(task);
+        }
+        // Clear existing times on tasks we are actively re-slotting (keep in-progress tasks outside today's pool untouched)
+        keepToday.forEach((t) => {
           if (t.pl === d) {
             const sh = parseHourOf(t.tstart);
             if (sh >= 0) {
               const endMins = parseMinsOf(t.tend);
               const isPastToday =
                 isToday && (endMins > 0 ? endMins <= nowMins : sh < minHour);
-              if (poolSet.has(sh) || isPastToday) {
+              if (todayPoolSet.has(sh) || isPastToday) {
                 delete t.tstart;
                 delete t.tend;
               }
             }
+          } else if (t.autoDeferredFrom === d) {
+            delete t.tstart;
+            delete t.tend;
           }
         });
-        let placed = 0;
+        deferList.forEach((t) => {
+          if (t.pl === d || t.autoDeferredFrom === d) {
+            delete t.tstart;
+            delete t.tend;
+          }
+        });
+
+        let placedToday = 0;
         let idx = 0;
-        for (const task of tasksToPlace) {
-          // Respect already-scheduled tasks sitting outside the pool
-          if (task.pl === d && parseHourOf(task.tstart) >= 0) continue;
-          if (idx >= candidateHours.length) break;
-          const h = candidateHours[idx++];
-          task.pl = d;
-          task.tstart = `${pad(h)}:00`;
-          task.tend = `${pad(Math.min(24, h + 1))}:00`;
-          placed++;
+        const overflowToFuture = [];
+        let stuckDeadlineCount = 0;
+        for (const task of keepToday) {
+          // Respect already-scheduled active task sitting outside today's candidate pool
+          if (task.pl === d && parseHourOf(task.tstart) >= 0) {
+            delete task.autoDeferredFrom;
+            continue;
+          }
+          if (idx < todaySlots.length) {
+            const h = todaySlots[idx++];
+            task.pl = d;
+            task.tstart = `${pad(h)}:00`;
+            task.tend = `${pad(Math.min(24, h + 1))}:00`;
+            delete task.autoDeferredFrom;
+            placedToday++;
+          } else if (isDueOnOrBefore(task, d)) {
+            // Keep overdue / due-today tasks anchored on today rather than pushing past deadline
+            task.pl = d;
+            delete task.autoDeferredFrom;
+            stuckDeadlineCount++;
+          } else {
+            overflowToFuture.push(task);
+          }
         }
-        const startHint = isToday ? ` (from ${pad(candidateHours[0])}:00)` : "";
-        lastEnergyMoveMsg = placed
-          ? `Moved ${placed} task${placed === 1 ? "" : "s"} into ${usingWorkBlocks ? "your upcoming Work Sessions" : "upcoming free slots"}${startHint} for ${en}% energy.`
-          : "No active tasks waiting to fill open slots.";
+
+        // Roll deferred heavy tasks & overflow tasks onto tomorrow and subsequent days
+        const toMoveForward = [...deferList, ...overflowToFuture];
+        const futureSlotCache = new Map();
+        const getFutureFreeSlots = (dayStr) => {
+          if (futureSlotCache.has(dayStr)) return futureSlotCache.get(dayStr);
+          const dP = ensurePlanDay(dayStr);
+          const wHrs = HRS.filter((h) => !!dP.work[h]);
+          const baseHrs = wHrs.length
+            ? wHrs
+            : HRS.filter((h) => h >= 9 && h <= 17 && !slotLabelFor(dayStr, h));
+          const occupied = new Set();
+          (S.tasks || []).forEach((other) => {
+            if (movingIds.has(other.id) && other.autoDeferredFrom === d) return;
+            if (movingIds.has(other.id) && other.pl === d) return;
+            if (other.pl !== dayStr) return;
+            const sm = parseMinsOf(other.tstart);
+            if (sm < 0) return;
+            const emRaw = parseMinsOf(other.tend);
+            const em = emRaw > sm ? emRaw : Math.min(1440, sm + 60);
+            baseHrs.forEach((h) => {
+              if (sm < (h + 1) * 60 && em > h * 60) occupied.add(h);
+            });
+          });
+          const free = baseHrs.filter((h) => !occupied.has(h));
+          futureSlotCache.set(dayStr, free);
+          return free;
+        };
+
+        let movedForward = 0;
+        const movedDates = [];
+        for (const task of toMoveForward) {
+          let assigned = false;
+          for (let offset = 1; offset <= 14; offset++) {
+            const fDay = dayoff(d, offset);
+            if (task.dl && fDay > task.dl) break;
+            const slots = getFutureFreeSlots(fDay);
+            if (slots.length > 0) {
+              const h = slots.shift();
+              task.pl = fDay;
+              task.tstart = `${pad(h)}:00`;
+              task.tend = `${pad(Math.min(24, h + 1))}:00`;
+              task.autoDeferredFrom = d;
+              movedForward++;
+              movedDates.push(fDay);
+              assigned = true;
+              break;
+            }
+          }
+          if (!assigned) {
+            const fallbackDay =
+              task.dl && task.dl > d ? task.dl : dayoff(d, 1);
+            task.pl = fallbackDay;
+            delete task.tstart;
+            delete task.tend;
+            task.autoDeferredFrom = d;
+            movedForward++;
+            movedDates.push(fallbackDay);
+          }
+        }
+
+        const uniqueMovedDates = [...new Set(movedDates)].sort();
+        const startHint = isToday && todaySlots.length ? ` (from ${pad(todaySlots[0])}:00)` : "";
+        const tomorrowStr = dayoff(d, 1);
+        const parts = [];
+        if (placedToday) {
+          parts.push(
+            `Scheduled ${placedToday} task${placedToday === 1 ? "" : "s"} today${startHint}`,
+          );
+        } else if (!todaySlots.length && (keepToday.length || !toMoveForward.length)) {
+          parts.push(
+            isToday
+              ? usingWorkBlocks
+                ? "Today's Work Sessions have passed"
+                : "No future hours left today"
+              : "No open slots on this day",
+          );
+        }
+        if (movedForward) {
+          const where =
+            uniqueMovedDates.length === 1
+              ? uniqueMovedDates[0] === tomorrowStr
+                ? `tomorrow (${tomorrowStr})`
+                : uniqueMovedDates[0]
+              : `${uniqueMovedDates[0]}–${uniqueMovedDates[uniqueMovedDates.length - 1]}`;
+          parts.push(
+            `moved ${movedForward} task${movedForward === 1 ? "" : "s"} to ${where}`,
+          );
+        }
+        if (stuckDeadlineCount) {
+          parts.push(
+            `${stuckDeadlineCount} deadline task${stuckDeadlineCount === 1 ? "" : "s"} kept on today`,
+          );
+        }
+        lastEnergyMoveMsg = parts.length
+          ? `${parts.join(" · ")} (${en}% ${prof.label}).`
+          : `No active tasks waiting to schedule for ${en}% ${prof.label}.`;
         if (showAlert) alert(lastEnergyMoveMsg);
-        return { placed, usingWorkBlocks, totalSlots: candidateHours.length };
+        return {
+          placed: placedToday,
+          movedForward,
+          usingWorkBlocks,
+          totalSlots: todaySlots.length,
+        };
       };
       const parentTaskOf = (task) => {
         if (!task?.parentId) return null;
@@ -2570,6 +2779,12 @@
             <input id="dp-slot-lbl" placeholder="Label selected slot(s) e.g. Deep Work, Class" onkeydown="if(event.key==='Enter')A.slotApplyLbl('${d}')">
             <button type="button" class="g-btn sm pri" onclick="A.slotApplyLbl('${d}')">Set</button>
           </div>
+          <div class="dp-ab-row dp-rep-row">
+            <span class="dp-rep-lbl">↻ Repeat</span>
+            <select id="dp-slot-rep" aria-label="Repeat for selected slots" onchange="A.slotRepPick(this.value)">${REPS.map((r) => `<option value="${r}" ${r === slotRepMode ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>
+            ${slotRepMode === "everyN" ? `<input id="dp-slot-rep-n" type="number" min="2" max="365" value="${slotRepEveryN}" onchange="A.slotRepN(this.value)" aria-label="Repeat interval in days" style="width:62px"><small>days</small>` : ""}
+            <button type="button" class="g-btn sm" onclick="A.slotApplyRepeat('${d}')">Apply</button>
+          </div>
           ${
             taskOpts
               ? `<div class="dp-ab-row">
@@ -2592,9 +2807,9 @@
               (q &&
                 (Object.values(q.s || {}).some(Boolean) ||
                   Object.values(q.work || {}).some(Boolean) ||
-                  (q.pri || []).some((x) => x.t) ||
+                  (q.pri || []).some((x) => x && (x.t || x.taskId)) ||
                   q.g ||
-                  (q.apt || []).some((x) => x.t) ||
+                  (q.apt || []).some((x) => x && (x.t || "").trim()) ||
                   q.n)) ||
               (S.calRep || []).some((r) => repMatch(r, k)) ||
               (S.tasks || []).some((t) => t.pl === k)
@@ -2604,12 +2819,68 @@
         let g = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
           const k = `${y}-${pad(m + 1)}-${pad(d)}`,
-            ph = pPhase(k, pst);
+            ph = pPhase(k, pst),
+            dayApts = aptsOnDate(k);
           const isToday = k === td();
-          g += `<b class="${k == cd ? "on" : ""}${isToday ? " today" : ""}" title="${ph ? ph.label + (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : "") : ""}" onclick="A.day('${k}')">${d}<u>${has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
+          const tipParts = [];
+          if (ph)
+            tipParts.push(
+              ph.label +
+                (ph.logged ? " (logged)" : ph.predicted ? " (predicted)" : ""),
+            );
+          if (dayApts.length)
+            tipParts.push(
+              dayApts
+                .map((x) => `📌 ${x.time ? x.time + " " : ""}${x.t}`)
+                .join(", "),
+            );
+          g += `<b class="${k == cd ? "on" : ""}${isToday ? " today" : ""}${dayApts.length ? " has-apt" : ""}" title="${esc(tipParts.join(" · "))}" onclick="A.day('${k}')">${d}<u>${dayApts.length ? `<span class="cal-apt-mark">📌${dayApts.length > 1 ? dayApts.length : ""}</span>` : has(k) ? "♥" : ""}${ph ? ph.emoji : ""}</u></b>`;
         }
         const tk = S.tasks.filter((t) => t.pl == cd);
+        const tkUnscheduled = tk.filter((t) => parseMinsOf(t.tstart) < 0);
         const workCnt = HRS.filter((h) => isWorkSlot(cd, h)).length;
+        const dayApts = aptsOnDate(cd).slice().sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+        const aptTaskOpts = (S.tasks || [])
+          .slice()
+          .sort((a, b) => sc(b) - sc(a))
+          .map(
+            (t) =>
+              `<option value="${esc(t.id)}">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}</option>`,
+          )
+          .join("");
+        const aptFormHtml = aptFormOpen
+          ? `<div class="cal-apt-form" role="region" aria-label="Add appointment">
+              <div class="row" style="margin:0 0 6px"><b>📌 New appointment</b><button type="button" class="s" onclick="A.aptToggleForm()" aria-label="Close appointment form">✕</button></div>
+              <div class="tq-field-grid">
+                <label class="fl" style="grid-column:1 / -1">Title / Appointment<input id="apt-t" placeholder="e.g. Dentist, Meeting, Study call"></label>
+                <label class="fl" style="grid-column:1 / -1">Link task (optional)<select id="apt-task" onchange="A.aptPickTask(this.value)"><option value="">— No linked task —</option>${aptTaskOpts}</select></label>
+                <label class="fl">Date<input id="apt-d" type="date" value="${cd}"></label>
+                <label class="fl">Start<input id="apt-start" type="time" value="09:00"></label>
+                <label class="fl">End<input id="apt-end" type="time" value="10:00"></label>
+              </div>
+              <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px">
+                <button type="button" class="g-btn sm" onclick="A.aptToggleForm()">Cancel</button>
+                <button type="button" class="g-btn sm pri" onclick="A.aptAdd()">＋ Save appointment</button>
+              </div>
+            </div>`
+          : "";
+        const aptListHtml = dayApts.length
+          ? `<div class="cal-apt-list">${dayApts
+              .map((x, idx) => {
+                const rawIdx = (S.plan[cd]?.apt || []).indexOf(x);
+                const linkedT = x.taskId
+                  ? (S.tasks || []).find((t) => t.id === x.taskId)
+                  : null;
+                return `<div class="cal-apt-item${x.d ? " is-done" : ""}">
+                  <input type="checkbox" ${x.d ? "checked" : ""} onchange="A.aptTog('${cd}',${rawIdx >= 0 ? rawIdx : idx},this.checked)" aria-label="Appointment done">
+                  <span class="cal-apt-time">${esc(x.time || "All day")}${x.end ? `–${esc(x.end)}` : ""}</span>
+                  <span class="cal-apt-title">${esc(x.t)}</span>
+                  ${linkedT ? `<button type="button" class="s" title="Open linked task" onclick="A.tchip('${linkedT.id}')">↗</button>` : ""}
+                  <button type="button" class="s" onclick="A.aptDel('${cd}',${rawIdx >= 0 ? rawIdx : idx})" aria-label="Delete appointment">${dc === `apt:${cd}:${rawIdx >= 0 ? rawIdx : idx}` ? "?" : "✕"}</button>
+                </div>`;
+              })
+              .join("")}</div>`
+          : `<small class="g-sub">No appointments on ${cd}. Tap <b>＋ Add appointment</b> above to add one.</small>`;
         const tabs = `<div class="g-seg"><button class="${calTab === "schedule" ? "on" : ""}" onclick="A.calTab('schedule')">📅 Schedule</button><button class="${calTab === "period" ? "on" : ""}" onclick="A.calTab('period')">🌸 Period</button><button class="${calTab === "vision" ? "on" : ""}" onclick="A.calTab('vision')">✨ Vision</button><button class="${calTab === "manifest" ? "on" : ""}" onclick="A.calTab('manifest')">🌟 Manifest</button></div>`;
         if (calTab === "period") return tabs + vPeriod();
         if (calTab === "vision") return tabs + vVisionBoard();
@@ -2626,25 +2897,50 @@
                 `<i class="${new Date(cd + "T12:00:00").getDay() == i ? "on" : ""}">${x}</i>`,
             )
             .join("")}</span></div>` +
-          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work slot${workCnt === 1 ? "" : "s"} · <b>${tk.length}</b> planned task${tk.length === 1 ? "" : "s"}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${cd}')">🕒 Hour Timeline</button></div></div>` +
+          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work · <b>${tk.length}</b> task${tk.length === 1 ? "" : "s"}${dayApts.length ? ` · <b>${dayApts.length}</b> apt` : ""}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm()">📌 ＋ Appointment</button></div></div>` +
+          aptFormHtml +
           renderSlotActionBar(cd) +
-          `<div class=pln><div><h5>Today's schedule <small style="font-weight:500">(tap hours to select 1 or more)</small></h5><table class=sch>${HRS.map((h) => {
-            const rp = repFor(h)?.rep || "none";
+          `<div class="pln pln-stacked"><div><h5>Today's schedule <small style="font-weight:500">(tap hours to select 1 or more)</small></h5><table class=sch>${HRS.map((h) => {
+            const repObj = repFor(h);
+            const rp = repObj?.rep || "none";
+            const repN = Math.max(2, +repObj?.every || 2);
             const lbl = slotLabelFor(cd, h);
             const isW = isWorkSlot(cd, h);
             const isSel = slotSelDate === cd && slotSelHours.has(h);
             const { active: hrTasks, done: hrDone } = tasksAtHour(cd, h);
+            const hrApts = aptsAtHour(cd, h);
+            const hasAssigned =
+              hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
             const taskTags = [
+              ...hrApts.map(
+                (a) =>
+                  `<button type="button" class="dp-task-pill is-apt${a.d ? " is-done" : ""}" onclick="${a.taskId ? `A.tchip('${a.taskId}')` : "void(0)"}" title="Appointment: ${esc(a.t)}">📌 ${esc(a.t)}${a.time ? ` <small>${esc(a.time)}${a.end ? `–${esc(a.end)}` : ""}</small>` : ""}</button>`,
+              ),
               ...hrTasks.map((t) => {
                 const label = taskDisplayTitle(t);
                 return `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(label)}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(label)}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`;
               }),
               ...hrDone.map((t) => `<span class="dp-task-pill is-done">✓ ${esc(taskDisplayTitle(t))}</span>`),
             ].join("");
-            return `<tr class="${isSel ? "dp-row-sel" : ""}${isW ? " dp-row-work" : ""}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>💼</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select></div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
-          }).join("")}</table></div>
-<div><h5>Top priorities</h5>${[0, 1, 2, 3].map((i) => pln("pri", i, P.pri)).join("")}<h5>Today's goal</h5><textarea rows=4 oninput="A.pset('g',this.value)">${esc(P.g)}</textarea><h5>Appointment</h5>${[0, 1, 2, 3].map((i) => pln("apt", i, P.apt)).join("")}</div></div>
-<h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)">${esc(P.n)}</textarea><details><summary>Google Calendar</summary>${gcs()}</details></div>`
+            const rowCls = [
+              isSel ? "dp-row-sel" : "",
+              isW ? "dp-row-work" : hasAssigned ? "dp-row-assigned" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+            return `<tr class="${rowCls}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>💼</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
+          }).join("")}</table>${
+            tkUnscheduled.length
+              ? `<div class="cal-unsched-strip"><small><b>Planned today (no hour yet):</b></small><div class="dp-cell-tasks">${tkUnscheduled.map((t) => `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}</button>`).join("")}</div></div>`
+              : ""
+          }</div>
+<div class="pl-below">
+  <div class="pl-below-card"><h5>Top priorities <small style="font-weight:500">(from your tasks)</small></h5>${[0, 1, 2, 3].map((i) => priRow(i, P.pri)).join("")}</div>
+  <div class="pl-below-card"><h5>Today's goal</h5><textarea rows=3 oninput="A.pset('g',this.value)" placeholder="Main focus for ${cd}…">${esc(P.g)}</textarea></div>
+  <div class="pl-below-card"><div class="row" style="margin:0 0 4px"><h5 style="margin:0">Appointments (${dayApts.length})</h5><button type="button" class="g-btn sm" onclick="A.aptToggleForm(true)">＋ Add</button></div>${aptListHtml}</div>
+  <div class="pl-below-card"><h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)" placeholder="Daily notes…">${esc(P.n)}</textarea></div>
+</div></div>
+<details><summary>Google Calendar</summary>${gcs()}</details></div>`
         );
       };
       const VISION_LABELS = [
@@ -3080,7 +3376,7 @@
             ? `<div class="hb-matrix-wrap"><table class="hb-matrix"><thead><tr><th>${P.range === "y" ? "Month" : "Day"}</th>${series
                 .map(
                   ({ h, c, totalDone, pct }) =>
-                    `<th title="${esc(h.n)}"><span class="hb-th-wrap"><i class="hb-dot" style="background:${c}"></i><span class="hb-th-name">${esc(h.n)}</span></span><small>${P.range === "y" ? pct + "%" : totalDone + "/" + P.buckets.length}</small></th>`,
+                    `<th title="${esc(h.n)} (${pct}%)"><span class="hb-th-wrap"><i class="hb-dot" style="background:${c}"></i><span class="hb-th-name">${esc(h.n)}</span></span><small>${P.range === "y" ? pct + "%" : totalDone + "/" + P.buckets.length}</small><span class="hb-mini-bar"><i style="width:${pct}%;background:${c}"></i></span></th>`,
                 )
                 .join("")}<th>Total</th></tr></thead><tbody>${P.buckets
                 .map((b) => {
@@ -3109,18 +3405,26 @@
                       return `<td>${locked ? `<span class="hb-cell locked ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" title="${esc(h.n)} (auto)">${on ? "✓" : "·"}</span>` : `<button type="button" class="hb-cell ${on ? "on" : ""}" style="${on ? `--hc:${c}` : ""}" onclick="A.tick('${d}','${h.id}')" title="${esc(h.n)} · ${d}">${on ? "✓" : "·"}</button>`}</td>`;
                     })
                     .join("");
+                  const rowPct =
+                    P.range === "y"
+                      ? rowDenom
+                        ? Math.round((rowDone / rowDenom) * 100)
+                        : 0
+                      : habits.length
+                        ? Math.round((rowDone / habits.length) * 100)
+                        : 0;
                   const rowTotal =
                     P.range === "y"
                       ? rowDenom
-                        ? Math.round((rowDone / rowDenom) * 100) + "%"
+                        ? rowPct + "%"
                         : "—"
                       : `${rowDone}/${habits.length}`;
-                  return `<tr class="${isCur ? "is-today" : ""}"><td class="hb-row-day">${esc(b.label)}</td>${cells}<td class="hb-row-tot">${rowTotal}</td></tr>`;
+                  return `<tr class="${isCur ? "is-today" : ""}"><td class="hb-row-day">${isCur ? "★ " : ""}${esc(b.label)}</td>${cells}<td class="hb-row-tot"><span>${rowTotal}</span><span class="hb-mini-bar"><i style="width:${rowPct}%"></i></span></td></tr>`;
                 })
                 .join("")}</tbody></table></div>`
             : `<div class="g-empty"><b>✍️</b>No habits match this filter yet.</div>`;
 
-          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg>` : ""}${legend}${tableHtml}</div>`;
+          return `<div class="q-card hb-analytics" style="--qc:#8f6fe0;display:block;cursor:default"><div class="hb-ana-head"><b>📈 Habits overview</b><div class="hb-scope"><button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All (${allHabits.length})</button><button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Manual</button><button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button></div></div><div class="g-seg hb-subtabs"><button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Week</button><button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Month</button><button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Year</button></div><div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)}</b><button type="button" class="g-btn sm" onclick="A.hgnav(1)" aria-label="Next period">▶</button></div>${habits.length ? `<svg viewBox="0 0 ${W} ${H}" class="hb-line-svg">${gridSvg}${xSvg}${linesSvg}</svg>` : ""}${legend}${tableHtml}</div>`;
         };
         const HABIT_SYNC_SRC = {
           h_morn: "Routine",
@@ -3134,9 +3438,31 @@
           h_jour: "Journal",
         };
         const vHab = () => {
-          const all = S.habits || [],
+          const today = td(),
+            all = S.habits || [],
             au = all.filter(isAuto),
             mn = all.filter((h) => !isAuto(h)),
+            todayDone = all.filter((h) => !!S.hl[today + h.id]).length,
+            todayPct = all.length ? Math.round((todayDone / all.length) * 100) : 0,
+            todayChecks = all.length
+              ? `<div class="hb-today-card">
+                  <div class="hb-today-head"><b>✨ Today · ${today}</b><span><b>${todayDone}/${all.length}</b> done (${todayPct}%)</span></div>
+                  <div class="g-bar hb-today-bar"><i style="width:${todayPct}%"></i></div>
+                  <div class="hb-today-grid">${all
+                    .map((h) => {
+                      const c = hc(all.indexOf(h), h),
+                        on = !!S.hl[today + h.id],
+                        auto = isAuto(h),
+                        locked = auto && autoLock(today),
+                        st = streak(h.id),
+                        inner = `<span class="hb-chk-dot" style="${on ? `background:${c};border-color:${c};color:#fff` : `border-color:${c}`}">${on ? "✓" : ""}</span><span class="hb-chk-txt"><b>${esc(h.n)}</b><small>${auto ? `Auto · ${esc(HABIT_SYNC_SRC[h.id] || "App")}` : st ? `🔥 ${st}d streak` : "Tap to tick"}</small></span>`;
+                      return locked
+                        ? `<div class="hb-today-pill is-auto${on ? " on" : ""}" style="--hc:${c}" title="Auto-tracked from ${esc(HABIT_SYNC_SRC[h.id] || "App")}">${inner}</div>`
+                        : `<button type="button" class="hb-today-pill${on ? " on" : ""}" style="--hc:${c}" onclick="A.tick('${today}','${h.id}')" aria-pressed="${on}">${inner}</button>`;
+                    })
+                    .join("")}</div>
+                </div>`
+              : "",
             autoBadges = au
               .map(
                 (h) =>
@@ -3153,9 +3479,10 @@
               })
               .join("");
           return (
-            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class=g-sub style="color:#ffe3ef">Tap any cell in the table to tick it. Auto habits show which module keeps them checked.</div></div>` +
+            `<div class=q-top style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${mn.length} manual · ${au.length} auto</small></div><div class="g-bar lt" style="margin-top:6px"><i style="width:${todayPct}%"></i></div><div class=g-sub style="color:#ffe3ef;margin-top:4px">${todayDone}/${all.length} checked today · tap any habit card below or a table cell to toggle.</div></div>` +
+            todayChecks +
+            `<div class=row style="margin:6px 0"><input id=hn placeholder="New habit…" onkeydown="if(event.key==='Enter')A.hadd()"><button class="g-btn pri sm" onclick="A.hadd()">＋ Add</button></div>` +
             vHabitAnalytics() +
-            `<div class=row style="margin:6px 0"><input id=hn placeholder="New habit"><button onclick="A.hadd()">＋ Add</button></div>` +
             `<details class="g-more" ${hx ? "open" : ""}><summary>✎ Manage habits (${all.length}) · sources, colors &amp; streaks</summary><div class="hb-mgr-list">${manageRows || "<small>No habits yet.</small>"}</div></details>` +
             (au.length ? `<details class="g-more" style="margin-top:6px"><summary>🔗 Auto-tracked sources (${au.length})</summary><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${autoBadges}</div></details>` : "") +
             `<div class="q-card" style="--qc:#d9a93b;display:block;cursor:default;margin-top:8px"><div class=q-title>📝 Note for today</div><textarea id=nt rows=2 onchange="A.note()">${esc(S.notes[td()])}</textarea></div>`
@@ -3719,7 +4046,51 @@
           }).join("") || "<p>No meals logged for this day.</p>") +
           `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><div class=row><input id=fcost type=number min=0 step="any" placeholder="Cost (optional → Expense)"><select id=fcat style="max-width:145px">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === "Food & Drink" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
           (S.favs.length
-            ? `<h4>My saved meals</h4><small>Tap to add to ${fd} using the meal type above.</small><div class=chips>${S.favs.map((x) => `<span class=chip><button onclick="A.fuse('${x.id}')">${esc(x.n)} · ${x.k}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</button><button class=s onclick="A.fvdel('${x.id}')" aria-label="Remove">${dc === "fv:" + x.id ? "?" : "✕"}</button></span>`).join("")}</div>`
+            ? (() => {
+                const fvQ = (window.__fvSearch || "").trim().toLowerCase();
+                const fvEditId = window.__fvEditId || null;
+                const filteredFavs = fvQ
+                  ? S.favs.filter((x) =>
+                      (x.n || "").toLowerCase().includes(fvQ),
+                    )
+                  : S.favs;
+                return `<div class="fv-card">
+                  <div class="fv-head"><b>★ Saved meals (${S.favs.length})</b><small>Tap ＋ to log on ${fd}</small></div>
+                  ${S.favs.length > 4 ? `<input id="fv-q" class="fv-search" type="search" value="${esc(window.__fvSearch || "")}" placeholder="Search saved meals…" oninput="A.fvsearch(this.value)">` : ""}
+                  <div class="fv-grid">${filteredFavs.length ? filteredFavs
+                    .map((x) => {
+                      const isEd = fvEditId === x.id;
+                      if (isEd) {
+                        return `<div class="fv-item is-edit">
+                          <input id="fve_n" value="${esc(x.n)}" placeholder="Meal name">
+                          <div class="fv-edit-nums">
+                            <input id="fve_k" type="number" min="0" value="${+x.k || 0}" placeholder="kcal" title="Calories">
+                            <input id="fve_c" type="number" min="0" value="${+x.c || 0}" placeholder="C" title="Carbs g">
+                            <input id="fve_p" type="number" min="0" value="${+x.p || 0}" placeholder="P" title="Protein g">
+                            <input id="fve_f" type="number" min="0" value="${+x.f || 0}" placeholder="F" title="Fats g">
+                            <input id="fve_cost" type="number" min="0" step="any" value="${+x.cost || 0}" placeholder="฿" title="Cost">
+                          </div>
+                          <div class="row" style="justify-content:flex-end;gap:4px;margin:4px 0 0">
+                            <button type="button" class="g-btn sm" onclick="A.fvedit(null)">Cancel</button>
+                            <button type="button" class="g-btn sm pri" onclick="A.fvsave('${x.id}')">Save</button>
+                          </div>
+                        </div>`;
+                      }
+                      return `<div class="fv-item">
+                        <button type="button" class="fv-use" onclick="A.fuse('${x.id}')" title="Add ${esc(x.n)} to ${fd}">
+                          <b>${esc(x.n)}</b>
+                          <small>${+x.k || 0} kcal${x.p || x.c || x.f ? ` · P${+x.p || 0} C${+x.c || 0} F${+x.f || 0}` : ""}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</small>
+                        </button>
+                        <div class="fv-acts">
+                          <button type="button" class="s fv-add-btn" onclick="A.fuse('${x.id}')" title="Quick add">＋</button>
+                          <button type="button" class="s" onclick="A.fvedit('${x.id}')" title="Edit saved meal" aria-label="Edit ${esc(x.n)}">✎</button>
+                          <button type="button" class="s" onclick="A.fvdel('${x.id}')" title="Delete" aria-label="Remove">${dc === "fv:" + x.id ? "?" : "✕"}</button>
+                        </div>
+                      </div>`;
+                    })
+                    .join("") : `<small class="g-sub" style="padding:4px">No saved meals match "${esc(fvQ)}".</small>`}</div>
+                </div>`;
+              })()
             : "") +
           `<details><summary>Food calendar</summary><div class=row><button class=s onclick="A.fm(-1)">◀</button><b>${new Date(y, m - 1, 1).toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.fm(1)">▶</button></div><div class=grid>${g}</div></details>`
         );
@@ -4660,13 +5031,15 @@
           return i && u ? 0 : i ? 1 : u ? 2 : 3;
         },
         sc = (t) => {
+          const reqLv = taskEnergyLevel(t);
           const base = t.im * 3 + eu(t) * 3 - t.ef;
           const e = typeof S.energy === "number" ? S.energy : 80;
-          if (e < 45) {
-            const deadlineSoon = dd(t.dl) <= 1 || dd(t.pl) <= 1;
-            if (!deadlineSoon && +t.ef >= 4) return base - 8;
-            if (+t.ef <= 2) return base + 3;
+          const prof = energyProfileFor(e);
+          const deadlineToday = t.dl && dd(t.dl) <= 0;
+          if (!deadlineToday && reqLv > prof.maxEffort) {
+            return base - 8 - (reqLv - prof.maxEffort) * 2;
           }
+          if (reqLv <= prof.maxEffort) return base + 2;
           return base;
         },
         recentDone = () => (S.doneTasks || []).slice(-50);
@@ -4676,6 +5049,7 @@
         rewardPage = "board",
         tx = null,
         selectedTaskCategory = "general",
+        selectedTaskLevel = null,
         editingTaskCategory = null,
         collapsedTasks = new Set((S.tasks || []).map((task) => task.id));
       const ensureBrainDump = (state = S) => {
@@ -4721,10 +5095,12 @@
             targetDate = t.pl || t.dl || td(),
             pTitle = parentTitleOf(t),
             fullLabel = taskDisplayTitle(t),
+            reqEn = taskEnergyLevel(t),
             subs = !isSub && !t.parentId ? subTasksOf(t.id) : [],
             notes = (t.no || "").trim(),
             summary = [
               pTitle ? `↳ ${pTitle}` : categoryName(t),
+              `⚡${reqEn} ${ENERGY_LV_LABELS[reqEn] || ""}`.trim(),
               t.pl && `Plan ${t.pl}`,
               t.dl && `Due ${t.dl}`,
               timeLine,
@@ -4750,7 +5126,13 @@
           const nestedSubsHtml = subs.length
             ? `<div class="tq-sub-list">${subs.map((st) => tcard(st, true)).join("")}</div>`
             : "";
-          const mainCard = `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}${isSub || t.parentId ? " is-subtask" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(fullLabel)}">✓</button><span class="q-suit">${isSub || t.parentId ? "↳" : QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name" title="${esc(fullLabel)}"><button type="button" class="tq-urgency-mini tq-time-link${timeLine ? " has-time" : ""}" onclick="A.openTimelineDay('${targetDate}')" title="${timeLine ? `Open ${esc(targetDate)} in Timeline (${esc(timeLine)})` : `Set time on ${esc(targetDate)} Timeline`}">⏱ ${timeLine || "No time set"}</button></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}">${pTitle ? `<div class="tq-sub-parent-tag">Main task: <b>${esc(pTitle)}</b> · shows in planner as <em>${esc(fullLabel)}</em></div>` : ""}<label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div><div class="tq-link-row"><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${targetDate}')">🕒 Timeline</button><button type="button" class="g-btn sm" onclick="A.openPlannerDay('${targetDate}')">📅 Planner</button>${t.tstart || t.tend ? `<button type="button" class="s" onclick="A.taskUnassignTime('${t.id}')">Clear time</button>` : ""}</div>${subAddHtml}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(fullLabel)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
+          const energyOpts = [1, 2, 3, 4, 5]
+            .map(
+              (lv) =>
+                `<option value="${lv}" ${lv === reqEn ? "selected" : ""}>⚡${lv} ${ENERGY_LV_LABELS[lv]}</option>`,
+            )
+            .join("");
+          const mainCard = `<div class="tc tq-card tq-task-card${collapsed ? " is-collapsed" : ""}${isSub || t.parentId ? " is-subtask" : ""}" data-task="${t.id}" data-suit="${QT[q]}" style="--qc:${QC[q]}"><div class="q-main"><div class="tq-task-head"><button class="q-chk tq-check" onclick="A.tdone('${t.id}')" aria-label="Complete task ${esc(fullLabel)}">✓</button><span class="q-suit">${isSub || t.parentId ? "↳" : QT[q]}</span><input class="tq-name" value="${esc(t.n)}" onchange="A.tset('${t.id}','n',this.value)" aria-label="Task name" title="${esc(fullLabel)}"><button type="button" class="tq-urgency-mini tq-time-link${timeLine ? " has-time" : ""}" onclick="A.openTimelineDay('${targetDate}')" title="${timeLine ? `Open ${esc(targetDate)} in Timeline (${esc(timeLine)})` : `Set time on ${esc(targetDate)} Timeline`}">⏱ ${timeLine || "No time set"}</button></div><div class="tq-collapsed-summary">${esc(summary || "No extra details")}${notes ? `<span class="tq-note-preview">📝 ${esc(notes.slice(0, 100))}${notes.length > 100 ? "…" : ""}</span>` : ""}</div><div class="tq-task-details" id="task-details-${t.id}">${pTitle ? `<div class="tq-sub-parent-tag">Main task: <b>${esc(pTitle)}</b> · shows in planner as <em>${esc(fullLabel)}</em></div>` : ""}<label class="tq-notes">Notes<textarea rows=4 oninput="this.style.height='auto';this.style.height=Math.max(96,this.scrollHeight)+'px'" onchange="A.tset('${t.id}','no',this.value)" placeholder="Write anything…">${esc(t.no)}</textarea></label><div class="tq-field-grid"><label class="fl">Category<select onchange="A.tset('${t.id}','cat',this.value)">${ensureTaskCategories().map((category) => `<option value="${category.id}" ${category.id === t.cat ? "selected" : ""}>${esc(category.name)}</option>`).join("")}</select></label><label class="fl">Plan date<input type=date value="${t.pl || ""}" onchange="A.tset('${t.id}','pl',this.value)"></label><label class="fl">Start time<input type=time value="${t.tstart || ""}" onchange="A.tset('${t.id}','tstart',this.value)"></label><label class="fl">End time<input type=time value="${t.tend || ""}" onchange="A.tset('${t.id}','tend',this.value)"></label><label class="fl">Deadline<input type=date value="${t.dl || ""}" onchange="A.tset('${t.id}','dl',this.value)"></label><label class="fl">Repeat<select onchange="A.tset('${t.id}','rp',this.value)">${RP.map((r) => `<option value=${r} ${(t.rp || "none") == r ? "selected" : ""}>${RL[r]}</option>`).join("")}</select></label>${t.rp === "interval" ? `<label class="fl">Every N days<input type=number min=1 max=3650 value="${Math.max(1, Math.min(3650, +t.rpi || 1))}" onchange="A.tset('${t.id}','rpi',this.value)"></label>` : ""}<label class="fl">Effort${sl(t.id, "ef", t.ef)}</label><label class="fl">Energy needed<select onchange="A.tset('${t.id}','energyReq',+this.value)">${energyOpts}</select></label><label class="fl">Importance${sl(t.id, "im", t.im)}</label></div><div class="tq-link-row"><button type="button" class="g-btn sm" onclick="A.openTimelineDay('${targetDate}')">🕒 Timeline</button><button type="button" class="g-btn sm" onclick="A.openPlannerDay('${targetDate}')">📅 Planner</button>${t.tstart || t.tend ? `<button type="button" class="s" onclick="A.taskUnassignTime('${t.id}')">Clear time</button>` : ""}</div>${subAddHtml}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="task-details-${t.id}" onpointerdown="this.dataset.pointerToggle='1';event.preventDefault();A.ttoggle('${t.id}')" onclick="if(this.dataset.pointerToggle){delete this.dataset.pointerToggle;return}A.ttoggle('${t.id}')">${collapsed ? "View full" : "Finish editing"}</button><button class="q-ico del" onclick="A.tdel('${t.id}')" aria-label="Delete task ${esc(fullLabel)}">${dc == t.id ? "?" : "🗑"}</button></div></div>`;
           return nestedSubsHtml ? `<div class="tq-task-group">${mainCard}${nestedSubsHtml}</div>` : mainCard;
         };
         vTimeline = () => {
@@ -4800,7 +5182,16 @@
               const isNow = h === nowHour;
               const isSel = slotSelDate === dKey && slotSelHours.has(h);
               const { active: hrTasks, done: hrDone } = tasksAtHour(dKey, h);
+              const hrApts = aptsAtHour(dKey, h);
+              const hasAssigned =
+                hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
               const taskCards = [
+                ...hrApts.map(
+                  (a) => `<div class="tl-task-chip is-apt${a.d ? " is-done" : ""}">
+                    <span>📌</span>
+                    <button type="button" class="tl-tk-main" onclick="${a.taskId ? `A.tchip('${a.taskId}')` : "void(0)"}" title="${esc(a.t)}"><b>${esc(a.t)}</b><small>${esc(a.time || hhLabel(h))}${a.end ? "–" + esc(a.end) : ""}</small></button>
+                  </div>`,
+                ),
                 ...hrTasks.map((t) => {
                   const overdue = t.dl && t.dl < todayStr;
                   const label = taskDisplayTitle(t);
@@ -4812,10 +5203,10 @@
                 }),
                 ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(taskDisplayTitle(t))}</b><small>Done</small></div>`),
               ].join("");
-              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}${isNow ? " is-now" : ""}">
-                <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
+              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}${isNow ? " is-now" : ""}">
+                <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
                   <span>${isSel ? "✓ " : ""}${hhLabel(h)}</span>
-                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isW ? `<small>💼 Work</small>` : ""}
+                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isW ? `<small>💼 Work</small>` : hasAssigned ? `<small>● Assigned</small>` : ""}
                 </button>
                 <div class="tl-hr-body">
                   <div class="tl-hr-top">
@@ -4834,7 +5225,8 @@
                     .map(
                       (t) => {
                         const label = taskDisplayTitle(t);
-                        return `<button type="button" class="tq-tl-chip${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.taskQuickAssign('${dKey}','${t.id}')" title="Assign ${esc(label)} to selected/next free slot"><span class="suit">${t.parentId ? "↳" : QT[qd(t)]}</span><b>${esc(label)}</b><small>${t.ef ? `E${t.ef}` : ""}${t.dl ? ` · due ${t.dl.slice(5)}` : ""}</small></button>`;
+                        const reqEn = taskEnergyLevel(t);
+                        return `<button type="button" class="tq-tl-chip${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.taskQuickAssign('${dKey}','${t.id}')" title="Assign ${esc(label)} to selected/next free slot"><span class="suit">${t.parentId ? "↳" : QT[qd(t)]}</span><b>${esc(label)}</b><small>⚡${reqEn} ${ENERGY_LV_LABELS[reqEn]}${t.dl ? ` · due ${t.dl.slice(5)}` : ""}</small></button>`;
                       },
                     )
                     .join("")}</div>
@@ -4929,14 +5321,30 @@
             categoryTasks = (category) => all.filter((task) => task.cat === category.id),
             activeCategory = categories.find((category) => category.id === selectedTaskCategory) || categories[0],
             importanceBands = [
-              { label: "1–2 · Low", match: (task) => +task.im <= 2 },
-              { label: "3 · Medium", match: (task) => +task.im === 3 },
-              { label: "4 · High", match: (task) => +task.im === 4 },
-              { label: "5 · Top", match: (task) => +task.im >= 5 },
+              { key: "low", label: "1–2 · Low", match: (task) => +task.im <= 2 },
+              { key: "med", label: "3 · Medium", match: (task) => +task.im === 3 },
+              { key: "high", label: "4 · High", match: (task) => +task.im === 4 },
+              { key: "top", label: "5 · Top", match: (task) => +task.im >= 5 },
             ];
+          const activeBand = selectedTaskLevel
+            ? importanceBands.find((b) => b.key === selectedTaskLevel)
+            : null;
+          const levelFilteredTasks = activeBand
+            ? all.filter(activeBand.match)
+            : [];
+          const levelPanelHtml = activeBand
+            ? `<div class="tq-level-panel">
+                <div class="row" style="margin:0 0 8px"><b>${activeBand.label} (${levelFilteredTasks.length})</b><button type="button" class="g-btn sm" onclick="A.tlevel(null)">Clear filter ✕</button></div>
+                ${levelFilteredTasks.length ? `<div class="gal tq-task-list">${levelFilteredTasks.map((t) => tcard(t, false)).join("")}</div>` : `<small class="g-sub">No active tasks at this importance level.</small>`}
+              </div>`
+            : "";
           const rewards = (S.rewards || []),
             claimedRewards = (S.claimedRewards || []).slice(-50).reverse();
-          const overview = `<div class="tq-priority-board"><h4>Importance at a glance</h4><div class="tq-priority-grid">${importanceBands.map((band) => `<div class="tq-priority-note"><small>${band.label}</small><b>${all.filter(band.match).length}</b><span>active task${all.filter(band.match).length === 1 ? "" : "s"}</span></div>`).join("")}</div></div><div class="tq-category-board"><div class="tq-category-heading"><h4>Category notebooks</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div><div class="tq-sticky-grid">${categories.map((category, index) => {
+          const overview = `<div class="tq-priority-board"><div class="row" style="margin:0"><h4>Importance at a glance</h4><small style="color:#71636a">Tap a box to view tasks</small></div><div class="tq-priority-grid">${importanceBands.map((band) => {
+            const cnt = all.filter(band.match).length;
+            const on = selectedTaskLevel === band.key;
+            return `<button type="button" class="tq-priority-note${on ? " on" : ""}" onclick="A.tlevel('${band.key}')" aria-pressed="${on}"><small>${band.label}</small><b>${cnt}</b><span>active task${cnt === 1 ? "" : "s"}</span></button>`;
+          }).join("")}</div>${levelPanelHtml}</div><div class="tq-category-board"><div class="tq-category-heading"><h4>Category notebooks</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div><div class="tq-sticky-grid">${categories.map((category, index) => {
             const tasks = categoryTasks(category);
             return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${task.parentId ? "↳ " : ""}${esc(taskDisplayTitle(task))}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
           }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
@@ -6518,9 +6926,13 @@
         },
         previewEnergy: (val) => {
           const n = Math.max(0, Math.min(100, Math.round(+val || 0)));
+          const prof = energyProfileFor(n);
           ["energy-val-lbl", "task-energy-lbl", "ot-energy-lbl", "tl-energy-lbl"].forEach((idName) => {
             const el = document.getElementById(idName);
             if (el) el.textContent = n + "%";
+          });
+          document.querySelectorAll("[data-energy-mode]").forEach((el) => {
+            el.textContent = `${prof.label} (≤ ⚡${prof.maxEffort})`;
           });
         },
         setEnergy: (val, autoMove = true) => {
@@ -6640,6 +7052,47 @@
           save();
           R();
         },
+        slotRepPick: (mode) => {
+          slotRepMode = REPS.includes(mode) ? mode : "none";
+          R();
+        },
+        slotRepN: (n) => {
+          slotRepEveryN = Math.max(2, Math.min(365, Math.round(+n || 2)));
+        },
+        slotApplyRepeat: (d) => {
+          if (!slotSelHours.size) return;
+          const P = ensurePlanDay(d);
+          const draftLbl = (
+            document.getElementById("dp-slot-lbl")?.value || ""
+          ).trim();
+          const nInput = +(
+            document.getElementById("dp-slot-rep-n")?.value || slotRepEveryN
+          );
+          const every = Math.max(2, Math.min(365, Math.round(nInput || 2)));
+          slotRepEveryN = every;
+          slotSelHours.forEach((h) => {
+            if (draftLbl) P.s[h] = draftLbl;
+            const text = P.s[h] !== undefined ? P.s[h] : slotLabelFor(d, h);
+            const work = !!P.work[h];
+            S.calRep = (S.calRep || []).filter(
+              (r) => !(r.h == +h && r.from <= d),
+            );
+            if (slotRepMode !== "none" && (text || work)) {
+              const entry = {
+                id: id(),
+                h: +h,
+                t: text || "",
+                work,
+                rep: slotRepMode,
+                from: d,
+              };
+              if (slotRepMode === "everyN") entry.every = every;
+              S.calRep.push(entry);
+            }
+          });
+          save();
+          R();
+        },
         slotAssignTask: (d) => {
           const tid = document.getElementById("dp-slot-task")?.value;
           const t = (S.tasks || []).find((x) => x.id === tid);
@@ -6650,10 +7103,37 @@
           t.pl = d;
           t.tstart = `${pad(startH)}:00`;
           t.tend = `${pad(Math.min(24, endH))}:00`;
-          const P = ensurePlanDay(d);
-          sorted.forEach((h) => {
-            P.work[h] = true;
-          });
+          delete t.autoDeferredFrom;
+          // Apply repeat if chosen on the multi-slot bar
+          if (slotRepMode && slotRepMode !== "none") {
+            const every = Math.max(
+              2,
+              Math.min(
+                365,
+                Math.round(
+                  +(
+                    document.getElementById("dp-slot-rep-n")?.value ||
+                    slotRepEveryN
+                  ) || 2,
+                ),
+              ),
+            );
+            sorted.forEach((h) => {
+              S.calRep = (S.calRep || []).filter(
+                (r) => !(r.h == +h && r.from <= d),
+              );
+              const entry = {
+                id: id(),
+                h: +h,
+                t: taskDisplayTitle(t),
+                work: isWorkSlot(d, h),
+                rep: slotRepMode,
+                from: d,
+              };
+              if (slotRepMode === "everyN") entry.every = every;
+              S.calRep.push(entry);
+            });
+          }
           slotSelHours.clear();
           save();
           R();
@@ -6666,8 +7146,7 @@
             t.pl = d;
             t.tstart = `${pad(sorted[0])}:00`;
             t.tend = `${pad(Math.min(24, sorted[sorted.length - 1] + 1))}:00`;
-            const P = ensurePlanDay(d);
-            sorted.forEach((h) => { P.work[h] = true; });
+            delete t.autoDeferredFrom;
             slotSelHours.clear();
             save();
             R();
@@ -7847,9 +8326,45 @@
           save();
           R();
         },
+        fvsearch: (q) => {
+          window.__fvSearch = q;
+          R();
+          const el = document.getElementById("fv-q");
+          if (el) {
+            el.focus();
+            try {
+              el.setSelectionRange(q.length, q.length);
+            } catch {}
+          }
+        },
+        fvedit: (i) => {
+          window.__fvEditId = i || null;
+          R();
+        },
+        fvsave: (i) => {
+          const item = (S.favs || []).find((x) => x.id == i);
+          if (!item) return;
+          const n = (document.getElementById("fve_n")?.value || "").trim();
+          if (!n) return alert("Enter a meal name.");
+          item.n = n;
+          item.k = Math.max(0, +(document.getElementById("fve_k")?.value || 0));
+          item.c = Math.max(0, +(document.getElementById("fve_c")?.value || 0));
+          item.p = Math.max(0, +(document.getElementById("fve_p")?.value || 0));
+          item.f = Math.max(0, +(document.getElementById("fve_f")?.value || 0));
+          const cost = Math.max(
+            0,
+            +(document.getElementById("fve_cost")?.value || 0),
+          );
+          if (cost > 0) item.cost = cost;
+          else delete item.cost;
+          window.__fvEditId = null;
+          save();
+          R();
+        },
         fvdel: (i) => {
           if (!sure("fv:" + i)) return;
           S.favs = S.favs.filter((x) => x.id != i);
+          if (window.__fvEditId == i) window.__fvEditId = null;
           save();
           R();
         },
@@ -8903,6 +9418,8 @@
           if (f === "tstart" && !x) delete task.tstart;
           if (f === "tend" && !x) delete task.tend;
           if (f === "pl" && x) cd = x;
+          if (["pl", "tstart", "tend", "energyReq"].includes(f))
+            delete task.autoDeferredFrom;
           save();
           R();
         },
@@ -9293,6 +9810,95 @@
           P[k] = P[k] || [{}, {}, {}, {}];
           P[k][i][f] = x;
           save();
+        },
+        plPriPick: (i, val) => {
+          const P = (S.plan[cd] = S.plan[cd] || {});
+          P.pri = P.pri || [{}, {}, {}, {}];
+          if (!val) {
+            P.pri[i] = { t: "", taskId: "", d: false };
+          } else if (val.startsWith("__legacy__:")) {
+            P.pri[i] = { t: val.slice(11), taskId: "", d: !!P.pri[i]?.d };
+          } else {
+            const task = (S.tasks || []).find((t) => t.id === val);
+            if (!task) return;
+            P.pri[i] = {
+              t: taskDisplayTitle(task),
+              taskId: task.id,
+              d: !!P.pri[i]?.d,
+            };
+          }
+          save();
+          R();
+        },
+        aptToggleForm: (forceOpen) => {
+          aptFormOpen = forceOpen === true ? true : !aptFormOpen;
+          R();
+          if (aptFormOpen)
+            setTimeout(() => document.getElementById("apt-t")?.focus(), 40);
+        },
+        aptPickTask: (tid) => {
+          const t = (S.tasks || []).find((x) => x.id === tid);
+          const inp = document.getElementById("apt-t");
+          if (t && inp && !inp.value.trim()) inp.value = taskDisplayTitle(t);
+        },
+        aptAdd: () => {
+          const tid = document.getElementById("apt-task")?.value || "";
+          const linked = tid
+            ? (S.tasks || []).find((x) => x.id === tid)
+            : null;
+          const title = (
+            document.getElementById("apt-t")?.value ||
+            (linked ? taskDisplayTitle(linked) : "")
+          ).trim();
+          if (!title) return alert("Enter an appointment title or pick a task.");
+          const d = document.getElementById("apt-d")?.value || cd || td();
+          const start = document.getElementById("apt-start")?.value || "";
+          const end =
+            document.getElementById("apt-end")?.value ||
+            (start ? addOneHourHHMM(start) : "");
+          const P = ensurePlanDay(d);
+          if (!Array.isArray(P.apt)) P.apt = [];
+          P.apt.push({
+            id: id(),
+            t: title,
+            time: start,
+            end,
+            taskId: linked ? linked.id : "",
+            d: false,
+          });
+          if (linked) {
+            linked.pl = d;
+            if (start) {
+              linked.tstart = start;
+              linked.tend = end || addOneHourHHMM(start);
+            }
+            delete linked.autoDeferredFrom;
+          }
+          cd = d;
+          cm = new Date(d + "T12:00:00");
+          aptFormOpen = false;
+          save();
+          R();
+        },
+        aptTog: (d, idx, checked) => {
+          const P = S.plan[d];
+          if (!P?.apt?.[idx]) return;
+          P.apt[idx].d = !!checked;
+          save();
+          R();
+        },
+        aptDel: (d, idx) => {
+          if (!sure(`apt:${d}:${idx}`)) return;
+          const P = S.plan[d];
+          if (!P?.apt) return;
+          P.apt.splice(idx, 1);
+          save();
+          R();
+        },
+        tlevel: (lvl) => {
+          selectedTaskLevel =
+            !lvl || selectedTaskLevel === lvl ? null : lvl;
+          R();
         },
         bwx: (i) => {
           const p = pgs()[pg];
@@ -9865,19 +10471,42 @@
           save();
           R();
         },
-        // calendar: repeat a schedule hour daily / weekly / monthly
+        // calendar: repeat a schedule hour daily / every N days / weekly / monthly / yearly
         psr: (h, mode) => {
           const s = (S.plan[cd] || {}).s || {};
           let text = s[h];
+          const w = isWorkSlot(cd, +h);
           if (text === undefined) {
             const r = repFor(+h);
             text = r ? r.t : "";
           }
+          const prev = repFor(+h);
           S.calRep = (S.calRep || []).filter(
             (r) => !(r.h == +h && r.from <= cd),
           );
-          if (mode != "none" && text)
-            S.calRep.push({ id: id(), h: +h, t: text, rep: mode, from: cd });
+          if (mode != "none" && (text || w)) {
+            const entry = {
+              id: id(),
+              h: +h,
+              t: text || "",
+              work: w,
+              rep: mode,
+              from: cd,
+            };
+            if (mode === "everyN")
+              entry.every = Math.max(2, +prev?.every || slotRepEveryN || 2);
+            S.calRep.push(entry);
+          }
+          save();
+          R();
+        },
+        psrN: (h, n) => {
+          const every = Math.max(2, Math.min(365, Math.round(+n || 2)));
+          slotRepEveryN = every;
+          const hit = (S.calRep || []).find(
+            (r) => r.h == +h && r.from <= cd && r.rep === "everyN",
+          );
+          if (hit) hit.every = every;
           save();
           R();
         },
