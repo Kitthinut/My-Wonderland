@@ -98,6 +98,7 @@
           skipIdx: 0,
           doneTitle: "",
         },
+        otHidden: false,
         lastVisitDate: "",
         weeklyRecapSeenWeek: "",
         statFix: null,
@@ -1450,6 +1451,168 @@
         });
       };
 
+      const cloneNodeForZoom = (node) => {
+        if (!node) return "";
+        const c = node.cloneNode(true);
+        c.querySelectorAll("defs [id]").forEach((el) => {
+          const oldId = el.getAttribute("id");
+          if (!oldId) return;
+          const newId = oldId + "_z";
+          el.setAttribute("id", newId);
+          c.querySelectorAll("[fill], [stroke], [clip-path]").forEach((target) => {
+            ["fill", "stroke", "clip-path"].forEach((attr) => {
+              const val = target.getAttribute(attr);
+              if (val && val.includes(`#${oldId}`)) {
+                target.setAttribute(attr, val.replace(`#${oldId}`, `#${newId}`));
+              }
+            });
+          });
+        });
+        c.querySelectorAll("button, select, input").forEach((b) => b.remove());
+        if (c.tagName && c.tagName.toLowerCase() === "svg") {
+          c.removeAttribute("style");
+          c.classList.add("wl-gp-svg");
+        }
+        c.querySelectorAll("svg").forEach((svg) => {
+          svg.removeAttribute("style");
+          svg.classList.add("wl-gp-svg");
+        });
+        return c.outerHTML;
+      };
+      const openGraphZoom = (el) => {
+        if (!el) return;
+        let title = "Graph";
+        let meta = [];
+        let legHtml = "";
+        let stageHtml = "";
+        let extraHtml = "";
+        const hint = el.getAttribute("title") || "";
+        const bd = $("#bd");
+
+        if (el.classList.contains("jt-mini")) {
+          title = el.querySelector(".jt-mini-h b")?.textContent?.trim() || "Chart";
+          const st = el.querySelector(".jt-mini-h small")?.textContent?.trim();
+          if (st) meta.push(st);
+          const per =
+            el.closest(".fg-wrap")?.querySelector(".fg-nav b")?.textContent?.trim() ||
+            el.closest(".jt-week-card")?.querySelector(".jt-head small")?.textContent?.trim() ||
+            bd?.querySelector(".hb-nav b")?.textContent?.trim();
+          if (per) meta.push(per);
+          const leg =
+            el.closest(".fg-wrap, .jt-week-card")?.querySelector(".jt-legend") ||
+            bd?.querySelector(".jt-legend");
+          if (leg) legHtml = leg.outerHTML;
+          const svg = el.querySelector("svg");
+          if (svg) stageHtml = cloneNodeForZoom(svg);
+          const chips = el.querySelector(".slp-wchips");
+          if (chips) extraHtml = `<div class="wl-gp-extra">${chips.outerHTML}</div>`;
+        } else if (el.classList.contains("hb-wm-card")) {
+          title = el.querySelector(".hb-wm-title b")?.textContent?.trim() || "Habit";
+          const pct = el.querySelector(".hb-wm-pct")?.textContent?.trim();
+          const sub = el.querySelector(".hb-wm-title small")?.textContent?.trim();
+          const per = bd?.querySelector(".hb-wm-toolbar .hb-nav b")?.textContent?.trim();
+          if (pct) meta.push(pct);
+          if (sub) meta.push(sub);
+          if (per) meta.push(per);
+          const svg = el.querySelector("svg");
+          if (svg) stageHtml = cloneNodeForZoom(svg);
+          legHtml = `<div class="jt-legend"><span><i style="background:#3ea46c"></i>Done / 75%+</span><span><i style="background:#e5b832"></i>40–74%</span><span><i style="background:#e05a68"></i>Missed / &lt;40%</span></div>`;
+        } else if (el.classList.contains("hb-hero-svg") || el.classList.contains("hb-bars")) {
+          const card = el.closest(".hb-analytics");
+          title = "📊 Overall Habit Chart";
+          const statMain = card?.querySelector(".hb-stat-main")?.textContent?.trim();
+          const statSub = card?.querySelector(".hb-hero-stats small")?.textContent?.trim();
+          const per = card?.querySelector(".hb-nav b")?.textContent?.trim();
+          if (statMain) meta.push(statMain);
+          if (statSub) meta.push(statSub);
+          if (per) meta.push(per);
+          stageHtml = cloneNodeForZoom(el);
+        } else if (el.classList.contains("wc-graph-card")) {
+          title = el.querySelector(".wc-graph-head b")?.textContent?.trim() || "Rejected vs Bought";
+          const pills = el.querySelector(".wc-graph-pills");
+          const svg = el.querySelector(".wc-graph-svg");
+          const leg = el.querySelector(".wc-graph-leg");
+          if (pills) legHtml = pills.outerHTML;
+          if (svg) stageHtml = cloneNodeForZoom(svg);
+          if (leg) extraHtml = `<div class="wl-gp-extra">${leg.outerHTML}</div>`;
+        } else if (el.classList.contains("sb-chart-box")) {
+          title = el.querySelector(".sb-box-lbl span")?.textContent?.trim() || "Safe Box Chart";
+          const st = el.querySelector(".sb-box-lbl small")?.textContent?.trim();
+          if (st) meta.push(st);
+          const per = bd?.querySelector(".sb-cash-head small.g-sub")?.textContent?.trim();
+          if (per) meta.push(per);
+          const svg = el.querySelector("svg");
+          const catLeg = el.querySelector(".sb-cat-leg");
+          if (svg) stageHtml = cloneNodeForZoom(svg);
+          if (catLeg) {
+            extraHtml = `<div class="wl-gp-extra sb-gp-leg">${catLeg.innerHTML.replace(/<button\b/g, "<div").replace(/<\/button>/g, "</div>")}</div>`;
+          }
+        } else if (el.classList.contains("dx-bars")) {
+          const trk = el.closest(".dx-tracker");
+          title = trk?.querySelector(".dx-trk-head b")?.textContent?.trim() || "Phone Detox Tracker";
+          const per = trk?.querySelector(".dx-trk-nav b")?.textContent?.trim();
+          const stats = [...(trk?.querySelectorAll(".dx-trk-stats > div") || [])]
+            .map((d) => d.textContent.replace(/\s+/g, " ").trim())
+            .join(" · ");
+          if (per) meta.push(per);
+          if (stats) meta.push(stats);
+          stageHtml = cloneNodeForZoom(el);
+        } else if (el.classList.contains("bt-bar-card")) {
+          title = el.querySelector(".bt-card-lbl")?.textContent?.trim() || "Monthly Reading";
+          const leg = el.querySelector(".bt-bar-leg")?.cloneNode(true);
+          if (leg) {
+            leg.querySelectorAll("button").forEach((b) => b.remove());
+            legHtml = leg.outerHTML;
+          }
+          const svg = el.querySelector(".bt-bar-svg");
+          if (svg) stageHtml = cloneNodeForZoom(svg);
+        } else if (el.classList.contains("bt-donut-card")) {
+          title = el.querySelector(".bt-card-lbl")?.textContent?.trim() || "Breakdown";
+          const svg = el.querySelector(".bt-donut-svg");
+          const leg = el.querySelector(".bt-dleg");
+          if (svg) stageHtml = `<div class="wl-gp-donut-wrap">${cloneNodeForZoom(svg)}${leg ? leg.outerHTML : ""}</div>`;
+        } else if (el.classList.contains("shop-pie-wrap")) {
+          const hero = el.closest(".shop-bought-hero");
+          title = hero?.querySelector(".shop-spent-box span")?.textContent?.trim() || "Breakdown";
+          const big = hero?.querySelector(".shop-spent-box b")?.textContent?.trim();
+          const sm = hero?.querySelector(".shop-spent-box small")?.textContent?.trim();
+          if (big) meta.push(big);
+          if (sm) meta.push(sm);
+          const svg = el.querySelector(".shop-pie-svg");
+          const leg = hero?.querySelector(".shop-leg");
+          if (svg) stageHtml = `<div class="wl-gp-donut-wrap">${cloneNodeForZoom(svg)}${leg ? leg.innerHTML ? `<div class="shop-leg">${leg.innerHTML.replace(/<button\b/g, "<div").replace(/<\/button>/g, "</div>")}</div>` : "" : ""}</div>`;
+        } else if (el.classList.contains("gtv-card")) {
+          title = el.querySelector(".gtv-head b")?.textContent?.trim() || "Workout Chart";
+          const st = el.querySelector(".gtv-head small")?.textContent?.trim();
+          if (st) meta.push(st);
+          const clone = el.cloneNode(true);
+          clone.querySelector(".gtv-head")?.remove();
+          stageHtml = cloneNodeForZoom(clone);
+        }
+        if (!stageHtml) return;
+        const metaLine = meta.filter(Boolean).join(" · ");
+        openQuickPop(
+          `<div class="guide-pop wl-graph-pop" role="document">
+            <div class="wl-gp-head">
+              <button type="button" class="g-btn sm wl-gp-back" onclick="A.closeQuickPop()">← Back</button>
+              <div class="wl-gp-title">
+                <b>${esc(title)}</b>
+                ${metaLine ? `<small>${esc(metaLine)}</small>` : ""}
+              </div>
+              <button type="button" class="guide-pop-x" onclick="A.closeQuickPop()" aria-label="Close">✕</button>
+            </div>
+            ${legHtml ? `<div class="wl-gp-leg">${legHtml}</div>` : ""}
+            <div class="wl-gp-stage">${stageHtml}</div>
+            ${extraHtml}
+            ${hint ? `<div class="wl-gp-hint">${esc(hint)}</div>` : ""}
+            <div class="wl-gp-foot">
+              <button type="button" class="g-btn pri sm" onclick="A.closeQuickPop()">Close</button>
+            </div>
+          </div>`,
+          true,
+        );
+      };
+
       // ---------- Today's one thing (slim card below header)
       let otEditOpen = false;
       const oneThingCandidates = () => {
@@ -1547,6 +1710,20 @@
               : en < 75
                 ? "Steady energy — balanced priority pick."
                 : "High energy — ready for your highest-impact task.";
+        const isHidden = !!S.otHidden;
+        if (isHidden) {
+          slot.innerHTML = `<div class="ot-card is-hidden-bar">
+            <div class="ot-hidden-left">
+              <span class="ot-kicker" style="margin:0">Today's one thing</span>
+              <span class="ot-meta-inline">🔋 ${en}%</span>
+              ${syncPillHtml()}
+            </div>
+            <div class="ot-acts">
+              <button type="button" class="ot-sec-btn" onclick="A.otToggleHide()" aria-label="Show today's one thing">👁 Show</button>
+            </div>
+          </div>`;
+          return;
+        }
         slot.innerHTML = `<div class="ot-card${item?.done ? " is-done" : ""}">
           <div class="ot-main">
             <div class="ot-kicker">Today's one thing${item ? ` · ${esc(item.kind)}` : ""}</div>
@@ -1561,6 +1738,7 @@
                   : ""
             }
             <button type="button" class="ot-sec-btn" onclick="A.otToggleEdit()" aria-label="Suggest or change today's one thing">${otEditOpen ? "Close" : "✨ Suggest"}</button>
+            <button type="button" class="ot-sec-btn ot-hide-btn" onclick="A.otToggleHide()" aria-label="Hide today's one thing" title="Hide Today's one thing">🙈 Hide</button>
           </div>
         </div>
         <div class="ot-meta-row">
@@ -3909,8 +4087,11 @@
               })
               .join("");
 
+          const hbPctColor = (pct) =>
+            pct >= 75 ? "#3ea46c" : pct >= 40 ? "#d99b1e" : "#e05a68";
           const perHabitCards = scoped.length
-            ? `<div class="hb-wm-grid">${scoped
+            ? `<div class="jt-legend hb-wm-leg"><span><i style="background:#3ea46c"></i>Done / ≥75%</span><span><i style="background:#e5b832"></i>40–74%</span><span><i style="background:#e05a68"></i>Missed / &lt;40%</span></div>` +
+              `<div class="hb-wm-grid">${scoped
                 .map((h) => {
                   const c = hc(all.indexOf(h), h);
                   const onToday = !!S.hl[today + h.id];
@@ -3929,21 +4110,79 @@
                     ),
                   );
                   const pct = Math.round((totalDone / denomDays) * 100);
-                  const barsHtml = P.buckets
+                  const pCol = hbPctColor(pct);
+                  // Compact Journal-style SVG chart inside each habit card
+                  const W = 240,
+                    H = 82,
+                    padL = 22,
+                    padR = 6,
+                    padT = 8,
+                    padB = 17,
+                    iw = W - padL - padR,
+                    ih = H - padT - padB,
+                    colW = iw / P.buckets.length,
+                    barW = Math.max(2.5, Math.min(18, colW * 0.62)),
+                    yAt = (val) => padT + ih - (Math.max(0, Math.min(100, val)) / 100) * ih;
+                  const band = (v0, v1, col, op = 0.08) => {
+                    const yTop = yAt(v1),
+                      yBot = yAt(v0);
+                    return `<rect x="${padL}" y="${yTop.toFixed(1)}" width="${iw}" height="${Math.max(0, yBot - yTop).toFixed(1)}" fill="${col}" opacity="${op}"/>`;
+                  };
+                  const bands =
+                    P.range === "y"
+                      ? band(0, 40, "#e05a68") + band(40, 75, "#e5b832") + band(75, 100, "#3ea46c")
+                      : band(0, 50, "#e05a68", 0.05) + band(50, 100, "#3ea46c", 0.07);
+                  const grid = (P.range === "y" ? [[0, "0"], [50, "50"], [100, "100"]] : [[0, "0"], [100, "✓"]])
+                    .map(([v, l]) => {
+                      const y = yAt(v).toFixed(1);
+                      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="hb-svg-grid"/><text x="${padL - 4}" y="${(+y + 3).toFixed(1)}" text-anchor="end" font-size="7.5" class="hb-svg-tick">${l}</text>`;
+                    })
+                    .join("");
+                  const showEvery = P.range === "m" ? 5 : 1;
+                  const barsSvg = P.buckets
                     .map((b, bi) => {
                       const past = b.dates.filter((d) => d <= today);
                       const isFut = past.length === 0;
                       const doneN = past.filter((d) => S.hl[d + h.id]).length;
                       const bpct = isFut ? 0 : Math.round((doneN / past.length) * 100);
                       const isCur = b.dates.includes(today);
-                      const showLbl = P.range !== "m" || bi === 0 || bi === P.buckets.length - 1 || (bi + 1) % 7 === 0;
-                      const lbl = P.range === "y" ? b.short.slice(0, 1) : b.short;
-                      const hCss = isFut ? 0 : Math.max(bpct ? 14 : 6, bpct);
-                      const tip = isFut ? `${b.label}: upcoming` : `${h.n} · ${b.label}: ${doneN}/${past.length} (${bpct}%)`;
+                      const cx = padL + bi * colW + colW / 2;
+                      const x = cx - barW / 2;
+                      const showLbl =
+                        P.range !== "m" ||
+                        bi === 0 ||
+                        bi === P.buckets.length - 1 ||
+                        (bi + 1) % showEvery === 0;
+                      const lbl = P.range === "w" ? b.short.slice(0, 1) : P.range === "y" ? b.short.slice(0, 1) : b.short;
+                      const tip = isFut
+                        ? `${b.label}: upcoming`
+                        : `${h.n} · ${b.label}: ${doneN}/${past.length} (${bpct}%)`;
+                      let fill = "rgba(168,144,232,0.18)";
+                      let barOp = "1";
+                      let hVal = 6;
+                      if (!isFut) {
+                        if (P.range === "y") {
+                          fill = bpct >= 75 ? "#3ea46c" : bpct >= 40 ? "#e5b832" : "#e05a68";
+                          hVal = Math.max(bpct ? 8 : 4, bpct);
+                          if (!bpct) barOp = "0.28";
+                        } else {
+                          fill = doneN ? "#3ea46c" : "#e05a68";
+                          hVal = doneN ? 100 : 16;
+                          if (!doneN) barOp = "0.26";
+                        }
+                      }
+                      const yTop = yAt(hVal);
+                      const rectH = Math.max(3, yAt(0) - yTop);
                       const canToggle = P.range !== "y" && !isFut && !(auto && autoLock(b.key));
-                      return canToggle
-                        ? `<button type="button" class="hb-wm-col${isCur ? " is-cur" : ""}" title="${esc(tip)}" onclick="A.tick('${b.key}','${h.id}')"><span class="hb-wm-track"><i style="height:${hCss}%;background:${doneN ? c : "rgba(168,144,232,0.18)"}"></i></span>${showLbl ? `<em>${esc(lbl)}</em>` : `<em></em>`}</button>`
-                        : `<div class="hb-wm-col${isCur ? " is-cur" : ""}${isFut ? " is-fut" : ""}" title="${esc(tip)}"><span class="hb-wm-track"><i style="height:${hCss}%;background:${isFut ? "transparent" : doneN ? c : "rgba(168,144,232,0.18)"}"></i></span>${showLbl ? `<em>${esc(lbl)}</em>` : `<em></em>`}</div>`;
+                      const barShape =
+                        `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="${Math.min(3, barW / 2).toFixed(1)}" fill="${fill}" opacity="${barOp}"/>` +
+                        (canToggle
+                          ? `<rect x="${(padL + bi * colW).toFixed(1)}" y="${padT}" width="${colW.toFixed(1)}" height="${ih}" fill="transparent"/>`
+                          : "");
+                      const lblEl = showLbl
+                        ? `<text x="${cx.toFixed(1)}" y="${H - 4}" text-anchor="middle" font-size="7.5" class="hb-svg-lbl${isCur ? " is-cur" : ""}">${esc(lbl)}</text>`
+                        : "";
+                      return `<g class="hb-wm-pt${canToggle ? "" : " is-locked"}"><title>${esc(tip)}</title>${barShape}${lblEl}</g>`;
                     })
                     .join("");
                   const chkBtn = locked
@@ -3954,12 +4193,11 @@
                       ${chkBtn}
                       <div class="hb-wm-title">
                         <b>${esc(h.n)}</b>
-                        <small>${auto ? `⚡ ${esc(habitSyncSrc(h.id))}` : `🔥 ${st}d streak`} · ${totalDone}/${denomDays} (${pct}%)</small>
+                        <small>${auto ? `⚡ ${esc(habitSyncSrc(h.id))}` : `🔥 ${st}d`} · ${totalDone}/${denomDays}</small>
                       </div>
-                      <button type="button" class="hb-wm-pct" style="color:${c}" onclick="A.hgfocus('${h.id}')" title="Focus in overview chart">${pct}%</button>
+                      <button type="button" class="hb-wm-pct" style="color:${pCol}" onclick="A.hgfocus('${h.id}')" title="Focus in overview chart">${pct}%</button>
                     </div>
-                    <div class="hb-wm-progress"><i style="width:${pct}%;background:${c}"></i></div>
-                    <div class="hb-wm-bars${P.range === "m" ? " is-month" : ""}">${barsHtml}</div>
+                    <svg viewBox="0 0 ${W} ${H}" class="jt-svg hb-wm-svg" role="img" aria-label="${esc(h.n)} chart">${bands}${grid}${barsSvg}</svg>
                   </div>`;
                 })
                 .join("")}</div>`
@@ -4235,11 +4473,19 @@
             if (!vals.length) return null;
             return vals.reduce((a, b) => a + b, 0) / vals.length;
           },
-          chartCard = ({ title, key, minV, maxV, ticks, single, fmt }) => {
-            const W = 340,
-              H = 112,
-              padL = 28,
-              padR = 10,
+          jTrkZoneColor = (key, v) => {
+            if (v == null) return "#a295ad";
+            if (key === "energy" || key === "mood")
+              return v >= 2.5 ? "#3ea46c" : v >= 1.5 ? "#e5b832" : "#e05a68";
+            if (key === "sleep")
+              return v >= 7 ? "#3ea46c" : v >= 6 ? "#e5b832" : "#e05a68";
+            return v >= 7 ? "#e05a68" : v >= 3 ? "#e5b832" : "#3ea46c";
+          },
+          chartCard = ({ title, key, minV, maxV, ticks, single, barsMode, fmt, hint }) => {
+            const W = 280,
+              H = 104,
+              padL = 26,
+              padR = 8,
               padT = 10,
               padB = 20,
               iw = W - padL - padR,
@@ -4271,27 +4517,23 @@
             };
             const amAvg = avg(amPts),
               pmAvg = avg(pmPts);
-            const poly = (pts, color, dashed, label) => {
-              const valid = pts.filter((p) => p.v != null);
-              if (!valid.length) return "";
-              const path = valid
-                .map(
-                  (p, idx) =>
-                    `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`,
-                )
-                .join(" ");
-              const dots = valid
-                .map(
-                  (p) =>
-                    `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="2.4" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.6"><title>${esc(p.b.label)} · ${label}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></circle>`,
-                )
-                .join("");
-              return `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+            const band = (v0, v1, col) => {
+              const yTop = yAt(Math.min(maxV, v1)),
+                yBot = yAt(Math.max(minV, v0));
+              return `<rect x="${padL}" y="${yTop.toFixed(1)}" width="${iw}" height="${Math.max(0, yBot - yTop).toFixed(1)}" fill="${col}" opacity="0.09"/>`;
             };
+            const bands =
+              key === "energy"
+                ? band(1, 1.5, "#e05a68") + band(1.5, 2.5, "#e5b832") + band(2.5, 4, "#3ea46c")
+                : key === "mood"
+                  ? band(0, 1.5, "#e05a68") + band(1.5, 2.5, "#e5b832") + band(2.5, 4, "#3ea46c")
+                  : key === "sleep"
+                    ? band(0, 6, "#e05a68") + band(6, 7, "#e5b832") + band(7, 12, "#3ea46c")
+                    : band(0, 2.5, "#3ea46c") + band(2.5, 6.5, "#e5b832") + band(6.5, 10, "#e05a68");
             const grid = ticks
               .map(
                 ([v, l]) =>
-                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${l}</text>`,
+                  `<line x1="${padL}" y1="${yAt(v).toFixed(1)}" x2="${W - padR}" y2="${yAt(v).toFixed(1)}" class="hb-svg-grid"/><text x="${padL - 5}" y="${(yAt(v) + 3).toFixed(1)}" text-anchor="end" font-size="8" class="hb-svg-tick">${l}</text>`,
               )
               .join("");
             const step = P.range === "m" ? 5 : 1,
@@ -4305,13 +4547,54 @@
                   )
                     return "";
                   const cur = b.dates.includes(today);
-                  return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8" font-weight="${cur ? "700" : "500"}" fill="${cur ? "#8f6fe0" : "#9b8ea6"}">${esc(b.short)}</text>`;
+                  const lbl = P.range === "w" || P.range === "y" ? b.short.slice(0, 1) : b.short;
+                  const colW = iw / P.buckets.length;
+                  const cx = barsMode ? padL + i * colW + colW / 2 : xAt(i);
+                  return `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8" font-weight="${cur ? "800" : "600"}" class="hb-svg-lbl${cur ? " is-cur" : ""}">${esc(lbl)}</text>`;
                 })
                 .join("");
+            let seriesSvg = "";
+            if (barsMode) {
+              const colW = iw / P.buckets.length;
+              const barW = Math.max(2.5, Math.min(18, colW * 0.6));
+              seriesSvg = amPts
+                .map((p) => {
+                  const cx = padL + p.i * colW + colW / 2;
+                  const x = cx - barW / 2;
+                  const cur = p.b.dates.includes(today);
+                  if (p.v == null) {
+                    return `<rect x="${x.toFixed(1)}" y="${(yAt(minV) - 3).toFixed(1)}" width="${barW.toFixed(1)}" height="3" rx="1.5" fill="rgba(168,144,232,0.18)"/>`;
+                  }
+                  const zc = jTrkZoneColor(key, p.v);
+                  const yTop = yAt(Math.min(maxV, p.v));
+                  const bh = Math.max(3, yAt(minV) - yTop);
+                  return `<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${Math.min(3, barW / 2).toFixed(1)}" fill="${zc}" opacity="${cur ? "1" : "0.86"}"><title>${esc(p.b.label)}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></rect>`;
+                })
+                .join("");
+            } else {
+              const poly = (pts, dashed, label) => {
+                const valid = pts.filter((p) => p.v != null);
+                if (!valid.length) return "";
+                const path = valid
+                  .map(
+                    (p, idx) =>
+                      `${idx === 0 ? "M" : "L"}${xAt(p.i).toFixed(1)},${yAt(p.v).toFixed(1)}`,
+                  )
+                  .join(" ");
+                const dots = valid
+                  .map((p) => {
+                    const zc = jTrkZoneColor(key, p.v);
+                    return `<circle cx="${xAt(p.i).toFixed(1)}" cy="${yAt(p.v).toFixed(1)}" r="${P.range === "m" ? 2.4 : 3.2}" fill="${dashed ? "#fff" : zc}" stroke="${zc}" stroke-width="1.8"><title>${esc(p.b.label)} · ${label}: ${fmt ? fmt(p.v) : p.v.toFixed(1)}</title></circle>`;
+                  })
+                  .join("");
+                return `<path d="${path}" fill="none" stroke="${dashed ? "#7d63d8" : "#6c6391"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+              };
+              seriesSvg = poly(amPts, false, single ? "Mood" : "Morning") + (single ? "" : poly(pmPts, true, "Night"));
+            }
             const stat = single
-              ? `Avg: ${amAvg == null ? "—" : amAvg.toFixed(1) + (key === "sleep" ? "h" : "/4")}`
+              ? `${amAvg == null ? "—" : amAvg.toFixed(1) + (key === "sleep" ? "h" : "/4")}`
               : `☀️ ${amAvg == null ? "—" : amAvg.toFixed(1)} · 🌙 ${pmAvg == null ? "—" : pmAvg.toFixed(1)}`;
-            return `<div class="q-card jt-chart-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-mini-h"><b>${title}</b><small>${stat}</small></div><svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, key === "sleep" ? "#4b8bb3" : single ? "#c9647f" : "#e5962c", false, key === "sleep" ? "Sleep" : single ? "Mood" : "Morning")}${single ? "" : poly(pmPts, "#7d63d8", true, "Night")}</svg></div>`;
+            return `<div class="q-card jt-mini jt-chart-card" style="--qc:#8f6fe0;display:block;cursor:default" title="${esc(hint || title)}"><div class="jt-mini-h"><b>${title}</b><small>${stat}</small></div><svg viewBox="0 0 ${W} ${H}" class="jt-svg">${bands}${grid}${xLbls}${seriesSvg}</svg></div>`;
           };
 
         const loggedDays = new Set();
@@ -4332,12 +4615,12 @@
         );
 
         return (
-          `<div class="q-top" style="border-color:#ff9ec7"><div class="q-top-row"><b style="font-family:inherit">📓 Journal Tracker</b><button type="button" class="g-btn sm gold" onclick="A.open('book')">Open Journal</button></div><div class="g-sub" style="color:#ffe3ef">Compare Morning vs Night check-ins across your week, month, or year.</div></div>` +
+          `<div class="q-top" style="border-color:#ff9ec7"><div class="q-top-row"><b style="font-family:inherit">📓 Journal Tracker</b><button type="button" class="g-btn sm gold" onclick="A.open('book')">Open Journal</button></div><div class="g-sub" style="color:#ffe3ef">Morning vs Night check-ins across your week, month, or year.</div></div>` +
           `<div class="g-seg hb-subtabs"><button type="button" class="${jrnTrackRange === "w" ? "on" : ""}" onclick="A.jtrrange('w')">Week</button><button type="button" class="${jrnTrackRange === "m" ? "on" : ""}" onclick="A.jtrrange('m')">Month</button><button type="button" class="${jrnTrackRange === "y" ? "on" : ""}" onclick="A.jtrrange('y')">Year</button></div>` +
           `<div class="hb-nav"><button type="button" class="g-btn sm" onclick="A.jtrnav(-1)" aria-label="Previous period">◀</button><b>${esc(P.title)} · ${loggedDays.size} day${loggedDays.size === 1 ? "" : "s"} logged</b><button type="button" class="g-btn sm" onclick="A.jtrnav(1)" aria-label="Next period">▶</button></div>` +
-          `<div class="jt-legend" style="margin-bottom:8px"><span><i style="background:#e5962c"></i>☀️ Morning</span><span><i class="dash" style="border-color:#7d63d8"></i>🌙 Night</span><span><i style="background:#c9647f"></i>🐈 Daily Mood</span></div>` +
-          `<div class="jt-tracker-grid">${chartCard({
-            title: "⚡ Energy (1–4)",
+          `<div class="jt-legend" style="margin-bottom:7px"><span><i style="background:#3ea46c"></i>Good</span><span><i style="background:#e5b832"></i>Mid</span><span><i style="background:#e05a68"></i>Alert</span><span><i style="background:#6c6391"></i>AM</span><span><i class="dash" style="border-color:#7d63d8"></i>PM</span></div>` +
+          `<div class="jt-grid jt-grid-4 jt-tracker-grid">${chartCard({
+            title: "⚡ Energy",
             key: "energy",
             minV: 1,
             maxV: 4,
@@ -4348,28 +4631,33 @@
               [4, "Hi"],
             ],
             fmt: (v) => EN_LBL[Math.round(v)] || v.toFixed(1),
+            hint: "Energy: Low red, Steady yellow, Good/High green",
           })}${chartCard({
-            title: "😰 Stress (0–10)",
+            title: "😰 Stress",
             key: "stress",
             minV: 0,
             maxV: 10,
             ticks: [
               [0, "0"],
-              [5, "5"],
+              [3, "3"],
+              [7, "7"],
               [10, "10"],
             ],
+            hint: "Stress: <3 green, 3–6 yellow, 7+ red",
           })}${chartCard({
-            title: "🩹 Pain (0–10)",
+            title: "🩹 Pain",
             key: "pain",
             minV: 0,
             maxV: 10,
             ticks: [
               [0, "0"],
-              [5, "5"],
+              [3, "3"],
+              [7, "7"],
               [10, "10"],
             ],
+            hint: "Pain: <3 green, 3–6 yellow, 7+ red",
           })}${chartCard({
-            title: "🐈 Mood (0–4)",
+            title: "🐈 Mood",
             key: "mood",
             minV: 0,
             maxV: 4,
@@ -4380,12 +4668,14 @@
               [4, "4"],
             ],
             fmt: (v) => MOOD_LBL[Math.round(v)] || v.toFixed(1),
+            hint: "Mood: 0–1 red, 2 yellow, 3–4 green",
           })}${chartCard({
-            title: "🌙 Sleep (0–12h)",
+            title: "🌙 Sleep",
             key: "sleep",
             minV: 0,
             maxV: 12,
             single: true,
+            barsMode: true,
             ticks: [
               [0, "0h"],
               [6, "6h"],
@@ -4393,6 +4683,7 @@
               [12, "12h"],
             ],
             fmt: (v) => v.toFixed(1) + "h",
+            hint: "Sleep: <6h red, 6–7h yellow, 7h+ green",
           })}</div>`
         );
       };
@@ -4627,10 +4918,84 @@
           (() => {
             const fp = hbPeriod(foodGraphRange, foodGraphAnchor);
             const metrics = [
-              { k: "k", label: "Calories", unit: "kcal", color: "#a8203a", goal: +G.k || 2000 },
-              { k: "p", label: "Protein", unit: "g", color: "#e8833a", goal: +G.p || 100 },
-              { k: "c", label: "Carbs", unit: "g", color: "#7b5ea7", goal: +G.c || 220 },
-              { k: "f", label: "Fats", unit: "g", color: "#d9a93b", goal: +G.f || 65 },
+              {
+                k: "k",
+                label: "🔥 Calories",
+                unit: "kcal",
+                color: "#a8203a",
+                goal: +G.k || 2000,
+                hint: "Target 80–110% green · 60–80% / 110–125% yellow · <60% or >125% red",
+                zone: (r) =>
+                  r >= 0.8 && r <= 1.1
+                    ? "#3ea46c"
+                    : r >= 0.6 && r <= 1.25
+                      ? "#e5b832"
+                      : "#e05a68",
+                bands: [
+                  [0, 0.6, "#e05a68"],
+                  [0.6, 0.8, "#e5b832"],
+                  [0.8, 1.1, "#3ea46c"],
+                  [1.1, 1.25, "#e5b832"],
+                  [1.25, 9, "#e05a68"],
+                ],
+              },
+              {
+                k: "p",
+                label: "🍗 Protein",
+                unit: "g",
+                color: "#e8833a",
+                goal: +G.p || 100,
+                hint: "≥85% green · 55–84% yellow · <55% red",
+                zone: (r) =>
+                  r >= 0.85 ? "#3ea46c" : r >= 0.55 ? "#e5b832" : "#e05a68",
+                bands: [
+                  [0, 0.55, "#e05a68"],
+                  [0.55, 0.85, "#e5b832"],
+                  [0.85, 9, "#3ea46c"],
+                ],
+              },
+              {
+                k: "c",
+                label: "🍚 Carbs",
+                unit: "g",
+                color: "#7b5ea7",
+                goal: +G.c || 220,
+                hint: "Target 70–110% green · 45–70% / 110–130% yellow · <45% or >130% red",
+                zone: (r) =>
+                  r >= 0.7 && r <= 1.1
+                    ? "#3ea46c"
+                    : r >= 0.45 && r <= 1.3
+                      ? "#e5b832"
+                      : "#e05a68",
+                bands: [
+                  [0, 0.45, "#e05a68"],
+                  [0.45, 0.7, "#e5b832"],
+                  [0.7, 1.1, "#3ea46c"],
+                  [1.1, 1.3, "#e5b832"],
+                  [1.3, 9, "#e05a68"],
+                ],
+              },
+              {
+                k: "f",
+                label: "🥑 Fats",
+                unit: "g",
+                color: "#d9a93b",
+                goal: +G.f || 65,
+                hint: "Target 65–110% green · 40–65% / 110–130% yellow · <40% or >130% red",
+                zone: (r) =>
+                  r >= 0.65 && r <= 1.1
+                    ? "#3ea46c"
+                    : r >= 0.4 && r <= 1.3
+                      ? "#e5b832"
+                      : "#e05a68",
+                bands: [
+                  [0, 0.4, "#e05a68"],
+                  [0.4, 0.65, "#e5b832"],
+                  [0.65, 1.1, "#3ea46c"],
+                  [1.1, 1.3, "#e5b832"],
+                  [1.3, 9, "#e05a68"],
+                ],
+              },
             ];
             const foodByDate = new Map();
             (S.food || []).forEach((item) => {
@@ -4644,6 +5009,8 @@
               foodByDate.set(dk, cur);
             });
             const todayStr = td();
+            const fmtTick = (v) =>
+              v >= 1000 ? (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1) + "k" : String(Math.round(v));
             const graphs = metrics
               .map((m) => {
                 const pts = fp.buckets.map((b, bi) => {
@@ -4660,29 +5027,58 @@
                 const avg = activePts.length
                   ? Math.round(activePts.reduce((s, x) => s + x.val, 0) / activePts.length)
                   : 0;
-                const maxV = Math.max(m.goal, ...pts.map((x) => x.val), 1);
-                const goalPct = Math.min(96, Math.round((m.goal / maxV) * 100));
-                const showEvery = fp.range === "m" ? 5 : 1;
-                const barsHtml = pts
-                  .map((x) => {
-                    const hp = x.has ? Math.max(6, Math.round((x.val / maxV) * 100)) : 2;
-                    const showLbl = fp.range !== "m" || x.bi === 0 || x.bi === pts.length - 1 || (x.bi + 1) % showEvery === 0;
-                    const lbl = fp.range === "y" ? x.b.short.slice(0, 1) : x.b.short;
-                    return `<div class="fg-bar-col${x.isCur ? " is-cur" : ""}" title="${esc(x.b.label)}: ${x.val} ${m.unit} (goal ${m.goal})">
-                      <span class="fg-bar-track"><i style="height:${hp}%;background:${x.has ? m.color : "rgba(168,144,232,0.16)"}"></i></span>
-                      <em>${showLbl ? esc(lbl) : ""}</em>
-                    </div>`;
+                const maxV = Math.max(Math.round(m.goal * 1.25), ...pts.map((x) => x.val), 1);
+                const W = 280,
+                  H = 104,
+                  padL = 26,
+                  padR = 8,
+                  padT = 10,
+                  padB = 20,
+                  iw = W - padL - padR,
+                  ih = H - padT - padB,
+                  colW = iw / pts.length,
+                  barW = Math.max(2.5, Math.min(18, colW * 0.6)),
+                  yAt = (v) => padT + ih - (Math.max(0, Math.min(maxV, v)) / maxV) * ih;
+                const bandsSvg = m.bands
+                  .map(([r0, r1, col]) => {
+                    const v0 = Math.min(maxV, r0 * m.goal);
+                    const v1 = Math.min(maxV, r1 * m.goal);
+                    if (v1 <= v0) return "";
+                    const yTop = yAt(v1),
+                      yBot = yAt(v0);
+                    return `<rect x="${padL}" y="${yTop.toFixed(1)}" width="${iw}" height="${Math.max(0, yBot - yTop).toFixed(1)}" fill="${col}" opacity="0.085"/>`;
                   })
                   .join("");
-                return `<div class="fg-card" style="--fc:${m.color}">
-                  <div class="fg-card-head">
-                    <b>${esc(m.label)}</b>
-                    <small>avg <b>${avg}</b> / ${m.goal} ${m.unit}</small>
+                const ticksSvg = [0, m.goal, maxV]
+                  .map((v, ti) => {
+                    const y = yAt(v).toFixed(1);
+                    const isGoal = ti === 1;
+                    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="hb-svg-grid"${isGoal ? ' stroke-dasharray="3 3"' : ""}/><text x="${padL - 4}" y="${(+y + 3).toFixed(1)}" text-anchor="end" font-size="7.5" class="hb-svg-tick">${fmtTick(v)}</text>`;
+                  })
+                  .join("");
+                const showEvery = fp.range === "m" ? 5 : 1;
+                const barsSvg = pts
+                  .map((x) => {
+                    const cx = padL + x.bi * colW + colW / 2;
+                    const bx = cx - barW / 2;
+                    const zc = x.has ? m.zone(x.val / Math.max(1, m.goal)) : "rgba(168,144,232,0.18)";
+                    const yTop = x.has ? yAt(x.val) : yAt(0) - 3;
+                    const bh = Math.max(3, yAt(0) - yTop);
+                    const showLbl = fp.range !== "m" || x.bi === 0 || x.bi === pts.length - 1 || (x.bi + 1) % showEvery === 0;
+                    const lbl = fp.range === "w" || fp.range === "y" ? x.b.short.slice(0, 1) : x.b.short;
+                    return `<rect x="${bx.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${Math.min(3, barW / 2).toFixed(1)}" fill="${zc}" opacity="${x.has ? (x.isCur ? "1" : "0.86") : "0.6"}"><title>${esc(x.b.label)}: ${x.val} / ${m.goal} ${m.unit}</title></rect>` +
+                      (showLbl
+                        ? `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8" font-weight="${x.isCur ? "800" : "600"}" class="hb-svg-lbl${x.isCur ? " is-cur" : ""}">${esc(lbl)}</text>`
+                        : "");
+                  })
+                  .join("");
+                const avgCol = avg > 0 ? m.zone(avg / Math.max(1, m.goal)) : "#7c6d84";
+                return `<div class="fg-card jt-mini" style="--fc:${m.color}" title="${esc(m.hint)}">
+                  <div class="jt-mini-h fg-card-head">
+                    <b>${m.label}</b>
+                    <small style="color:${avgCol}">${avg}/${m.goal}${m.unit === "kcal" ? "" : m.unit}</small>
                   </div>
-                  <div class="fg-bars${fp.range === "m" ? " is-month" : ""}">
-                    <div class="fg-goal-line" style="bottom:${goalPct}%" title="Goal ${m.goal} ${m.unit}"></div>
-                    ${barsHtml}
-                  </div>
+                  <svg viewBox="0 0 ${W} ${H}" class="jt-svg" role="img" aria-label="${esc(m.label)} trend chart">${bandsSvg}${ticksSvg}${barsSvg}</svg>
                 </div>`;
               })
               .join("");
@@ -4700,6 +5096,7 @@
                 <b>${esc(fp.title)}</b>
                 <button type="button" class="hb-nav-btn" onclick="A.fgNav(1)" aria-label="Next period">▶</button>
               </div>
+              <div class="jt-legend" style="margin:0 0 6px"><span><i style="background:#3ea46c"></i>On goal</span><span><i style="background:#e5b832"></i>Near</span><span><i style="background:#e05a68"></i>Low/Over</span><span><i class="dash" style="border-color:#7c6d84"></i>Goal</span></div>
               <div class="fg-grid">${graphs}</div>
             </div>`;
           })()
@@ -7951,6 +8348,13 @@
         },
         dumpDiscard: () => {
           closeQuickPop();
+        },
+        closeQuickPop: () => closeQuickPop(),
+        otToggleHide: () => {
+          S.otHidden = !S.otHidden;
+          if (S.otHidden) otEditOpen = false;
+          save();
+          renderOneThingBar();
         },
         otToggleEdit: () => {
           otEditOpen = !otEditOpen;
@@ -12059,6 +12463,15 @@
         },
       };
       renderOneThingBar();
+      $("#bd")?.addEventListener("click", (e) => {
+        if (e.target.closest("button, a, input, select, textarea, summary, label")) return;
+        const graphEl = e.target.closest(
+          ".jt-mini, .hb-wm-card, .hb-hero-svg, .hb-bars.is-hero, .wc-graph-card, .sb-chart-box, .dx-bars, .bt-bar-card, .bt-donut-card, .shop-pie-wrap, .gtv-card",
+        );
+        if (!graphEl) return;
+        if (graphEl.classList.contains("gtv-card") && !graphEl.querySelector("svg, .gtv-bars, .dx-bars")) return;
+        openGraphZoom(graphEl);
+      });
       setTimeout(() => bootEntryFlow(), 0);
       checkReminder();
       setInterval(checkReminder, 15000);

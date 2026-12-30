@@ -36,6 +36,27 @@
 .q-card:focus-visible, .q-chk:focus-visible, .mv:focus-visible, .q-ico:focus-visible,
 .g-stat:focus-visible, .g-attr:focus-visible { outline: 2px solid var(--g-gold); outline-offset: 2px; }
 .r-hint { font-size: 11px; color: #8f7be0; }
+.r-hide-btn {
+  border: 1px solid rgba(143, 123, 224, 0.35);
+  background: rgba(255, 255, 255, 0.72);
+  color: #4b3d86;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.r-hide-btn:hover { background: #fff; }
+#room-nav.is-hidden { margin: 2px auto 4px; justify-content: flex-end; }
+#room-nav.is-hidden .r-seg,
+#room-nav.is-hidden .r-hint { display: none; }
+[data-theme="dark"] .r-hide-btn {
+  background: rgba(34, 24, 52, 0.85);
+  color: #e2d8ff;
+  border-color: rgba(190, 165, 248, 0.35);
+}
 
 /* ---------- Room viewport ---------- */
 #room-stage { position: relative; width: 100%; overflow: hidden; touch-action: pan-y; }
@@ -375,14 +396,22 @@
   const mainSvg = document.getElementById("sv") || document.querySelector("svg");
   if (!mainSvg) return;
 
+  const ROOM_NAV_KEY = "wl_room_nav_hidden";
+  let roomNavHidden = false;
+  try {
+    roomNavHidden = localStorage.getItem(ROOM_NAV_KEY) === "1";
+  } catch {}
+
   const navBar = document.createElement("div");
   navBar.id = "room-nav";
+  navBar.className = roomNavHidden ? "is-hidden" : "";
   navBar.innerHTML = `
     <div class="r-seg" role="tablist" aria-label="Rooms">
       <button class="r-tab" id="rtab-0" role="tab" onclick="RM.go(0)">🏋️ Gym Room</button>
       <button class="r-tab on" id="rtab-1" role="tab" onclick="RM.go(1)">🏠 Main Room</button>
     </div>
-    <span class="r-hint" aria-hidden="true">swipe ↔</span>`;
+    <span class="r-hint" aria-hidden="true">swipe ↔</span>
+    <button type="button" class="r-hide-btn" id="rnav-tog" onclick="RM.toggleNav()" aria-label="${roomNavHidden ? "Show room selector" : "Hide room selector"}" title="Hide room selector (swipe ↔ still works)">${roomNavHidden ? "👁 Show rooms" : "🙈 Hide"}</button>`;
 
   const stage = document.createElement("div");
   stage.id = "room-stage";
@@ -516,6 +545,18 @@
     go: (idx) => {
       curRoom = idx === 0 ? 0 : 1;
       syncRoomUI();
+    },
+    toggleNav: () => {
+      roomNavHidden = !roomNavHidden;
+      try {
+        localStorage.setItem(ROOM_NAV_KEY, roomNavHidden ? "1" : "0");
+      } catch {}
+      navBar.classList.toggle("is-hidden", roomNavHidden);
+      const btn = document.getElementById("rnav-tog");
+      if (btn) {
+        btn.textContent = roomNavHidden ? "👁 Show rooms" : "🙈 Hide";
+        btn.setAttribute("aria-label", roomNavHidden ? "Show room selector" : "Hide room selector");
+      }
     },
   };
 
