@@ -2193,6 +2193,8 @@
         cd = td(),
         pday = td(),
         calTab = "schedule",
+        calScheduleSub = "daily",
+        calYearView = new Date().getFullYear(),
         pediting = null,
         visionBusy = false,
         visionBoardMode = "monthly",
@@ -2529,6 +2531,18 @@
           </div>
         </div>`;
       };
+      const showNoticePop = (title, message) => {
+        openQuickPop(
+          `<div class="guide-pop wl-notice-pop" role="alertdialog" aria-modal="true">
+            <div class="guide-pop-head"><b>${esc(title)}</b><button type="button" class="s" onclick="A.closeQuickPop()" aria-label="Close">✕</button></div>
+            <p class="wl-notice-msg">${esc(message)}</p>
+            <div class="row" style="justify-content:flex-end;margin-top:10px">
+              <button type="button" class="g-btn sm pri" onclick="A.closeQuickPop()">Got it</button>
+            </div>
+          </div>`,
+          true,
+        );
+      };
       const autoSlotTasksForDate = (targetDate = cd || td(), showAlert = false) => {
         const d = targetDate || td();
         const todayStr = td();
@@ -2538,166 +2552,138 @@
         const minHour = isToday ? now.getHours() + 1 : 0;
         const en = typeof S.energy === "number" ? S.energy : 80;
         const prof = energyProfileFor(en);
-        const P = ensurePlanDay(d);
-        const workHours = HRS.filter((h) => !!P.work[h]);
-        const usingWorkBlocks = workHours.length > 0;
-        const todaySlots = usingWorkBlocks
-          ? workHours.filter((h) => h >= minHour)
-          : HRS.filter(
-              (h) =>
-                h >= Math.max(9, minHour) &&
-                h <= (isToday ? 23 : 17) &&
-                !slotLabelFor(d, h),
-            );
-        const todayPoolSet = new Set(todaySlots);
         const isDueOnOrBefore = (t, dayStr) => !!(t.dl && t.dl <= dayStr);
+
+        // Scan WORK SESSION slots across d .. d+7 (requires work sessions first!)
+        const allWorkSlots = [];
+        for (let offset = 0; offset <= 7; offset++) {
+          const dayStr = dayoff(d, offset);
+          const startH = offset === 0 ? minHour : 0;
+          HRS.forEach((h) => {
+            if (h < startH) return;
+            if (!isWorkSlot(dayStr, h)) return;
+            allWorkSlots.push({ day: dayStr, h, offset });
+          });
+        }
+        if (!allWorkSlots.length) {
+          lastEnergyMoveMsg = "No work session found in the next 7 days — mark 💼 Work hours first.";
+          if (showAlert) {
+            showNoticePop(
+              "No work session found",
+              "No work session was detected today or in the next 7 days. Mark at least one 💼 Work hour in your Calendar or Daily Timeline, then tap Fit tasks again.",
+            );
+          }
+          return {
+            placed: 0,
+            movedForward: 0,
+            usingWorkBlocks: false,
+            totalSlots: 0,
+            noWorkSessions: true,
+          };
+        }
+
         const tasksToConsider = [...(S.tasks || [])]
           .filter((t) => {
-            const plannedToday = t.pl === d;
+            const plannedHere = t.pl === d;
             const dueSoon = isDueOnOrBefore(t, d);
             const unscheduled = !t.pl || !t.tstart;
             const deferredFromHere = t.autoDeferredFrom === d;
-            return plannedToday || dueSoon || unscheduled || deferredFromHere;
+            return plannedHere || dueSoon || unscheduled || deferredFromHere;
           })
           .sort((a, b) => sc(b) - sc(a));
         const movingIds = new Set(tasksToConsider.map((t) => t.id));
-        const keepToday = [];
-        const deferList = [];
+
+        const keepFirst = [];
+        const deferHeavy = [];
         for (const task of tasksToConsider) {
           const reqLv = taskEnergyLevel(task);
           const mustDoToday = isDueOnOrBefore(task, d);
           const fitsEnergy = reqLv <= prof.maxEffort;
-          if (mustDoToday || fitsEnergy) keepToday.push(task);
-          else deferList.push(task);
+          if (mustDoToday || fitsEnergy) keepFirst.push(task);
+          else deferHeavy.push(task);
         }
-        // Clear existing times on tasks we are actively re-slotting (keep in-progress tasks outside today's pool untouched)
-        keepToday.forEach((t) => {
-          if (t.pl === d) {
+
+        const workKeySet = new Set(allWorkSlots.map((s) => `${s.day}:${s.h}`));
+        tasksToConsider.forEach((t) => {
+          if (t.pl) {
             const sh = parseHourOf(t.tstart);
             if (sh >= 0) {
               const endMins = parseMinsOf(t.tend);
               const isPastToday =
-                isToday && (endMins > 0 ? endMins <= nowMins : sh < minHour);
-              if (todayPoolSet.has(sh) || isPastToday) {
+                t.pl === todayStr && (endMins > 0 ? endMins <= nowMins : sh < minHour);
+              if (workKeySet.has(`${t.pl}:${sh}`) || isPastToday || t.autoDeferredFrom === d) {
                 delete t.tstart;
                 delete t.tend;
               }
             }
-          } else if (t.autoDeferredFrom === d) {
-            delete t.tstart;
-            delete t.tend;
-          }
-        });
-        deferList.forEach((t) => {
-          if (t.pl === d || t.autoDeferredFrom === d) {
-            delete t.tstart;
-            delete t.tend;
           }
         });
 
+        const occupied = new Set();
+        (S.tasks || []).forEach((other) => {
+          if (movingIds.has(other.id)) return;
+          if (!other.pl) return;
+          const sh = parseHourOf(other.tstart);
+          if (sh >= 0) occupied.add(`${other.pl}:${sh}`);
+        });
+
+        const availableSlots = allWorkSlots.filter((s) => !occupied.has(`${s.day}:${s.h}`));
+        const todayAvail = availableSlots.filter((s) => s.offset === 0);
+        const futureAvail = availableSlots.filter((s) => s.offset > 0);
+
         let placedToday = 0;
-        let idx = 0;
-        const overflowToFuture = [];
-        let stuckDeadlineCount = 0;
-        for (const task of keepToday) {
-          // Respect already-scheduled active task sitting outside today's candidate pool
-          if (task.pl === d && parseHourOf(task.tstart) >= 0) {
+        let movedForward = 0;
+        let unfittedCount = 0;
+        const movedDates = [];
+
+        for (const task of keepFirst) {
+          if (task.pl && parseHourOf(task.tstart) >= 0) {
             delete task.autoDeferredFrom;
             continue;
           }
-          if (idx < todaySlots.length) {
-            const h = todaySlots[idx++];
-            task.pl = d;
-            task.tstart = `${pad(h)}:00`;
-            task.tend = `${pad(Math.min(24, h + 1))}:00`;
+          if (todayAvail.length > 0) {
+            const slot = todayAvail.shift();
+            task.pl = slot.day;
+            task.tstart = `${pad(slot.h)}:00`;
+            task.tend = `${pad(Math.min(24, slot.h + 1))}:00`;
             delete task.autoDeferredFrom;
             placedToday++;
-          } else if (isDueOnOrBefore(task, d)) {
-            // Keep overdue / due-today tasks anchored on today rather than pushing past deadline
-            task.pl = d;
-            delete task.autoDeferredFrom;
-            stuckDeadlineCount++;
+          } else if (futureAvail.length > 0) {
+            const slot = futureAvail.shift();
+            task.pl = slot.day;
+            task.tstart = `${pad(slot.h)}:00`;
+            task.tend = `${pad(Math.min(24, slot.h + 1))}:00`;
+            task.autoDeferredFrom = d;
+            movedForward++;
+            movedDates.push(slot.day);
           } else {
-            overflowToFuture.push(task);
+            if (!task.pl) task.pl = d;
+            unfittedCount++;
           }
         }
 
-        // Roll deferred heavy tasks & overflow tasks onto tomorrow and subsequent days
-        const toMoveForward = [...deferList, ...overflowToFuture];
-        const futureSlotCache = new Map();
-        const getFutureFreeSlots = (dayStr) => {
-          if (futureSlotCache.has(dayStr)) return futureSlotCache.get(dayStr);
-          const dP = ensurePlanDay(dayStr);
-          const wHrs = HRS.filter((h) => !!dP.work[h]);
-          const baseHrs = wHrs.length
-            ? wHrs
-            : HRS.filter((h) => h >= 9 && h <= 17 && !slotLabelFor(dayStr, h));
-          const occupied = new Set();
-          (S.tasks || []).forEach((other) => {
-            if (movingIds.has(other.id) && other.autoDeferredFrom === d) return;
-            if (movingIds.has(other.id) && other.pl === d) return;
-            if (other.pl !== dayStr) return;
-            const sm = parseMinsOf(other.tstart);
-            if (sm < 0) return;
-            const emRaw = parseMinsOf(other.tend);
-            const em = emRaw > sm ? emRaw : Math.min(1440, sm + 60);
-            baseHrs.forEach((h) => {
-              if (sm < (h + 1) * 60 && em > h * 60) occupied.add(h);
-            });
-          });
-          const free = baseHrs.filter((h) => !occupied.has(h));
-          futureSlotCache.set(dayStr, free);
-          return free;
-        };
-
-        let movedForward = 0;
-        const movedDates = [];
-        for (const task of toMoveForward) {
-          let assigned = false;
-          for (let offset = 1; offset <= 14; offset++) {
-            const fDay = dayoff(d, offset);
-            if (task.dl && fDay > task.dl) break;
-            const slots = getFutureFreeSlots(fDay);
-            if (slots.length > 0) {
-              const h = slots.shift();
-              task.pl = fDay;
-              task.tstart = `${pad(h)}:00`;
-              task.tend = `${pad(Math.min(24, h + 1))}:00`;
-              task.autoDeferredFrom = d;
-              movedForward++;
-              movedDates.push(fDay);
-              assigned = true;
-              break;
-            }
-          }
-          if (!assigned) {
-            const fallbackDay =
-              task.dl && task.dl > d ? task.dl : dayoff(d, 1);
-            task.pl = fallbackDay;
-            delete task.tstart;
-            delete task.tend;
+        for (const task of deferHeavy) {
+          if (task.pl && parseHourOf(task.tstart) >= 0 && task.pl !== d) continue;
+          if (futureAvail.length > 0) {
+            const slot = futureAvail.shift();
+            task.pl = slot.day;
+            task.tstart = `${pad(slot.h)}:00`;
+            task.tend = `${pad(Math.min(24, slot.h + 1))}:00`;
             task.autoDeferredFrom = d;
             movedForward++;
-            movedDates.push(fallbackDay);
+            movedDates.push(slot.day);
+          } else {
+            if (!task.pl) task.pl = dayoff(d, 1);
+            task.autoDeferredFrom = d;
+            unfittedCount++;
           }
         }
 
         const uniqueMovedDates = [...new Set(movedDates)].sort();
-        const startHint = isToday && todaySlots.length ? ` (from ${pad(todaySlots[0])}:00)` : "";
         const tomorrowStr = dayoff(d, 1);
         const parts = [];
         if (placedToday) {
-          parts.push(
-            `Scheduled ${placedToday} task${placedToday === 1 ? "" : "s"} today${startHint}`,
-          );
-        } else if (!todaySlots.length && (keepToday.length || !toMoveForward.length)) {
-          parts.push(
-            isToday
-              ? usingWorkBlocks
-                ? "Today's Work Sessions have passed"
-                : "No future hours left today"
-              : "No open slots on this day",
-          );
+          parts.push(`Fit ${placedToday} task${placedToday === 1 ? "" : "s"} into today's work sessions`);
         }
         if (movedForward) {
           const where =
@@ -2706,24 +2692,31 @@
                 ? `tomorrow (${tomorrowStr})`
                 : uniqueMovedDates[0]
               : `${uniqueMovedDates[0]}–${uniqueMovedDates[uniqueMovedDates.length - 1]}`;
-          parts.push(
-            `moved ${movedForward} task${movedForward === 1 ? "" : "s"} to ${where}`,
-          );
+          parts.push(`moved ${movedForward} task${movedForward === 1 ? "" : "s"} to work sessions on ${where}`);
         }
-        if (stuckDeadlineCount) {
-          parts.push(
-            `${stuckDeadlineCount} deadline task${stuckDeadlineCount === 1 ? "" : "s"} kept on today`,
-          );
+        if (unfittedCount) {
+          parts.push(`${unfittedCount} task${unfittedCount === 1 ? "" : "s"} didn't fit`);
         }
         lastEnergyMoveMsg = parts.length
           ? `${parts.join(" · ")} (${en}% ${prof.label}).`
-          : `No active tasks waiting to schedule for ${en}% ${prof.label}.`;
-        if (showAlert) alert(lastEnergyMoveMsg);
+          : `No tasks needed scheduling for ${en}% ${prof.label}.`;
+
+        if (showAlert) {
+          if (unfittedCount > 0) {
+            showNoticePop(
+              "Not enough work sessions",
+              `Not enough work sessions found to fit all your tasks (${unfittedCount} task${unfittedCount === 1 ? "" : "s"} left over). Please adjust your schedule or add more 💼 Work hours.`,
+            );
+          } else {
+            showNoticePop("Tasks fitted", lastEnergyMoveMsg);
+          }
+        }
         return {
           placed: placedToday,
           movedForward,
-          usingWorkBlocks,
-          totalSlots: todaySlots.length,
+          unfittedCount,
+          usingWorkBlocks: true,
+          totalSlots: availableSlots.length,
         };
       };
       const parentTaskOf = (task) => {
@@ -2885,8 +2878,73 @@
         if (calTab === "period") return tabs + vPeriod();
         if (calTab === "vision") return tabs + vVisionBoard();
         if (calTab === "manifest") return tabs + vManifestation();
+        const subTabs = `<div class="g-seg cal-sub-tabs"><button type="button" class="${calScheduleSub === "daily" ? "on" : ""}" onclick="A.calSub('daily')">🗓 Daily Planner</button><button type="button" class="${calScheduleSub === "year" ? "on" : ""}" onclick="A.calSub('year')">📆 Whole Year</button></div>`;
+        if (calScheduleSub === "year") {
+          const yr = calYearView || new Date().getFullYear();
+          const todayStr = td();
+          let totalYearApts = 0;
+          const allYearEvents = [];
+          const monthsHtml = Array.from({ length: 12 }, (_, mi) => {
+            const mName = new Date(yr, mi, 1).toLocaleString("en", { month: "long" });
+            const firstDow = new Date(yr, mi, 1).getDay();
+            const daysInM = new Date(yr, mi + 1, 0).getDate();
+            let cells = "<i></i>".repeat(firstDow);
+            const monthEvents = [];
+            for (let d = 1; d <= daysInM; d++) {
+              const dk = `${yr}-${pad(mi + 1)}-${pad(d)}`;
+              const evs = aptsOnDate(dk);
+              const tCnt = (S.tasks || []).filter((t) => t.pl === dk && !t.done).length;
+              if (evs.length) {
+                totalYearApts += evs.length;
+                evs.forEach((ev) => {
+                  const rec = { dk, dayNum: d, ...ev };
+                  monthEvents.push(rec);
+                  allYearEvents.push(rec);
+                });
+              }
+              const tip = evs.length
+                ? evs.map((e) => `${e.time ? e.time + " " : ""}${e.t}`).join(", ")
+                : tCnt
+                  ? `${tCnt} planned task${tCnt === 1 ? "" : "s"}`
+                  : dk;
+              cells += `<b class="${dk === cd ? "on" : ""}${dk === todayStr ? " today" : ""}${evs.length ? " has-apt" : ""}${!evs.length && tCnt ? " has-task" : ""}" title="${esc(tip)}" onclick="A.calYearJump('${dk}')">${d}${evs.length ? `<u class="yr-dot">${evs.length > 1 ? evs.length : "●"}</u>` : tCnt ? `<u class="yr-tdot">·</u>` : ""}</b>`;
+            }
+            const evList = monthEvents
+              .slice(0, 4)
+              .map(
+                (e) =>
+                  `<button type="button" class="yr-apt-pill${e.d ? " is-done" : ""}" onclick="A.calYearJump('${e.dk}')"><b>${pad(e.dayNum)}</b> ${e.time ? `<span>${esc(e.time)}</span> ` : ""}${esc(e.t)}</button>`,
+              )
+              .join("");
+            const moreCnt = monthEvents.length > 4 ? `<small class="yr-more">+${monthEvents.length - 4} more</small>` : "";
+            return `<div class="yr-month-card">
+              <div class="yr-month-head"><b>${esc(mName)}</b>${monthEvents.length ? `<span>📌 ${monthEvents.length}</span>` : ""}</div>
+              <div class="yr-dow">${"SMTWTFS".split("").map((c) => `<small>${c}</small>`).join("")}</div>
+              <div class="yr-days">${cells}</div>
+              ${evList ? `<div class="yr-ev-list">${evList}${moreCnt}</div>` : ""}
+            </div>`;
+          }).join("");
+          allYearEvents.sort((a, b) => a.dk.localeCompare(b.dk) || (a.time || "99:99").localeCompare(b.time || "99:99"));
+          const upcoming = allYearEvents.filter((e) => e.dk >= todayStr).slice(0, 8);
+          return (
+            `${tabs}${subTabs}` +
+            `<div class="pl yr-wrap">` +
+            `<div class="yr-bar"><div class="row" style="margin:0;gap:6px"><button type="button" class="s" onclick="A.calYearNav(-1)">◀</button><b>${yr} Year Overview</b><button type="button" class="s" onclick="A.calYearNav(1)">▶</button></div><div class="dp-qbtns"><small class="yr-cnt">📌 ${totalYearApts} apt${totalYearApts === 1 ? "" : "s"}</small><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm(true)">📌 ＋ Appointment</button></div></div>` +
+            aptFormHtml +
+            (upcoming.length
+              ? `<div class="yr-upcoming"><b>Upcoming Appointments (${yr})</b><div class="yr-up-list">${upcoming
+                  .map(
+                    (e) =>
+                      `<button type="button" class="yr-up-item${e.d ? " is-done" : ""}" onclick="A.calYearJump('${e.dk}')"><span class="yr-up-date">${e.dk.slice(5)}</span><span class="yr-up-time">${esc(e.time || "All day")}</span><span class="yr-up-title">${esc(e.t)}</span></button>`,
+                  )
+                  .join("")}</div></div>`
+              : "") +
+            `<div class="yr-grid">${monthsHtml}</div>` +
+            `</div>`
+          );
+        }
         return (
-          `${tabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
+          `${tabs}${subTabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
             .split("")
             .map((x) => `<small>${x}</small>`)
             .join("")}</div><div class=grid>${g}</div>
@@ -2897,9 +2955,10 @@
                 `<i class="${new Date(cd + "T12:00:00").getDay() == i ? "on" : ""}">${x}</i>`,
             )
             .join("")}</span></div>` +
-          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work · <b>${tk.length}</b> task${tk.length === 1 ? "" : "s"}${dayApts.length ? ` · <b>${dayApts.length}</b> apt` : ""}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm()">📌 ＋ Appointment</button></div></div>` +
+          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work · <b>${tk.length}</b> task${tk.length === 1 ? "" : "s"}${dayApts.length ? ` · <b>${dayApts.length}</b> apt` : ""}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm()">📌 ＋ Appointment</button></div></div>` +
           aptFormHtml +
           renderSlotActionBar(cd) +
+          `<div class="slot-legend"><span><i class="lg-work"></i>Work (empty)</span><span><i class="lg-work-filled"></i>Work (filled)</span><span><i class="lg-assigned"></i>Assigned</span></div>` +
           `<div class="pln pln-stacked"><div><h5>Today's schedule <small style="font-weight:500">(tap hours to select 1 or more)</small></h5><table class=sch>${HRS.map((h) => {
             const repObj = repFor(h);
             const rp = repObj?.rep || "none";
@@ -2909,8 +2968,9 @@
             const isSel = slotSelDate === cd && slotSelHours.has(h);
             const { active: hrTasks, done: hrDone } = tasksAtHour(cd, h);
             const hrApts = aptsAtHour(cd, h);
-            const hasAssigned =
+            const hasTaskOrApt =
               hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
+            const hasAssigned = hasTaskOrApt || !!(lbl && lbl.trim());
             const taskTags = [
               ...hrApts.map(
                 (a) =>
@@ -2924,11 +2984,24 @@
             ].join("");
             const rowCls = [
               isSel ? "dp-row-sel" : "",
-              isW ? "dp-row-work" : hasAssigned ? "dp-row-assigned" : "",
+              isW
+                ? hasTaskOrApt
+                  ? "dp-row-work-filled"
+                  : "dp-row-work"
+                : hasAssigned
+                  ? "dp-row-assigned"
+                  : "",
             ]
               .filter(Boolean)
               .join(" ");
-            return `<tr class="${rowCls}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>💼</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
+            const btnStateCls = isW
+              ? hasTaskOrApt
+                ? " is-work-filled"
+                : " is-work"
+              : hasAssigned
+                ? " is-assigned"
+                : "";
+            return `<tr class="${rowCls}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${btnStateCls}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>${hasTaskOrApt ? "🔴" : "💼"}</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
           }).join("")}</table>${
             tkUnscheduled.length
               ? `<div class="cal-unsched-strip"><small><b>Planned today (no hour yet):</b></small><div class="dp-cell-tasks">${tkUnscheduled.map((t) => `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}</button>`).join("")}</div></div>`
@@ -2936,7 +3009,7 @@
           }</div>
 <div class="pl-below">
   <div class="pl-below-card"><h5>Top priorities <small style="font-weight:500">(from your tasks)</small></h5>${[0, 1, 2, 3].map((i) => priRow(i, P.pri)).join("")}</div>
-  <div class="pl-below-card"><h5>Today's goal</h5><textarea rows=3 oninput="A.pset('g',this.value)" placeholder="Main focus for ${cd}…">${esc(P.g)}</textarea></div>
+  <div class="pl-below-card"><h5>Today's goal</h5><textarea rows=3 oninput="A.pset('g',this.value)" placeholder="Main focus for ${cd}…">${esc(P.g || (S.jr?.[cd]?.am?.goal || ""))}</textarea></div>
   <div class="pl-below-card"><div class="row" style="margin:0 0 4px"><h5 style="margin:0">Appointments (${dayApts.length})</h5><button type="button" class="g-btn sm" onclick="A.aptToggleForm(true)">＋ Add</button></div>${aptListHtml}</div>
   <div class="pl-below-card"><h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)" placeholder="Daily notes…">${esc(P.n)}</textarea></div>
 </div></div>
@@ -2999,6 +3072,8 @@
       let manifestFilter = "all",
         manifestCatFilter = "all",
         manifestFormOpen = false,
+        manifestCatMgrOpen = false,
+        manifestCatEditId = null,
         visionFocusLabel = "";
       const expandedManifest = new Set();
       const VISION_CAT_ALIAS = {
@@ -3023,9 +3098,44 @@
         const period = visionBoardMode === "monthly" ? visionMonth : visionYear;
         return ensureVisionPics(visionBoardMode, period);
       };
+      const ensureManifestCats = () => {
+        if (!Array.isArray(S.manifestCats)) {
+          const seen = new Set();
+          const seeded = [];
+          const push = (k, e, c) => {
+            const name = String(k || "").trim();
+            if (!name || seen.has(name.toLowerCase())) return;
+            seen.add(name.toLowerCase());
+            const def =
+              VISION_CAT_STYLE.find((p) => p.k.toLowerCase() === name.toLowerCase()) ||
+              VISION_CAT_STYLE[seeded.length % VISION_CAT_STYLE.length];
+            seeded.push({
+              id: id(),
+              k: name,
+              e: e || def.e,
+              c: c || def.c,
+            });
+          };
+          VISION_CAT_STYLE.forEach((p) => push(p.k, p.e, p.c));
+          visionActiveSlots().forEach((slot) => push(slot.label));
+          ensureManifestations().forEach((m) => push(VISION_CAT_ALIAS[m.cat] || m.cat));
+          S.manifestCats = seeded;
+        }
+        return S.manifestCats;
+      };
       const normManifestCat = (raw) => {
         const s = String(raw || "").trim();
-        if (!s) return visionActiveSlots()[0]?.label || VISION_LABELS[0];
+        const custom = Array.isArray(S.manifestCats) ? S.manifestCats : null;
+        if (!s) return custom?.[0]?.k || visionActiveSlots()[0]?.label || VISION_LABELS[0];
+        if (custom) {
+          const hit = custom.find((p) => p.k.toLowerCase() === s.toLowerCase());
+          if (hit) return hit.k;
+          const alias = VISION_CAT_ALIAS[s];
+          if (alias) {
+            const ah = custom.find((p) => p.k.toLowerCase() === alias.toLowerCase());
+            if (ah) return ah.k;
+          }
+        }
         const slots = visionActiveSlots();
         const exact = slots.find((p) => p.label.toLowerCase() === s.toLowerCase());
         if (exact) return exact.label;
@@ -3039,6 +3149,10 @@
       };
       const visionCatStyle = (cat) => {
         const norm = normManifestCat(cat);
+        const custom = Array.isArray(S.manifestCats)
+          ? S.manifestCats.find((p) => p.k.toLowerCase() === norm.toLowerCase())
+          : null;
+        if (custom) return { id: custom.id, k: custom.k, e: custom.e || "✨", c: custom.c || "#8f6fe0" };
         const byName = VISION_CAT_STYLE.find((p) => p.k.toLowerCase() === norm.toLowerCase());
         if (byName) return { k: norm, e: byName.e, c: byName.c };
         const idx = visionActiveSlots().findIndex((p) => p.label.toLowerCase() === norm.toLowerCase());
@@ -3046,25 +3160,11 @@
         return { k: norm, e: fallback.e, c: fallback.c };
       };
       const visionCategories = () => {
-        const seen = new Set();
-        const out = [];
-        visionActiveSlots().forEach((slot) => {
-          const label = String(slot.label || "").trim();
-          const key = label.toLowerCase();
-          if (label && !seen.has(key)) {
-            seen.add(key);
-            out.push({ ...visionCatStyle(label), slot });
-          }
+        const slots = visionActiveSlots();
+        return ensureManifestCats().map((cat) => {
+          const slot = slots.find((p) => p.label.toLowerCase() === cat.k.toLowerCase()) || null;
+          return { id: cat.id, k: cat.k, e: cat.e || "✨", c: cat.c || "#8f6fe0", slot };
         });
-        ensureManifestations().forEach((m) => {
-          const label = normManifestCat(m.cat);
-          const key = label.toLowerCase();
-          if (label && !seen.has(key)) {
-            seen.add(key);
-            out.push({ ...visionCatStyle(label), slot: null });
-          }
-        });
-        return out;
       };
       const findVisionSlotForCat = (cat) => {
         const norm = normManifestCat(cat).toLowerCase();
@@ -3093,6 +3193,86 @@
           A.open("cal");
         },
       };
+      window.WL_PLAN = {
+        get: (d) => {
+          const dk = d || td();
+          return (S.plan && S.plan[dk]) || {};
+        },
+        priHtml: (d, i) => {
+          const dk = d || td();
+          const P = (S.plan && S.plan[dk]) || {};
+          const x = (P.pri || [])[i] || {};
+          const sortedTasks = (S.tasks || [])
+            .slice()
+            .sort((A1, B1) => sc(B1) - sc(A1));
+          const matchedLive = x.taskId
+            ? sortedTasks.find((t) => t.id === x.taskId)
+            : null;
+          const legacyVal = !matchedLive && x.t ? `__legacy__:${x.t}` : "";
+          const opts =
+            `<option value="">— Pick a task —</option>` +
+            (legacyVal
+              ? `<option value="${esc(legacyVal)}" selected>${esc(x.t)} (custom)</option>`
+              : "") +
+            sortedTasks
+              .map((t) => {
+                const lbl = taskDisplayTitle(t);
+                const sel =
+                  matchedLive && matchedLive.id === t.id ? " selected" : "";
+                return `<option value="${esc(t.id)}"${sel}>${QT[qd(t)]} ${t.parentId ? "↳ " : ""}${esc(lbl)}</option>`;
+              })
+              .join("");
+          return `<div class="row cal-pri-row" style="gap:6px"><input type="checkbox" style="width:auto" ${x.d ? "checked" : ""} onchange="WL_PLAN.priDone('${dk}',${i},this.checked)" aria-label="done"><select class="cal-pri-sel" onchange="WL_PLAN.priPick('${dk}',${i},this.value)" aria-label="Top priority ${i + 1}">${opts}</select>${matchedLive ? `<button type="button" class="s" title="Open task" onclick="A.tchip('${matchedLive.id}')">↗</button>` : ""}</div>`;
+        },
+        priDone: (d, i, checked) => {
+          const dk = d || td();
+          const P = (S.plan[dk] = S.plan[dk] || {});
+          P.pri = P.pri || [{}, {}, {}, {}];
+          P.pri[i] = P.pri[i] || {};
+          P.pri[i].d = !!checked;
+          save();
+          R();
+        },
+        priPick: (d, i, val) => {
+          const dk = d || td();
+          const P = (S.plan[dk] = S.plan[dk] || {});
+          P.pri = P.pri || [{}, {}, {}, {}];
+          if (!val) {
+            P.pri[i] = { t: "", taskId: "", d: false };
+          } else if (val.startsWith("__legacy__:")) {
+            P.pri[i] = { t: val.slice(11), taskId: "", d: !!P.pri[i]?.d };
+          } else {
+            const task = (S.tasks || []).find((t) => t.id === val);
+            if (!task) return;
+            P.pri[i] = {
+              t: taskDisplayTitle(task),
+              taskId: task.id,
+              d: !!P.pri[i]?.d,
+            };
+          }
+          save();
+          R();
+        },
+        goalGet: (d) => {
+          const dk = d || td();
+          const pg = (S.plan && S.plan[dk] && S.plan[dk].g) || "";
+          const jg = (S.jr && S.jr[dk] && S.jr[dk].am && S.jr[dk].am.goal) || "";
+          return pg || jg || "";
+        },
+        goalSet: (d, val) => {
+          const dk = d || td();
+          (S.plan[dk] = S.plan[dk] || {}).g = val;
+          const j = (S.jr[dk] = S.jr[dk] || {});
+          (j.am = j.am || {}).goal = val;
+          save();
+        },
+        openCal: (d) => {
+          if (d) cd = d;
+          calTab = "plan";
+          calSubTab = "daily";
+          A.open("cal");
+        },
+      };
       // ---------- habits
       let hx = null,
         habitTab = "habits",
@@ -3102,6 +3282,8 @@
         habitGraphFocus = "",
         habitChartType = "bar",
         habitTableOpen = false,
+        foodGraphRange = "w",
+        foodGraphAnchor = td(),
         jrnTrackRange = "w",
         jrnTrackAnchor = td(),
         dc = null,
@@ -3585,18 +3767,89 @@
               })
               .join("");
 
+          const perHabitCards = scoped.length
+            ? `<div class="hb-wm-grid">${scoped
+                .map((h) => {
+                  const c = hc(all.indexOf(h), h);
+                  const onToday = !!S.hl[today + h.id];
+                  const auto = isAuto(h);
+                  const locked = auto && autoLock(today);
+                  const st = streak(h.id);
+                  const totalDone = P.buckets.reduce(
+                    (acc, b) => acc + b.dates.filter((d) => d <= today && S.hl[d + h.id]).length,
+                    0,
+                  );
+                  const denomDays = Math.max(
+                    1,
+                    P.buckets.reduce(
+                      (acc, b) => acc + b.dates.filter((d) => d <= today).length,
+                      0,
+                    ),
+                  );
+                  const pct = Math.round((totalDone / denomDays) * 100);
+                  const barsHtml = P.buckets
+                    .map((b, bi) => {
+                      const past = b.dates.filter((d) => d <= today);
+                      const isFut = past.length === 0;
+                      const doneN = past.filter((d) => S.hl[d + h.id]).length;
+                      const bpct = isFut ? 0 : Math.round((doneN / past.length) * 100);
+                      const isCur = b.dates.includes(today);
+                      const showLbl = P.range !== "m" || bi === 0 || bi === P.buckets.length - 1 || (bi + 1) % 7 === 0;
+                      const lbl = P.range === "y" ? b.short.slice(0, 1) : b.short;
+                      const hCss = isFut ? 0 : Math.max(bpct ? 14 : 6, bpct);
+                      const tip = isFut ? `${b.label}: upcoming` : `${h.n} · ${b.label}: ${doneN}/${past.length} (${bpct}%)`;
+                      const canToggle = P.range !== "y" && !isFut && !(auto && autoLock(b.key));
+                      return canToggle
+                        ? `<button type="button" class="hb-wm-col${isCur ? " is-cur" : ""}" title="${esc(tip)}" onclick="A.tick('${b.key}','${h.id}')"><span class="hb-wm-track"><i style="height:${hCss}%;background:${doneN ? c : "rgba(168,144,232,0.18)"}"></i></span>${showLbl ? `<em>${esc(lbl)}</em>` : `<em></em>`}</button>`
+                        : `<div class="hb-wm-col${isCur ? " is-cur" : ""}${isFut ? " is-fut" : ""}" title="${esc(tip)}"><span class="hb-wm-track"><i style="height:${hCss}%;background:${isFut ? "transparent" : doneN ? c : "rgba(168,144,232,0.18)"}"></i></span>${showLbl ? `<em>${esc(lbl)}</em>` : `<em></em>`}</div>`;
+                    })
+                    .join("");
+                  const chkBtn = locked
+                    ? `<span class="hb-chk-dot is-auto" style="${onToday ? `background:${c};border-color:${c};color:#fff` : `border-color:${c}`}" title="Auto from ${esc(habitSyncSrc(h.id))}">${onToday ? "✓" : "⚡"}</span>`
+                    : `<button type="button" class="hb-chk-dot${onToday ? " on" : ""}" style="${onToday ? `background:${c};border-color:${c};color:#fff` : `border-color:${c}`}" onclick="A.tick('${today}','${h.id}')" aria-pressed="${onToday}" aria-label="Toggle ${esc(h.n)} today">${onToday ? "✓" : ""}</button>`;
+                  return `<div class="hb-wm-card" style="--hc:${c}">
+                    <div class="hb-wm-head">
+                      ${chkBtn}
+                      <div class="hb-wm-title">
+                        <b>${esc(h.n)}</b>
+                        <small>${auto ? `⚡ ${esc(habitSyncSrc(h.id))}` : `🔥 ${st}d streak`} · ${totalDone}/${denomDays} (${pct}%)</small>
+                      </div>
+                      <button type="button" class="hb-wm-pct" style="color:${c}" onclick="A.hgfocus('${h.id}')" title="Focus in overview chart">${pct}%</button>
+                    </div>
+                    <div class="hb-wm-progress"><i style="width:${pct}%;background:${c}"></i></div>
+                    <div class="hb-wm-bars${P.range === "m" ? " is-month" : ""}">${barsHtml}</div>
+                  </div>`;
+                })
+                .join("")}</div>`
+            : `<div class="g-empty"><b>✍️</b>No habits match this filter yet.</div>`;
+
           return (
             `<div class="q-top hb-top-compact" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">✍️ Habits</b><small>${todayDone}/${all.length} today (${todayPct}%)</small></div><div class="g-bar lt" style="margin-top:4px"><i style="width:${todayPct}%"></i></div></div>` +
-            vHabitAnalytics() +
-            `<div class="hb-side-grid">` +
-              `<details class="g-more hb-drop"><summary>✓ Today &amp; Add (${todayDone}/${all.length})</summary><div class="hb-drop-body">${todayChecks}<div class="row hb-add-row" style="margin:6px 0 0!important"><input id=hn placeholder="New habit…" onkeydown="if(event.key==='Enter')A.hadd()"><button class="g-btn pri sm" onclick="A.hadd()">＋ Add</button></div></div></details>` +
-              `<details class="g-more hb-drop" ${hx || habitTableOpen ? "open" : ""}><summary>🏷 Topics &amp; Manage (${all.length})</summary><div class="hb-drop-body">` +
-                `<div class="hb-sub-lbl">Tap a topic to filter graph</div>${topicsGrid}` +
-                (scoped.length ? `<div class="hb-table-toggle"><button type="button" class="hb-tbl-btn${habitTableOpen ? " on" : ""}" onclick="A.hgtable()">${habitTableOpen ? "▴ Hide check table" : "▾ Show check table"}</button></div>${habitTableOpen ? tableHtml : ""}` : "") +
-                `<div class="hb-sub-lbl" style="margin-top:8px">Manage habits</div><div class="hb-mgr-list is-2col">${manageRows || "<small>No habits yet.</small>"}</div>` +
-                (au.length ? `<div class="hb-sub-lbl" style="margin-top:8px">Auto-tracked (${au.length})</div><div class="hb-auto-grid">${autoBadges}</div>` : "") +
-              `</div></details>` +
-            `</div>` +
+            `<div class="hb-ana-bar hb-wm-toolbar">
+              <div class="hb-seg-mini">
+                <button type="button" class="${habitGraphRange === "w" ? "on" : ""}" onclick="A.hgrange('w')">Weekly</button>
+                <button type="button" class="${habitGraphRange === "m" ? "on" : ""}" onclick="A.hgrange('m')">Monthly</button>
+                <button type="button" class="${habitGraphRange === "y" ? "on" : ""}" onclick="A.hgrange('y')">Yearly</button>
+              </div>
+              <div class="hb-nav">
+                <button type="button" class="hb-nav-btn" onclick="A.hgnav(-1)" aria-label="Previous period">◀</button>
+                <b>${esc(P.title)}</b>
+                <button type="button" class="hb-nav-btn" onclick="A.hgnav(1)" aria-label="Next period">▶</button>
+              </div>
+              <div class="hb-scope">
+                <button type="button" class="${habitGraphScope === "all" ? "on" : ""}" onclick="A.hgscope('all')">All</button>
+                <button type="button" class="${habitGraphScope === "manual" ? "on" : ""}" onclick="A.hgscope('manual')">Man</button>
+                <button type="button" class="${habitGraphScope === "auto" ? "on" : ""}" onclick="A.hgscope('auto')">Auto</button>
+              </div>
+            </div>` +
+            perHabitCards +
+            `<details class="g-more hb-drop" style="margin-top:8px"><summary>📊 Overall Chart &amp; Add / Manage (${all.length})</summary><div class="hb-drop-body">` +
+              vHabitAnalytics() +
+              `<div class="row hb-add-row" style="margin:8px 0!important"><input id=hn placeholder="New habit…" onkeydown="if(event.key==='Enter')A.hadd()"><button class="g-btn pri sm" onclick="A.hadd()">＋ Add</button></div>` +
+              (scoped.length ? `<div class="hb-table-toggle"><button type="button" class="hb-tbl-btn${habitTableOpen ? " on" : ""}" onclick="A.hgtable()">${habitTableOpen ? "▴ Hide check table" : "▾ Show check table"}</button></div>${habitTableOpen ? tableHtml : ""}` : "") +
+              `<div class="hb-sub-lbl" style="margin-top:8px">Manage habits</div><div class="hb-mgr-list is-2col">${manageRows || "<small>No habits yet.</small>"}</div>` +
+              (au.length ? `<div class="hb-sub-lbl" style="margin-top:8px">Auto-tracked (${au.length})</div><div class="hb-auto-grid">${autoBadges}</div>` : "") +
+            `</div></details>` +
             `<details class="g-more hb-note-fold"><summary>📝 Today's note${S.notes[today] ? " · saved" : ""}</summary><textarea id=nt rows=2 onchange="A.note()" style="margin-top:6px">${esc(S.notes[today])}</textarea></details>`
           );
         };
@@ -3650,22 +3903,14 @@
           doneList = list.filter((m) => m.status === "manifested"),
           practicedToday = activeList.filter((m) => mnMark(m, today)).length,
           hdIdsToLoad = cats.map((c) => c.slot?.hdId).filter(Boolean),
-          filtered = list.filter((m) => {
-            const stOk =
-              manifestFilter === "active"
-                ? m.status !== "manifested"
-                : manifestFilter === "manifested"
-                  ? m.status === "manifested"
-                  : true;
-            const catOk =
-              manifestCatFilter === "all" ||
-              normManifestCat(m.cat).toLowerCase() === manifestCatFilter.toLowerCase();
-            return stOk && catOk;
-          });
+          filtered = (manifestFilter === "manifested" ? doneList : activeList).filter((m) =>
+            manifestCatFilter === "all" ||
+            normManifestCat(m.cat).toLowerCase() === manifestCatFilter.toLowerCase(),
+          );
         if (hdIdsToLoad.length) hydrateVisionHdIds(hdIdsToLoad);
         const catFilterChips =
-          `<div class="mn-cat-filter" role="tablist" aria-label="Filter by Vision Board category">` +
-          `<button type="button" class="${manifestCatFilter === "all" ? "on" : ""}" onclick="A.mncat('all')">All categories</button>` +
+          `<div class="mn-cat-bar"><div class="mn-cat-filter" role="tablist" aria-label="Filter by category">` +
+          `<button type="button" class="${manifestCatFilter === "all" ? "on" : ""}" onclick="A.mncat('all')">All</button>` +
           cats
             .map((c) => {
               const cnt = list.filter(
@@ -3675,116 +3920,149 @@
               return `<button type="button" class="${isSel ? "on" : ""}" onclick="A.mncat(${JSON.stringify(c.k).replace(/"/g, "&quot;")})">${c.e} ${esc(c.k)}${cnt ? ` (${cnt})` : ""}</button>`;
             })
             .join("") +
-          `</div>`;
+          `</div><button type="button" class="g-btn sm mn-cat-mgr-btn${manifestCatMgrOpen ? " pri" : ""}" onclick="A.mncatMgr()">${manifestCatMgrOpen ? "Done" : "⚙ Categories"}</button></div>`;
+        const catMgrHtml = manifestCatMgrOpen
+          ? `<div class="mn-cat-mgr">
+              <div class="mn-cat-add-row">
+                <input id="mnc_e" class="mn-cat-emo" value="✨" maxlength="4" aria-label="Emoji" title="Emoji">
+                <input id="mnc_n" placeholder="New category name…" onkeydown="if(event.key==='Enter')A.mncatAdd()">
+                <input id="mnc_c" type="color" class="mn-cat-col" value="#8f6fe0" aria-label="Category color" title="Color">
+                <button type="button" class="g-btn sm pri" onclick="A.mncatAdd()">＋ Add</button>
+              </div>
+              <div class="mn-cat-mgr-grid">${cats
+                .map((c) => {
+                  const cnt = list.filter(
+                    (m) => normManifestCat(m.cat).toLowerCase() === c.k.toLowerCase(),
+                  ).length;
+                  const isEd = manifestCatEditId === c.id;
+                  if (isEd) {
+                    return `<div class="mn-cat-mgr-item is-edit">
+                      <input id="mce_e_${c.id}" class="mn-cat-emo" value="${esc(c.e)}" maxlength="4" aria-label="Emoji">
+                      <input id="mce_n_${c.id}" value="${esc(c.k)}" onkeydown="if(event.key==='Enter')A.mncatSave('${c.id}')" aria-label="Category name">
+                      <input id="mce_c_${c.id}" type="color" class="mn-cat-col" value="${esc(c.c)}" aria-label="Color">
+                      <button type="button" class="g-btn sm pri" onclick="A.mncatSave('${c.id}')">Save</button>
+                      <button type="button" class="s" onclick="A.mncatEdit(null)" aria-label="Cancel">✕</button>
+                    </div>`;
+                  }
+                  return `<div class="mn-cat-mgr-item" style="--qc:${esc(c.c)}">
+                    <span class="mn-cat-swatch" style="background:${esc(c.c)}"></span>
+                    <span class="mn-cat-mgr-lbl">${esc(c.e)} <b>${esc(c.k)}</b>${cnt ? ` <small>(${cnt})</small>` : ""}</span>
+                    <button type="button" class="s" onclick="A.mncatEdit('${c.id}')" title="Edit category" aria-label="Edit ${esc(c.k)}">✎</button>
+                    <button type="button" class="s" onclick="A.mncatDel('${c.id}')" title="Delete category" aria-label="Delete ${esc(c.k)}">${dc === "mncat:" + c.id ? "?" : "✕"}</button>
+                  </div>`;
+                })
+                .join("")}</div>
+            </div>`
+          : "";
         const defaultNewCat =
           manifestCatFilter !== "all" ? manifestCatFilter : cats[0]?.k || VISION_LABELS[0];
+        const subTabs = `<div class="g-seg mn-spec-tabs">
+          <button type="button" class="${!manifestFormOpen && manifestFilter !== "manifested" ? "on" : ""}" onclick="A.mnfilter('active')">✨ Overview (${activeList.length})</button>
+          <button type="button" class="${manifestFormOpen ? "on" : ""}" onclick="A.mnform(true)">＋ Add (SPEC)</button>
+          <button type="button" class="${!manifestFormOpen && manifestFilter === "manifested" ? "on" : ""}" onclick="A.mnfilter('manifested')">🌸 Manifested (${doneList.length})</button>
+        </div>`;
+
+        const specForm = `<div class="q-form mn-spec-form">
+          <div class="q-form-title">🌟 SPEC Method Template</div>
+          <div class="mn-spec-banner">
+            <span><b>S</b>elect it</span>
+            <span><b>P</b>roject it</span>
+            <span><b>E</b>xpect it</span>
+            <span><b>C</b>ollect it</span>
+          </div>
+          <div class="mn-presets">
+            <button type="button" onclick="A.mnpreset('calm')">💧 Health</button>
+            <button type="button" onclick="A.mnpreset('abundance')">✨ Finances</button>
+            <button type="button" onclick="A.mnpreset('career')">💼 Career</button>
+            <button type="button" onclick="A.mnpreset('love')">💝 Relationship</button>
+          </div>
+          <div class="q-form-row"><label class="fl">Vision Board category<select id="mnc">${cats.map((p) => `<option value="${esc(p.k)}" ${p.k.toLowerCase() === defaultNewCat.toLowerCase() ? "selected" : ""}>${p.e} ${esc(p.k)}</option>`).join("")}</select></label></div>
+          <div class="q-form-row"><label class="fl"><b>S · Select it</b> — What do I specifically choose?<textarea id="mnd" rows="2" placeholder="Define your desire clearly in present tense…"></textarea></label></div>
+          <div class="q-form-row"><label class="fl"><b>P · Project it</b> — Visualize &amp; feel it real now<textarea id="mnf" rows="2" placeholder="What do you see, hear, and feel having it already?"></textarea></label></div>
+          <div class="q-form-row"><label class="fl"><b>E · Expect it</b> — Affirmation &amp; unshakable belief<textarea id="mnp" rows="2" placeholder="I know this is mine and unfolding smoothly…"></textarea></label></div>
+          <div class="q-form-row"><label class="fl"><b>C · Collect it</b> — One bullet per line (or comma separated)<textarea id="mna" rows="3" placeholder="• Notice synchronicities&#10;• Daily aligned action&#10;• Stay open to receive"></textarea></label></div>
+          <div class="row" style="justify-content:flex-end;gap:6px;margin-top:6px">
+            <button type="button" class="g-btn sm" onclick="A.mnfilter('active')">Cancel</button>
+            <button type="button" class="g-btn gold" onclick="A.mnadd()">✨ Save SPEC Manifestation</button>
+          </div>
+        </div>`;
+
+        const cardsHtml = `<div class="mn-grid">${
+          filtered
+            .map((m) => {
+              const p = mnPillar(m.cat),
+                vSlot = findVisionSlotForCat(m.cat),
+                vSrc = vSlot ? getVisionRenderSrc(vSlot) : "",
+                isDone = m.status === "manifested",
+                isEdit = expandedManifest.has(m.id),
+                wkHits = w.filter((d) => mnMark(m, d)).length,
+                totalHits = Object.values(m.on || {}).filter(Boolean).length;
+              const stepsArr = Array.isArray(m.steps)
+                ? m.steps
+                : m.action
+                  ? String(m.action)
+                      .split(/[,;\n+]+/)
+                      .map((s) => s.replace(/^[\s•\-*]+/, "").trim())
+                      .filter(Boolean)
+                      .map((text, idx) => ({ id: `${m.id}_s${idx}`, text, done: false }))
+                  : [];
+              return (
+                `<div class="mn-card mn-spec-card ${isDone ? "is-manifested" : ""}" style="--qc:${p.c}">` +
+                `<div class="mn-head">` +
+                `<button type="button" class="mn-cat mn-cat-link" onclick="A.openVisionCat(${JSON.stringify(p.k).replace(/"/g, "&quot;")})" title="Open ${esc(p.k)} on Vision Board">${vSrc || vSlot?.hdId ? `<img class="mn-cat-thumb"${vSrc ? ` src="${vSrc}"` : ""}${vSlot?.hdId ? ` data-vhd="${esc(vSlot.hdId)}"` : ""} alt="">` : ""}${p.e} ${esc(p.k)}</button>` +
+                `<button type="button" class="mn-status-btn" onclick="A.mntogstatus('${m.id}')" title="Toggle collected / manifested status">${isDone ? "🌸 Collected" : "✨ Manifesting"}</button>` +
+                `<button type="button" class="q-ico" onclick="A.mnedit('${m.id}')" aria-label="Edit manifestation">${isEdit ? "✓" : "✎"}</button>` +
+                `<button type="button" class="q-ico del" onclick="A.mndel('${m.id}')" aria-label="Delete manifestation">${dc === "mn:" + m.id ? "?" : "🗑"}</button>` +
+                `</div>` +
+                (isEdit
+                  ? `<div class="mn-edit-grid">` +
+                    `<label>Vision Board category<select onchange="A.mnset('${m.id}','cat',this.value)">${cats.map((pl) => `<option value="${esc(pl.k)}" ${normManifestCat(m.cat).toLowerCase() === pl.k.toLowerCase() ? "selected" : ""}>${pl.e} ${esc(pl.k)}</option>`).join("")}</select></label>` +
+                    `<label>S · Select it<input value="${esc(m.desire || "")}" onchange="A.mnset('${m.id}','desire',this.value)" placeholder="Your desire"></label>` +
+                    `<label>P · Project it<input value="${esc(m.feeling || "")}" onchange="A.mnset('${m.id}','feeling',this.value)" placeholder="How it feels happening now…"></label>` +
+                    `<label>E · Expect it<input value="${esc(m.affirmation || "")}" onchange="A.mnset('${m.id}','affirmation',this.value)" placeholder="Belief / affirmation"></label>` +
+                    `<label>C · Collect it (one bullet per line)<textarea rows="3" onchange="A.mnset('${m.id}','action',this.value)" placeholder="• Bullet 1&#10;• Bullet 2">${esc(stepsArr.length ? stepsArr.map((st) => st.text).join("\n") : m.action || "")}</textarea></label>` +
+                    `<button type="button" class="g-btn sm pri" onclick="A.mnedit('${m.id}')">Done editing</button>` +
+                    `</div>`
+                  : `<div class="mn-spec-grid">` +
+                    `<div class="mn-spec-step"><em>S</em><div><small>Select it</small><b>${esc(m.desire || "Untitled")}</b></div></div>` +
+                    (m.feeling ? `<div class="mn-spec-step"><em>P</em><div><small>Project it</small><span>${esc(m.feeling)}</span></div></div>` : "") +
+                    (m.affirmation ? `<div class="mn-spec-step"><em>E</em><div><small>Expect it</small><span>“${esc(m.affirmation)}”</span></div></div>` : "") +
+                    `</div>`) +
+                `<div class="mn-steps-box mn-collect-box">` +
+                `<div class="mn-steps-head"><small><b>C · Collect it</b></small></div>` +
+                (stepsArr.length
+                  ? `<ul class="mn-bullet-list">${stepsArr
+                      .map(
+                        (st) =>
+                          `<li class="mn-bullet-row"><span class="mn-bullet-text">${esc(st.text)}</span><span class="mn-step-acts"><button type="button" class="s" title="Send bullet to Tasks" onclick="A.mnsteptotask('${m.id}','${st.id}')">→ Task</button><button type="button" class="s" title="Send bullet to Habits" onclick="A.mnsteptohabit('${m.id}','${st.id}')">→ Habit</button><button type="button" class="s" onclick="A.mnstepdel('${m.id}','${st.id}')" aria-label="Delete bullet">${dc === "mns:" + st.id ? "?" : "✕"}</button></span></li>`,
+                      )
+                      .join("")}</ul>`
+                  : `<small class="g-sub" style="display:block;margin:2px 0 4px">Add bullet points for how you will notice &amp; receive it.</small>`) +
+                `<div class="row" style="gap:6px;margin-top:4px"><input id="mns_${m.id}" placeholder="Add bullet point…" onkeydown="if(event.key==='Enter')A.mnstepadd('${m.id}')"><button type="button" class="g-btn sm" onclick="A.mnstepadd('${m.id}')">＋ Add</button></div>` +
+                `</div>` +
+                `<div class="mn-dots">${w
+                  .map(
+                    (d, di) =>
+                      `<a class="${mnMark(m, d) ? "on" : ""}" onclick="A.mntick('${d}','${m.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`,
+                  )
+                  .join("")}</div>` +
+                `<div class="mn-foot"><span>🔥 ${mnStreak(m)}d · ${wkHits}/7 wk</span><span>${totalHits} day${totalHits === 1 ? "" : "s"} practiced</span></div>` +
+                `</div>`
+              );
+            })
+            .join("") ||
+          `<div class="g-empty"><b>✨</b>${manifestFilter === "manifested" ? "No collected manifestations yet." : "Your manifesting space is clear. Tap <b>＋ Add (SPEC)</b> to create one!"}</div>`
+        }</div>`;
+
         return (
-          `<div class="q-top" style="border-color:#e9c9ff"><div class="q-top-row"><b style="font-family:inherit">🌟 Manifestation</b><button type="button" class="g-btn sm" onclick="A.calTab('vision')">✨ Vision board</button></div><div class="g-sub" style="color:#f5eaff">${activeList.length} manifesting · ${doneList.length} manifested · linked to your Vision Board categories</div></div>` +
+          `<div class="q-top" style="border-color:#e9c9ff"><div class="q-top-row"><b style="font-family:inherit">🌟 Manifestation · SPEC</b><button type="button" class="g-btn sm" onclick="A.calTab('vision')">✨ Vision board</button></div><div class="g-sub" style="color:#f5eaff">Select · Project · Expect · Collect</div></div>` +
           `<div class="mn-summary">` +
           `<div class="mn-sum-box"><b>${activeList.length}</b><small>✨ Manifesting</small></div>` +
-          `<div class="mn-sum-box"><b>${doneList.length}</b><small>🌸 Manifested</small></div>` +
-          `<div class="mn-sum-box"><b>${practicedToday}/${activeList.length || 0}</b><small>☀️ Practiced today</small></div>` +
+          `<div class="mn-sum-box"><b>${doneList.length}</b><small>🌸 Collected</small></div>` +
+          `<div class="mn-sum-box"><b>${practicedToday}/${activeList.length || 0}</b><small>☀️ Today</small></div>` +
           `</div>` +
-          `<div class="mn-toolbar"><div class="g-seg" style="margin:0;flex:1;min-width:210px">` +
-          `<button type="button" class="${manifestFilter === "all" ? "on" : ""}" onclick="A.mnfilter('all')">All (${list.length})</button>` +
-          `<button type="button" class="${manifestFilter === "active" ? "on" : ""}" onclick="A.mnfilter('active')">✨ Active (${activeList.length})</button>` +
-          `<button type="button" class="${manifestFilter === "manifested" ? "on" : ""}" onclick="A.mnfilter('manifested')">🌸 Manifested (${doneList.length})</button>` +
-          `</div><button type="button" class="g-btn pri" onclick="A.mnform()">${manifestFormOpen ? "✕ Close" : "＋ New Manifestation"}</button></div>` +
-          catFilterChips +
-          (manifestFormOpen || !list.length
-            ? `<div class="q-form">` +
-              `<div class="q-form-title">✨ Basic Manifestation Template</div>` +
-              `<div class="mn-presets">` +
-              `<button type="button" onclick="A.mnpreset('calm')">💧 Health</button>` +
-              `<button type="button" onclick="A.mnpreset('abundance')">✨ Finances</button>` +
-              `<button type="button" onclick="A.mnpreset('career')">💼 Career</button>` +
-              `<button type="button" onclick="A.mnpreset('love')">💝 Relationship</button>` +
-              `</div>` +
-              `<div class="q-form-row"><label class="fl">Vision Board category<select id="mnc">${cats.map((p) => `<option value="${esc(p.k)}" ${p.k.toLowerCase() === defaultNewCat.toLowerCase() ? "selected" : ""}>${p.e} ${esc(p.k)}</option>`).join("")}</select></label></div>` +
-              `<div class="q-form-row"><label class="fl">I am manifesting… (Desire)<input id="mnd" placeholder="e.g., I wake up energized and financially free"></label></div>` +
-              `<div class="q-form-row"><label class="fl">How I feel having it now<input id="mnf" placeholder="e.g., Calm, grateful, safe, and confident"></label></div>` +
-              `<div class="q-form-row"><label class="fl">One aligned step I'll take<input id="mna" placeholder="e.g., 10 mins daily focus + gratitude"></label></div>` +
-              `<div class="q-form-row"><label class="fl">Affirmation (optional)<input id="mnp" placeholder="e.g., Everything I need flows to me easily"></label><button type="button" class="g-btn gold" onclick="A.mnadd()">✨ Save</button></div>` +
-              `</div>`
-            : "") +
-          `<div class="mn-grid">${
-            filtered
-              .map((m) => {
-                const p = mnPillar(m.cat),
-                  vSlot = findVisionSlotForCat(m.cat),
-                  vSrc = vSlot ? getVisionRenderSrc(vSlot) : "",
-                  isDone = m.status === "manifested",
-                  isEdit = expandedManifest.has(m.id),
-                  wkHits = w.filter((d) => mnMark(m, d)).length,
-                  totalHits = Object.values(m.on || {}).filter(Boolean).length;
-                  const stepsArr = Array.isArray(m.steps)
-                    ? m.steps
-                    : m.action
-                      ? String(m.action)
-                          .split(/[,;\n+]+/)
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .map((text, idx) => ({ id: `${m.id}_s${idx}`, text, done: false }))
-                      : [];
-                  const stepDoneCount = stepsArr.filter((st) => st.done).length,
-                    stepPct = stepsArr.length ? Math.round((stepDoneCount / stepsArr.length) * 100) : 0,
-                    timelineDates = Object.keys(m.on || {}).filter((d) => m.on[d]).sort().slice(-6);
-                  return (
-                  `<div class="mn-card ${isDone ? "is-manifested" : ""}" style="--qc:${p.c}">` +
-                  `<div class="mn-head">` +
-                  `<button type="button" class="mn-cat mn-cat-link" onclick="A.openVisionCat(${JSON.stringify(p.k).replace(/"/g, "&quot;")})" title="Open ${esc(p.k)} on Vision Board">${vSrc || vSlot?.hdId ? `<img class="mn-cat-thumb"${vSrc ? ` src="${vSrc}"` : ""}${vSlot?.hdId ? ` data-vhd="${esc(vSlot.hdId)}"` : ""} alt="">` : ""}${p.e} ${esc(p.k)}</button>` +
-                  `<button type="button" class="mn-status-btn" onclick="A.mntogstatus('${m.id}')" title="Toggle manifested status">${isDone ? "🌸 Manifested" : "✨ Manifesting"}</button>` +
-                  `<button type="button" class="q-ico" onclick="A.mnedit('${m.id}')" aria-label="Edit manifestation">${isEdit ? "✓" : "✎"}</button>` +
-                  `<button type="button" class="q-ico del" onclick="A.mndel('${m.id}')" aria-label="Delete manifestation">${dc === "mn:" + m.id ? "?" : "🗑"}</button>` +
-                  `</div>` +
-                  (isEdit
-                    ? `<div class="mn-edit-grid">` +
-                      `<label>Vision Board category<select onchange="A.mnset('${m.id}','cat',this.value)">${cats.map((pl) => `<option value="${esc(pl.k)}" ${normManifestCat(m.cat).toLowerCase() === pl.k.toLowerCase() ? "selected" : ""}>${pl.e} ${esc(pl.k)}</option>`).join("")}</select></label>` +
-                      `<label>I am manifesting…<input value="${esc(m.desire || "")}" onchange="A.mnset('${m.id}','desire',this.value)" placeholder="Your desire"></label>` +
-                      `<label>How I feel now<input value="${esc(m.feeling || "")}" onchange="A.mnset('${m.id}','feeling',this.value)" placeholder="Grateful, calm, abundant…"></label>` +
-                      `<label>Action plan (separate steps with commas)<input value="${esc(m.action || "")}" onchange="A.mnset('${m.id}','action',this.value)" placeholder="Step 1, Step 2"></label>` +
-                      `<label>Affirmation<input value="${esc(m.affirmation || "")}" onchange="A.mnset('${m.id}','affirmation',this.value)" placeholder="Short empowering phrase"></label>` +
-                      `<button type="button" class="g-btn sm pri" onclick="A.mnedit('${m.id}')">Done editing</button>` +
-                      `</div>`
-                    : `<p class="mn-desire">${esc(m.desire || "Untitled manifestation")}</p>` +
-                      `<div class="mn-tpl">` +
-                      (m.feeling
-                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💗 Feeling</span><span class="mn-tpl-v">${esc(m.feeling)}</span></div>`
-                        : "") +
-                      (m.affirmation
-                        ? `<div class="mn-tpl-row"><span class="mn-tpl-k">💬 Affirm</span><span class="mn-tpl-v">“${esc(m.affirmation)}”</span></div>`
-                        : "") +
-                      (!m.feeling && !m.action && !m.affirmation
-                        ? `<small class="g-sub">Tap ✎ to add your feeling, action steps, or affirmation.</small>`
-                        : "") +
-                      `</div>`) +
-                  `<div class="mn-steps-box">` +
-                  `<div class="mn-steps-head"><small><b>Action plan</b> · ${stepDoneCount}/${stepsArr.length} (${stepPct}%)</small></div>` +
-                  `<div class="g-bar"><i style="width:${stepPct}%"></i></div>` +
-                  stepsArr
-                    .map(
-                      (st) =>
-                        `<div class="mn-step-row"><label class="${st.done ? "is-done" : ""}"><input type="checkbox" ${st.done ? "checked" : ""} onchange="A.mnsteptog('${m.id}','${st.id}')"><span>${esc(st.text)}</span></label><span class="mn-step-acts"><button type="button" class="s" title="Send step to Tasks" onclick="A.mnsteptotask('${m.id}','${st.id}')">→ Task</button><button type="button" class="s" title="Send step to Habits" onclick="A.mnsteptohabit('${m.id}','${st.id}')">→ Habit</button><button type="button" class="s" onclick="A.mnstepdel('${m.id}','${st.id}')" aria-label="Delete step">${dc === "mns:" + st.id ? "?" : "✕"}</button></span></div>`,
-                    )
-                    .join("") +
-                  `<div class="row" style="gap:6px;margin-top:4px"><input id="mns_${m.id}" placeholder="Add trackable action step…" onkeydown="if(event.key==='Enter')A.mnstepadd('${m.id}')"><button type="button" class="g-btn sm" onclick="A.mnstepadd('${m.id}')">＋ Step</button></div>` +
-                  `</div>` +
-                  `<div class="mn-dots">${w
-                    .map(
-                      (d, di) =>
-                        `<a class="${mnMark(m, d) ? "on" : ""}" onclick="A.mntick('${d}','${m.id}')" aria-label="Tick ${d}">${"SMTWTFS"[di]} ${+d.slice(8)}</a>`,
-                    )
-                    .join("")}</div>` +
-                  (timelineDates.length
-                    ? `<div class="mn-timeline"><small>Timeline: ${timelineDates.map((d) => `<span>${d.slice(5)}</span>`).join(" → ")}</small></div>`
-                    : "") +
-                  `<div class="mn-foot"><span>🔥 ${mnStreak(m)}d streak · ${wkHits}/7 this week</span><span>${totalHits} day${totalHits === 1 ? "" : "s"} practiced</span></div>` +
-                  `</div>`
-                  );
-              })
-              .join("") ||
-            `<div class="g-empty"><b>✨</b>No manifestations ${manifestCatFilter !== "all" ? `in “${esc(manifestCatFilter)}”` : manifestFilter === "manifested" ? "marked manifested yet" : "here yet"}. Use a template above to set your first intention!</div>`
-          }</div>`
+          subTabs +
+          (manifestFormOpen ? specForm : catFilterChips + catMgrHtml + cardsHtml)
         );
       };
       const vJournalTracker = () => {
@@ -4204,7 +4482,85 @@
                 </div>`;
               })()
             : "") +
-          `<details><summary>Food calendar</summary><div class=row><button class=s onclick="A.fm(-1)">◀</button><b>${new Date(y, m - 1, 1).toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.fm(1)">▶</button></div><div class=grid>${g}</div></details>`
+          (() => {
+            const fp = hbPeriod(foodGraphRange, foodGraphAnchor);
+            const metrics = [
+              { k: "k", label: "Calories", unit: "kcal", color: "#a8203a", goal: +G.k || 2000 },
+              { k: "p", label: "Protein", unit: "g", color: "#e8833a", goal: +G.p || 100 },
+              { k: "c", label: "Carbs", unit: "g", color: "#7b5ea7", goal: +G.c || 220 },
+              { k: "f", label: "Fats", unit: "g", color: "#d9a93b", goal: +G.f || 65 },
+            ];
+            const foodByDate = new Map();
+            (S.food || []).forEach((item) => {
+              const dk = item.d || "";
+              if (!dk) return;
+              const cur = foodByDate.get(dk) || { k: 0, p: 0, c: 0, f: 0 };
+              cur.k += +item.k || 0;
+              cur.p += +item.p || 0;
+              cur.c += +item.c || 0;
+              cur.f += +item.f || 0;
+              foodByDate.set(dk, cur);
+            });
+            const todayStr = td();
+            const graphs = metrics
+              .map((m) => {
+                const pts = fp.buckets.map((b, bi) => {
+                  const loggedDates = b.dates.filter((d) => foodByDate.has(d));
+                  const sum = loggedDates.reduce((s, d) => s + (foodByDate.get(d)[m.k] || 0), 0);
+                  const val = loggedDates.length
+                    ? fp.range === "y"
+                      ? sum / loggedDates.length
+                      : sum
+                    : 0;
+                  return { b, bi, val: Math.round(val), has: loggedDates.length > 0, isCur: b.dates.includes(todayStr) };
+                });
+                const activePts = pts.filter((x) => x.has);
+                const avg = activePts.length
+                  ? Math.round(activePts.reduce((s, x) => s + x.val, 0) / activePts.length)
+                  : 0;
+                const maxV = Math.max(m.goal, ...pts.map((x) => x.val), 1);
+                const goalPct = Math.min(96, Math.round((m.goal / maxV) * 100));
+                const showEvery = fp.range === "m" ? 5 : 1;
+                const barsHtml = pts
+                  .map((x) => {
+                    const hp = x.has ? Math.max(6, Math.round((x.val / maxV) * 100)) : 2;
+                    const showLbl = fp.range !== "m" || x.bi === 0 || x.bi === pts.length - 1 || (x.bi + 1) % showEvery === 0;
+                    const lbl = fp.range === "y" ? x.b.short.slice(0, 1) : x.b.short;
+                    return `<div class="fg-bar-col${x.isCur ? " is-cur" : ""}" title="${esc(x.b.label)}: ${x.val} ${m.unit} (goal ${m.goal})">
+                      <span class="fg-bar-track"><i style="height:${hp}%;background:${x.has ? m.color : "rgba(168,144,232,0.16)"}"></i></span>
+                      <em>${showLbl ? esc(lbl) : ""}</em>
+                    </div>`;
+                  })
+                  .join("");
+                return `<div class="fg-card" style="--fc:${m.color}">
+                  <div class="fg-card-head">
+                    <b>${esc(m.label)}</b>
+                    <small>avg <b>${avg}</b> / ${m.goal} ${m.unit}</small>
+                  </div>
+                  <div class="fg-bars${fp.range === "m" ? " is-month" : ""}">
+                    <div class="fg-goal-line" style="bottom:${goalPct}%" title="Goal ${m.goal} ${m.unit}"></div>
+                    ${barsHtml}
+                  </div>
+                </div>`;
+              })
+              .join("");
+            return `<div class="fg-wrap">
+              <div class="fg-head">
+                <b>📊 Nutrition Trends</b>
+                <div class="hb-seg-mini">
+                  <button type="button" class="${foodGraphRange === "w" ? "on" : ""}" onclick="A.fgRange('w')">Weekly</button>
+                  <button type="button" class="${foodGraphRange === "m" ? "on" : ""}" onclick="A.fgRange('m')">Monthly</button>
+                  <button type="button" class="${foodGraphRange === "y" ? "on" : ""}" onclick="A.fgRange('y')">Yearly</button>
+                </div>
+              </div>
+              <div class="fg-nav">
+                <button type="button" class="hb-nav-btn" onclick="A.fgNav(-1)" aria-label="Previous period">◀</button>
+                <b>${esc(fp.title)}</b>
+                <button type="button" class="hb-nav-btn" onclick="A.fgNav(1)" aria-label="Next period">▶</button>
+              </div>
+              <div class="fg-grid">${graphs}</div>
+            </div>`;
+          })()
         );
       };
       // ---------- books
@@ -4434,6 +4790,8 @@
         moneyEntriesShown = false,
         moneyBudgetEdit = false,
         wishFilter = "waiting",
+        shoppingSub = "pause",
+        boughtRange = "m",
         wishFormOpen = null,
         wishWageOpen = false,
         wishGraphMode = "days",
@@ -4733,6 +5091,19 @@
               0,
             ),
             clearedTotal = bills.reduce((sum, b) => sum + (b.paidTotal || 0), 0),
+            activeBillsList = active.filter((b) => !(b.kind === "debt" || b.total > 0)),
+            activeSettlesList = active.filter((b) => b.kind === "debt" || b.total > 0),
+            billsNeedPay = activeBillsList.reduce((sum, b) => sum + (+b.amount || 0), 0),
+            billsPaidSum = bills
+              .filter((b) => !(b.kind === "debt" || b.total > 0))
+              .reduce((sum, b) => sum + (b.paidTotal || 0), 0),
+            settlesNeedPay = activeSettlesList.reduce(
+              (sum, b) => sum + Math.max(0, +b.remaining || +b.amount || 0),
+              0,
+            ),
+            settlesPaidSum = bills
+              .filter((b) => b.kind === "debt" || b.total > 0)
+              .reduce((sum, b) => sum + (b.paidTotal || 0), 0),
             debtTotals = bills.filter((b) => b.kind === "debt" || b.total > 0),
             debtBase = debtTotals.reduce(
               (sum, b) => sum + Math.max(b.total, b.paidTotal + b.remaining),
@@ -4746,12 +5117,12 @@
                 : 0,
             showAdd = billFormOpen === null ? !bills.length : billFormOpen;
 
-          const topCard = `<div class="q-top mq-bills-top"><div class="q-top-row"><b style="font-family:inherit">🌿 Settle</b><small>${active.length} active · ${settled.length} settled</small></div><div class="g-bar lt" style="margin-top:5px"><i style="width:${progressPct}%;background:#3f9c72"></i></div><div class="mq-top-stats"><span>Cleared <b class="in">${fmtM(clearedTotal)}</b></span><span>Remaining <b>${fmtM(toClear)}</b></span>${debtBase ? `<span>${progressPct}%</span>` : ""}</div></div>`;
+          const topCard = `<div class="q-top mq-bills-top"><div class="q-top-row"><b style="font-family:inherit">🌿 Bills &amp; Settle</b><small>${active.length} active · ${settled.length} settled</small></div><div class="g-bar lt" style="margin-top:5px"><i style="width:${progressPct}%;background:#3f9c72"></i></div><div class="bs-summary-grid"><div class="bs-sum-box need"><span>Need to pay</span><b>฿${fmtM(toClear)}</b><small>Bills ฿${fmtM(billsNeedPay)} · Settle ฿${fmtM(settlesNeedPay)}</small></div><div class="bs-sum-box paid"><span>Already paid</span><b>฿${fmtM(clearedTotal)}</b><small>Bills ฿${fmtM(billsPaidSum)} · Settle ฿${fmtM(settlesPaidSum)}</small></div></div></div>`;
 
-          const toggleAddRow = `<div class="row" style="margin:6px 0"><button class="g-btn sm ${showAdd ? "" : "gold"}" style="width:100%" onclick="A.bformtoggle()">${showAdd ? "Hide form" : "＋ Add bill or payoff"}</button></div>`;
+          const toggleAddRow = `<div class="row" style="margin:6px 0"><button class="g-btn sm ${showAdd ? "" : "gold"}" style="width:100%" onclick="A.bformtoggle()">${showAdd ? "Hide form" : "＋ Add bill, subscription or settle"}</button></div>`;
 
           const addForm = showAdd
-            ? `<div class="q-form tq-add mq-add"><div class="g-seg tq-tabs" style="margin-bottom:4px"><button type="button" class="${billFormKind === "debt" ? "on" : ""}" onclick="A.bformkind('debt')">🌱 Payoff / Debt</button><button type="button" class="${billFormKind === "bill" ? "on" : ""}" onclick="A.bformkind('bill')">🧾 Recurring Bill</button></div><div class="q-form-row"><input id="bn" placeholder="${billFormKind === "debt" ? "What to clear (e.g. Card, Loan, Alex)" : "Bill name (e.g. Phone, Rent, Internet)"}"></div><div class="q-form-row"><label class="fl">${billFormKind === "debt" ? "Usual payment" : "Amount"}<input id="ba" type="number" min="0" step="any" placeholder="0"></label>${billFormKind === "debt" ? `<label class="fl">Total balance<input id="btot" type="number" min="0" step="any" placeholder="Total owed"></label>` : ""}<label class="fl">Due date<input id="bdue" type="date" value="${td()}"></label></div><div class="q-form-row"><label class="fl">Repeat<select id="brep" onchange="A.bformrep(this.value)"><option value="monthday" ${billFormRepeat === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${billFormRepeat === "days" ? "selected" : ""}>Every N days</option><option value="none" ${billFormRepeat === "none" ? "selected" : ""}>One-time</option></select></label>${billFormRepeat === "monthday" ? `<label class="fl">Day (1–31)<input id="bval" type="number" min="1" max="31" value="1"></label>` : billFormRepeat === "days" ? `<label class="fl">Every N days<input id="bval" type="number" min="1" max="3650" value="30"></label>` : ""}<label class="fl">Category<select id="bcat">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === "Bills" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row"><input id="blog" type="checkbox" checked><span>Log payments in Expense / Income</span></label><textarea id="bnote" rows="2" placeholder="Optional note…"></textarea><div class="q-form-acts"><button class="g-btn pri sm" style="width:100%" onclick="A.badd()">Save</button></div></div>`
+            ? `<div class="q-form tq-add mq-add"><div class="g-seg tq-tabs" style="margin-bottom:4px"><button type="button" class="${billFormKind === "debt" ? "on" : ""}" onclick="A.bformkind('debt')">🌱 Payoff / Settle</button><button type="button" class="${billFormKind === "bill" ? "on" : ""}" onclick="A.bformkind('bill')">🧾 Bill / Subscription</button></div><div class="q-form-row"><input id="bn" placeholder="${billFormKind === "debt" ? "What to clear (e.g. Card, Loan, Alex)" : "Bill / sub name (e.g. Netflix, Phone, Rent)"}"></div><div class="q-form-row"><label class="fl">${billFormKind === "debt" ? "Usual payment" : "Amount"}<input id="ba" type="number" min="0" step="any" placeholder="0"></label>${billFormKind === "debt" ? `<label class="fl">Total balance<input id="btot" type="number" min="0" step="any" placeholder="Total owed"></label>` : ""}<label class="fl">Due date<input id="bdue" type="date" value="${td()}"></label></div><div class="q-form-row"><label class="fl">Repeat<select id="brep" onchange="A.bformrep(this.value)"><option value="monthday" ${billFormRepeat === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${billFormRepeat === "days" ? "selected" : ""}>Every N days</option><option value="none" ${billFormRepeat === "none" ? "selected" : ""}>One-time</option></select></label>${billFormRepeat === "monthday" ? `<label class="fl">Day (1–31)<input id="bval" type="number" min="1" max="31" value="1"></label>` : billFormRepeat === "days" ? `<label class="fl">Every N days<input id="bval" type="number" min="1" max="3650" value="30"></label>` : ""}<label class="fl">Category<select id="bcat">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === "Bills" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row"><input id="blog" type="checkbox" checked><span>Log payments in Expense / Income</span></label><textarea id="bnote" rows="2" placeholder="Optional note…"></textarea><div class="q-form-acts"><button class="g-btn pri sm" style="width:100%" onclick="A.badd()">Save</button></div></div>`
             : "";
 
           const today = td();
@@ -4782,12 +5153,19 @@
             return `<div class="tc tq-card tq-task-card mq-bill-card${isOverdue ? " is-overdue" : ""}${open ? "" : " is-collapsed"}" data-bill="${b.id}" data-suit="${suit}" style="--qc:${qc}"><div class="q-main"><div class="tq-task-head" onclick="if(!event.target.closest('input,button,select,textarea'))A.btoggle('${b.id}')"><span class="q-suit">${suit}</span><span class="mq-headline">${esc(b.name)}</span>${billDuePill(b)}</div><div class="mq-bill-meta">${b.dueDate ? `<span>${isOverdue ? "Was due" : "Next due"} <b>${esc(b.dueDate)}</b></span>` : ""}${lastPaid ? `<span>✓ Paid <b>${esc(lastPaid === today ? "today" : lastPaid)}</b></span>` : ""}<span>${esc(billRepeatLabel(b))}</span><span>${esc(b.category)}</span>${b.amount ? `<span>${isDebt ? "Step" : "Amount"} <b>${fmtM(b.amount)}</b></span>` : ""}${isDebt && b.remaining > 0 ? `<span><b>${fmtM(b.remaining)}</b> left${baseTotal ? ` of ${fmtM(baseTotal)}` : ""}${stepsLeft ? ` · ~${stepsLeft}×` : ""}</span>` : ""}</div>${isDebt && baseTotal > 0 ? `<div class="mq-payoff-bar"><div class="g-bar"><i style="width:${pct}%;background:#3f9c72"></i></div><small>${pct}%</small></div>` : ""}${b.note && !open ? `<div class="tq-note-preview" style="margin-top:2px;font-size:11px;color:#8a7b83">📝 ${esc(firstLine(b.note).slice(0, 80))}</div>` : ""}<div class="mq-pay-row"><button class="g-btn sm ${finishes ? "gold" : "pri"}" onclick="A.bpay('${b.id}')">${finishes ? `✨ Settle ${fmtM(payAmt)}` : payAmt > 0 ? `✓ Pay ${fmtM(payAmt)}` : "✓ Paid"}</button>${isDebt && b.remaining > 0 ? `<div class="mq-chip-in"><input id="bchip_${b.id}" type="number" min="0.01" step="any" placeholder="Extra"><button class="g-btn sm" onclick="A.bpay('${b.id}','bchip_${b.id}')">Chip in</button></div>` : ""}</div><div class="tq-task-details" id="bill-details-${b.id}"><div class="tq-field-grid"><label class="fl">Name<input value="${esc(b.name)}" onchange="A.bset('${b.id}','name',this.value)"></label><label class="fl">Type<select onchange="A.bset('${b.id}','kind',this.value)"><option value="debt" ${b.kind === "debt" ? "selected" : ""}>Payoff / Debt</option><option value="bill" ${b.kind === "bill" ? "selected" : ""}>Recurring Bill</option></select></label><label class="fl">${isDebt ? "Usual payment" : "Amount"}<input type="number" min="0" step="any" value="${b.amount}" onchange="A.bset('${b.id}','amount',this.value)"></label>${b.kind === "debt" || b.total > 0 ? `<label class="fl">Remaining<input type="number" min="0" step="any" value="${b.remaining}" onchange="A.bset('${b.id}','remaining',this.value)"></label><label class="fl">Starting total<input type="number" min="0" step="any" value="${b.total}" onchange="A.bset('${b.id}','total',this.value)"></label>` : ""}<label class="fl">Next due<input type="date" value="${esc(b.dueDate)}" onchange="A.bset('${b.id}','dueDate',this.value)"></label><label class="fl">Repeat<select onchange="A.bset('${b.id}','repeatType',this.value)"><option value="monthday" ${b.repeatType === "monthday" ? "selected" : ""}>Every Nth of month</option><option value="days" ${b.repeatType === "days" ? "selected" : ""}>Every N days</option><option value="none" ${b.repeatType === "none" ? "selected" : ""}>One-time</option></select></label>${b.repeatType !== "none" ? `<label class="fl">${b.repeatType === "monthday" ? "Day (1–31)" : "Every N days"}<input type="number" min="1" max="${b.repeatType === "monthday" ? 31 : 3650}" value="${b.repeatVal}" onchange="A.bset('${b.id}','repeatVal',this.value)"></label>` : ""}<label class="fl">Category<select onchange="A.bset('${b.id}','category',this.value)">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === b.category ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label></div><label class="mq-check-row" style="margin-top:6px"><input type="checkbox" ${b.logToMoney ? "checked" : ""} onchange="A.bset('${b.id}','logToMoney',this.checked)"><span>Log payments in Expense / Income</span></label><label class="tq-notes">Full note<textarea rows="2" oninput="this.style.height='auto';this.style.height=Math.max(72,this.scrollHeight)+'px'" onchange="A.bset('${b.id}','note',this.value)" placeholder="Account info, link, reminder…">${esc(b.note)}</textarea></label>${b.history.length ? `<div class="mq-history"><div class="row" style="margin:0 0 4px"><small><b>Recent payments</b></small><button class="g-btn sm" onclick="A.bundo('${b.id}')">↶ Undo last</button></div>${b.history.slice(-5).reverse().map((h) => `<div class="mq-hist-row"><span>${esc(h.d)}</span><b>−${fmtM(h.a)}</b></div>`).join("")}</div>` : ""}</div></div><div class="q-acts tq-acts"><button class="s tq-collapse-toggle" type="button" aria-expanded="${open}" aria-controls="bill-details-${b.id}" onclick="A.btoggle('${b.id}')">${open ? "Done" : "Full"}</button><button class="q-ico del" onclick="A.bdel('${b.id}')" aria-label="Delete">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`;
           };
 
-          const activeHtml = active.length
-            ? `<div class="gal tq-task-list">${active.map(billCard).join("")}</div>`
-            : `<div class="g-empty"><b>✨</b>Nothing waiting to be paid right now.</div>`;
+          const twoColHtml = `<div class="bs-two-col">
+            <div class="bs-col">
+              <div class="bs-col-head"><b>🧾 Bills &amp; Subscriptions</b><span>฿${fmtM(billsNeedPay)} due</span></div>
+              ${activeBillsList.length ? `<div class="gal tq-task-list">${activeBillsList.map(billCard).join("")}</div>` : `<div class="g-empty"><b>🧾</b>No active bills or subscriptions.</div>`}
+            </div>
+            <div class="bs-col">
+              <div class="bs-col-head"><b>🌱 Settles</b><span>฿${fmtM(settlesNeedPay)} left</span></div>
+              ${activeSettlesList.length ? `<div class="gal tq-task-list">${activeSettlesList.map(billCard).join("")}</div>` : `<div class="g-empty"><b>✨</b>Nothing to settle right now.</div>`}
+            </div>
+          </div>`;
 
           const settledHtml = settled.length
-            ? `<details class="g-more" style="margin-top:10px"><summary>✨ Settled & cleared (${settled.length})</summary><div class="gal tq-task-list" style="margin-top:8px">${settled
+            ? `<details class="g-more" style="margin-top:10px"><summary>✨ Settled &amp; cleared (${settled.length})</summary><div class="gal tq-task-list" style="margin-top:8px">${settled
                 .map(
                   (b) =>
                     `<div class="tc tq-card tq-done mq-settled-card" data-suit="✨"><span class="q-chk" aria-hidden="true">✓</span><div class="q-main"><div class="q-title"><span class="t">${esc(b.name)}</span></div><div class="q-meta"><span>Cleared ${esc(b.settledDate || "")}</span><span>Total paid ${fmtM(b.paidTotal)}</span></div></div><div class="q-acts"><button class="q-ico" title="Reopen" aria-label="Reopen" onclick="A.breopen('${b.id}')">↶</button><button class="q-ico del" aria-label="Delete" onclick="A.bdel('${b.id}')">${dc === "b:" + b.id ? "?" : "🗑"}</button></div></div>`,
@@ -4795,7 +5173,7 @@
                 .join("")}</div></details>`
             : "";
 
-          return topCard + toggleAddRow + addForm + activeHtml + settledHtml;
+          return topCard + toggleAddRow + addForm + twoColHtml + settledHtml;
         };
       const calcShouldBuy = (price, need, want, why = "", use = "", dispose = "") => {
         const w = ensureWishWage(),
@@ -5105,19 +5483,118 @@
 
         return topBar + vWishLineGraph() + formToggle + formHtml + cards;
       };
+      const vBought = () => {
+        const now = new Date();
+        const y = now.getFullYear(), mo = now.getMonth();
+        const sun = new Date(now);
+        sun.setDate(now.getDate() - now.getDay());
+        const weekStart = td(sun);
+        const weekEnd = td(new Date(sun.getTime() + 6 * 864e5));
+        const inRange = (dStr) => {
+          const d = String(dStr || td()).slice(0, 10);
+          if (boughtRange === "w") return d >= weekStart && d <= weekEnd;
+          if (boughtRange === "y") return d.startsWith(`${y}-`);
+          return d.startsWith(`${y}-${pad(mo + 1)}-`);
+        };
+        const moneyIdsUsed = new Set();
+        const items = [];
+        // Expenses from ledger in period
+        (S.money || [])
+          .filter((m) => m.t === "out" && inRange(m.d))
+          .forEach((m) => {
+            moneyIdsUsed.add(m.id);
+            items.push({
+              name: m.title || firstLine(m.c) || ct(m),
+              cat: ct(m),
+              amt: Math.max(0, +m.a || 0),
+              d: m.d,
+              src: "ledger",
+            });
+          });
+        // Bought items from Pause Cart not yet logged in ledger
+        ensureWishCart()
+          .filter((x) => x.status === "bought" && !moneyIdsUsed.has(x.moneyId) && inRange(x.statusDate || x.created))
+          .forEach((x) => {
+            items.push({
+              name: x.name,
+              cat: "Shopping",
+              amt: Math.max(0, +x.price || 0),
+              d: x.statusDate || x.created || td(),
+              src: "cart",
+            });
+          });
+        items.sort((a, b) => (b.d || "").localeCompare(a.d || ""));
+        const totalSpent = items.reduce((s, x) => s + x.amt, 0);
+        const catMap = new Map();
+        items.forEach((x) => catMap.set(x.cat, (catMap.get(x.cat) || 0) + x.amt));
+        const cats = [...catMap.entries()].map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v);
+        const PIE_COLS = ["#f472b6", "#818cf8", "#34d399", "#fbbf24", "#60a5fa", "#fb923c", "#a78bfa", "#f87171", "#2dd4bf", "#a3e635"];
+        const R = 36, C = 2 * Math.PI * R;
+        let acc = 0;
+        const pieSvg = totalSpent > 0
+          ? `<svg viewBox="0 0 100 100" class="shop-pie-svg" role="img" aria-label="Bought categories pie chart">
+              <circle cx="50" cy="50" r="${R}" fill="none" stroke="rgba(168,144,232,0.16)" stroke-width="18"/>
+              ${cats
+                .map((c, i) => {
+                  const frac = c.v / totalSpent;
+                  const len = frac * C;
+                  const col = PIE_COLS[i % PIE_COLS.length];
+                  const out = `<circle cx="50" cy="50" r="${R}" fill="none" stroke="${col}" stroke-width="18" stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 50 50)"><title>${esc(c.k)}: ฿${fmtM(c.v)} (${(frac * 100).toFixed(1)}%)</title></circle>`;
+                  acc += len;
+                  return out;
+                })
+                .join("")}
+              <text x="50" y="49" text-anchor="middle" font-size="9" fill="#7c6d84">Total</text>
+              <text x="50" y="59" text-anchor="middle" font-size="10" font-weight="800" fill="#2f2438">฿${totalSpent >= 1000 ? (totalSpent / 1000).toFixed(1) + "k" : Math.round(totalSpent)}</text>
+            </svg>`
+          : `<div class="shop-pie-empty">No purchases in this period</div>`;
+        const legend = cats
+          .map((c, i) => {
+            const pct = totalSpent > 0 ? ((c.v / totalSpent) * 100).toFixed(1) : "0.0";
+            return `<div class="shop-leg-row"><i style="background:${PIE_COLS[i % PIE_COLS.length]}"></i><span>${esc(c.k)}</span><b>${pct}%</b><small>฿${fmtM(c.v)}</small></div>`;
+          })
+          .join("");
+        const rangeLbl = boughtRange === "w" ? "This week" : boughtRange === "y" ? `${y}` : new Date(y, mo, 1).toLocaleString("en", { month: "long", year: "numeric" });
+        const boughtList = items.length
+          ? `<div class="shop-bought-list">${items
+              .slice(0, 40)
+              .map(
+                (it) =>
+                  `<div class="shop-b-row"><div><b>${esc(it.name)}</b><small>${esc(it.cat)} · ${esc(it.d)}${it.src === "cart" ? " · Pause Cart" : ""}</small></div><strong>−฿${fmtM(it.amt)}</strong></div>`,
+              )
+              .join("")}</div>`
+          : `<div class="g-empty"><b>🛍</b>Nothing bought for ${esc(rangeLbl)} yet.</div>`;
+        return `<div class="q-top mq-top"><div class="mq-top-head"><b style="font-family:inherit;color:var(--k)">🛍 Bought Overview</b><div class="mq-rseg"><button type="button" class="${boughtRange === "w" ? "on" : ""}" onclick="A.shopBRange('w')">Weekly</button><button type="button" class="${boughtRange === "m" ? "on" : ""}" onclick="A.shopBRange('m')">Monthly</button><button type="button" class="${boughtRange === "y" ? "on" : ""}" onclick="A.shopBRange('y')">Yearly</button></div></div><small class="g-sub">${esc(rangeLbl)} · ${items.length} purchase${items.length === 1 ? "" : "s"}</small></div>` +
+          `<div class="shop-bought-hero"><div class="shop-pie-wrap">${pieSvg}</div><div class="shop-hero-side"><div class="shop-spent-box"><span>Total spent (${esc(boughtRange === "w" ? "Week" : boughtRange === "y" ? "Year" : "Month")})</span><b>฿${fmtM(totalSpent)}</b><small>${cats.length} categor${cats.length === 1 ? "y" : "ies"}</small></div>${legend ? `<div class="shop-leg">${legend}</div>` : ""}</div></div>` +
+          boughtList;
+      };
+      const vShopping = () => {
+        const pausedCount = ensureWishCart().filter(
+            (x) => x.status !== "skipped" && x.status !== "bought",
+          ).length,
+          activeBills = ensureBills().filter((b) => !b.settled).length;
+        const subTabs = `<div class="g-seg shop-sub-tabs"><button type="button" class="${shoppingSub === "pause" ? "on" : ""}" onclick="A.shopSub('pause')">⏸ Pause Cart${pausedCount ? ` (${pausedCount})` : ""}</button><button type="button" class="${shoppingSub === "bought" ? "on" : ""}" onclick="A.shopSub('bought')">🛍 Bought</button><button type="button" class="${shoppingSub === "bills" ? "on" : ""}" onclick="A.shopSub('bills')">🌿 Bills &amp; Settle${activeBills ? ` (${activeBills})` : ""}</button></div>`;
+        return (
+          subTabs +
+          (shoppingSub === "bought"
+            ? vBought()
+            : shoppingSub === "bills"
+              ? vBills()
+              : vWishCart())
+        );
+      };
       const vMoney = () => {
         const activeCount = ensureBills().filter((b) => !b.settled).length,
           pausedCount = ensureWishCart().filter(
             (x) => x.status !== "skipped" && x.status !== "bought",
           ).length;
-        const tabs = `<div class="g-seg tq-tabs tq-main-tabs"><button class="${moneyTab === "ledger" ? "on" : ""}" onclick="A.mtab('ledger')">💸 Expense / Income</button><button class="${moneyTab === "cart" ? "on" : ""}" onclick="A.mtab('cart')">🛒 Pause Cart${pausedCount ? ` (${pausedCount})` : ""}</button><button class="${moneyTab === "bills" ? "on" : ""}" onclick="A.mtab('bills')">🌿 Bills & Settle${activeCount ? ` (${activeCount})` : ""}</button></div>`;
+        const shopBadge = pausedCount + activeCount;
+        const tabs = `<div class="g-seg tq-tabs tq-main-tabs"><button class="${moneyTab === "ledger" ? "on" : ""}" onclick="A.mtab('ledger')">💸 Expense / Income</button><button class="${moneyTab === "cart" || moneyTab === "bills" ? "on" : ""}" onclick="A.mtab('cart')">🛍 Shopping${shopBadge ? ` (${shopBadge})` : ""}</button></div>`;
         return (
           tabs +
-          (moneyTab === "bills"
-            ? vBills()
-            : moneyTab === "cart"
-              ? vWishCart()
-              : vLedger())
+          (moneyTab === "cart" || moneyTab === "bills"
+            ? vShopping()
+            : vLedger())
         );
       };
       // ---------- tasks
@@ -5296,7 +5773,8 @@
               const { active: hrTasks, done: hrDone } = tasksAtHour(dKey, h);
               const hrApts = aptsAtHour(dKey, h);
               const hasAssigned =
-                hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
+                hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0 || !!String(lbl || "").trim();
+              const isWorkFilled = isW && (hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0);
               const taskCards = [
                 ...hrApts.map(
                   (a) => `<div class="tl-task-chip is-apt${a.d ? " is-done" : ""}">
@@ -5315,10 +5793,10 @@
                 }),
                 ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(taskDisplayTitle(t))}</b><small>Done</small></div>`),
               ].join("");
-              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}${isNow ? " is-now" : ""}">
-                <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
+              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isWorkFilled ? " is-work-filled" : isW ? " is-work" : hasAssigned ? " is-assigned" : ""}${isNow ? " is-now" : ""}">
+                <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isWorkFilled ? " is-work-filled" : isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
                   <span>${isSel ? "✓ " : ""}${hhLabel(h)}</span>
-                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isW ? `<small>💼 Work</small>` : hasAssigned ? `<small>● Assigned</small>` : ""}
+                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isWorkFilled ? `<small>🔴 Filled</small>` : isW ? `<small>🟡 Work</small>` : hasAssigned ? `<small>🟢 Assigned</small>` : ""}
                 </button>
                 <div class="tl-hr-body">
                   <div class="tl-hr-top">
@@ -7384,6 +7862,14 @@
           habitTableOpen = !habitTableOpen;
           R();
         },
+        fgRange: (r) => {
+          foodGraphRange = ["w", "m", "y"].includes(r) ? r : "w";
+          R();
+        },
+        fgNav: (delta) => {
+          foodGraphAnchor = shiftAnchor(foodGraphAnchor, foodGraphRange, delta);
+          R();
+        },
         hgchart: (t) => {
           habitChartType = t === "line" ? "line" : "bar";
           R();
@@ -7396,18 +7882,110 @@
           jrnTrackAnchor = shiftAnchor(jrnTrackAnchor, jrnTrackRange, delta);
           R();
         },
-        mnform: () => {
-          manifestFormOpen = !manifestFormOpen;
+        mnform: (forceVal) => {
+          manifestFormOpen = typeof forceVal === "boolean" ? forceVal : !manifestFormOpen;
           R();
         },
         mnfilter: (f) => {
+          manifestFormOpen = false;
           manifestFilter = ["all", "active", "manifested"].includes(f)
             ? f
-            : "all";
+            : "active";
           R();
         },
         mncat: (cat) => {
           manifestCatFilter = cat || "all";
+          R();
+        },
+        mncatMgr: () => {
+          manifestCatMgrOpen = !manifestCatMgrOpen;
+          if (!manifestCatMgrOpen) manifestCatEditId = null;
+          R();
+        },
+        mncatAdd: () => {
+          const name = (document.getElementById("mnc_n")?.value || "").trim();
+          const emo = (document.getElementById("mnc_e")?.value || "✨").trim() || "✨";
+          const col = document.getElementById("mnc_c")?.value || "#8f6fe0";
+          if (!name) return;
+          const cats = ensureManifestCats();
+          if (cats.some((c) => c.k.toLowerCase() === name.toLowerCase())) {
+            showNoticePop("Category exists", `“${name}” is already in your Manifestation categories.`);
+            return;
+          }
+          cats.push({ id: id(), k: name, e: emo, c: col });
+          save();
+          R();
+        },
+        mncatEdit: (cid) => {
+          manifestCatEditId = cid || null;
+          R();
+        },
+        mncatSave: (cid) => {
+          const cats = ensureManifestCats();
+          const cat = cats.find((c) => c.id === cid);
+          if (!cat) return;
+          const nextName = (document.getElementById("mce_n_" + cid)?.value || "").trim();
+          const nextEmo = (document.getElementById("mce_e_" + cid)?.value || "✨").trim() || "✨";
+          const nextCol = document.getElementById("mce_c_" + cid)?.value || cat.c;
+          if (!nextName) return;
+          if (cats.some((c) => c.id !== cid && c.k.toLowerCase() === nextName.toLowerCase())) {
+            showNoticePop("Duplicate name", `Another category is already named “${nextName}”.`);
+            return;
+          }
+          const prevName = cat.k;
+          cat.k = nextName;
+          cat.e = nextEmo;
+          cat.c = nextCol;
+          if (prevName.toLowerCase() !== nextName.toLowerCase()) {
+            ensureManifestations().forEach((m) => {
+              if (String(m.cat || "").trim().toLowerCase() === prevName.toLowerCase()) {
+                m.cat = nextName;
+              }
+            });
+            Object.values(S.jr || {}).forEach((j) => {
+              if (Array.isArray(j?.mnCats)) {
+                j.mnCats = j.mnCats.map((c) =>
+                  String(c || "").trim().toLowerCase() === prevName.toLowerCase() ? nextName : c,
+                );
+              }
+            });
+            if (manifestCatFilter.toLowerCase() === prevName.toLowerCase()) {
+              manifestCatFilter = nextName;
+            }
+          }
+          manifestCatEditId = null;
+          save();
+          R();
+        },
+        mncatDel: (cid) => {
+          const cats = ensureManifestCats();
+          if (cats.length <= 1) {
+            showNoticePop("Keep one category", "At least one Manifestation category is required.");
+            return;
+          }
+          if (!sure("mncat:" + cid)) return;
+          const target = cats.find((c) => c.id === cid);
+          if (!target) return;
+          const nextList = cats.filter((c) => c.id !== cid);
+          S.manifestCats = nextList;
+          const fallback = nextList[0].k;
+          ensureManifestations().forEach((m) => {
+            if (String(m.cat || "").trim().toLowerCase() === target.k.toLowerCase()) {
+              m.cat = fallback;
+            }
+          });
+          Object.values(S.jr || {}).forEach((j) => {
+            if (Array.isArray(j?.mnCats)) {
+              j.mnCats = j.mnCats.filter(
+                (c) => String(c || "").trim().toLowerCase() !== target.k.toLowerCase(),
+              );
+            }
+          });
+          if (manifestCatFilter.toLowerCase() === target.k.toLowerCase()) {
+            manifestCatFilter = "all";
+          }
+          if (manifestCatEditId === cid) manifestCatEditId = null;
+          save();
           R();
         },
         openManifestCat: (slotIdx) => {
@@ -7449,7 +8027,7 @@
           const steps = actionText
             ? actionText
                 .split(/[,;\n+]+/)
-                .map((s) => s.trim())
+                .map((s) => s.replace(/^[\s•\-*]+/, "").trim())
                 .filter(Boolean)
                 .map((text) => ({ id: id(), text, done: false }))
             : [];
@@ -7466,6 +8044,7 @@
             created: td(),
           });
           manifestFormOpen = false;
+          manifestFilter = "active";
           xp(3);
           save();
           R();
@@ -7475,7 +8054,7 @@
             m.steps = m.action
               ? String(m.action)
                   .split(/[,;\n+]+/)
-                  .map((s) => s.trim())
+                  .map((s) => s.replace(/^[\s•\-*]+/, "").trim())
                   .filter(Boolean)
                   .map((text) => ({ id: id(), text, done: false }))
               : [];
@@ -7485,7 +8064,7 @@
         mnstepadd: (mid) => {
           const m = ensureManifestations().find((x) => x.id === mid);
           const inp = document.getElementById("mns_" + mid);
-          const text = (inp?.value || "").trim();
+          const text = (inp?.value || "").replace(/^[\s•\-*]+/, "").trim();
           if (!m || !text) return;
           A.mnensureSteps(m).push({ id: id(), text, done: false });
           save();
@@ -7550,6 +8129,13 @@
           const m = ensureManifestations().find((item) => item.id === mid);
           if (!m) return;
           m[f] = f === "cat" ? x : x.trim();
+          if (f === "action") {
+            m.steps = x
+              .split(/[,;\n+]+/)
+              .map((s) => s.replace(/^[\s•\-*]+/, "").trim())
+              .filter(Boolean)
+              .map((text) => ({ id: id(), text, done: false }));
+          }
           save();
           R();
         },
@@ -8557,7 +9143,20 @@
           R();
         },
         mtab: (t) => {
-          moneyTab = ["ledger", "cart", "bills"].includes(t) ? t : "ledger";
+          if (t === "bills") {
+            moneyTab = "cart";
+            shoppingSub = "bills";
+          } else {
+            moneyTab = ["ledger", "cart"].includes(t) ? t : "ledger";
+          }
+          R();
+        },
+        shopSub: (s) => {
+          shoppingSub = ["pause", "bought", "bills"].includes(s) ? s : "pause";
+          R();
+        },
+        shopBRange: (r) => {
+          boughtRange = ["w", "m", "y"].includes(r) ? r : "m";
           R();
         },
         mpage: (p) => {
@@ -9816,6 +10415,20 @@
           pediting = null;
           R();
         },
+        calSub: (s) => {
+          calScheduleSub = s === "year" ? "year" : "daily";
+          R();
+        },
+        calYearNav: (delta) => {
+          calYearView += delta;
+          R();
+        },
+        calYearJump: (dk) => {
+          cd = dk;
+          cm = new Date(dk + "T12:00:00");
+          calScheduleSub = "daily";
+          R();
+        },
         peditToggle: (key) => {
           pediting = pediting === key ? null : key;
           R();
@@ -9918,6 +10531,10 @@
         },
         pset: (k, x) => {
           (S.plan[cd] = S.plan[cd] || {})[k] = x;
+          if (k === "g") {
+            const j = (S.jr[cd] = S.jr[cd] || {});
+            (j.am = j.am || {}).goal = x;
+          }
           save();
         },
         ps: (h, x) => {

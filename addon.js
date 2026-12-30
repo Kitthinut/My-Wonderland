@@ -600,6 +600,95 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       `</div>`
     );
   };
+  let dtTrackOpen = false;
+  let dtRange = "w";
+  let dtAnchor = td();
+  const dtPeriod = (range, anchor) => {
+    const a = new Date((anchor || td()) + "T12:00:00");
+    const y = a.getFullYear(), m = a.getMonth();
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const iso = (dt) => `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+    if (range === "y") {
+      const buckets = Array.from({ length: 12 }, (_, mi) => {
+        const dim = new Date(y, mi + 1, 0).getDate();
+        const dates = Array.from({ length: dim }, (_, d) => `${y}-${pad2(mi + 1)}-${pad2(d + 1)}`);
+        const mn = new Date(y, mi, 1).toLocaleString("en", { month: "short" });
+        return { key: `${y}-${pad2(mi + 1)}`, short: mn, label: `${mn} ${y}`, dates };
+      });
+      return { range, title: String(y), buckets };
+    }
+    if (range === "m") {
+      const dim = new Date(y, m + 1, 0).getDate();
+      const buckets = Array.from({ length: dim }, (_, d) => {
+        const dk = `${y}-${pad2(m + 1)}-${pad2(d + 1)}`;
+        return { key: dk, short: String(d + 1), label: dk, dates: [dk] };
+      });
+      return { range, title: new Date(y, m, 1).toLocaleString("en", { month: "long", year: "numeric" }), buckets };
+    }
+    const sun = new Date(a);
+    sun.setDate(a.getDate() - a.getDay());
+    const DOW = ["S", "M", "T", "W", "T", "F", "S"];
+    const buckets = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(sun.getTime() + i * 864e5);
+      const dk = iso(d);
+      return { key: dk, short: DOW[d.getDay()], label: dk, dates: [dk] };
+    });
+    return { range, title: `${iso(sun).slice(5)} → ${buckets[6].key.slice(5)}`, buckets };
+  };
+  const vDetTracker = () => {
+    const P = dtPeriod(dtRange, dtAnchor);
+    const events = [];
+    (S.det || []).forEach((x) => {
+      const hist = Array.isArray(x.hist) && x.hist.length ? x.hist : x.l ? [x.l] : [];
+      hist.forEach((d) => events.push({ d: String(d).slice(0, 10), m: +x.m || 0, id: x.id, n: x.n }));
+    });
+    const inPeriod = (dk) => P.buckets.some((b) => b.dates.includes(dk));
+    const pEvents = events.filter((e) => inPeriod(e.d));
+    const totalDone = pEvents.length;
+    const totalMins = pEvents.reduce((s, e) => s + e.m, 0);
+    const bucketVals = P.buckets.map((b, bi) => {
+      const cnt = pEvents.filter((e) => b.dates.includes(e.d)).length;
+      const mins = pEvents.filter((e) => b.dates.includes(e.d)).reduce((s, e) => s + e.m, 0);
+      return { b, bi, cnt, mins };
+    });
+    const maxC = Math.max(1, ...bucketVals.map((x) => x.cnt));
+    const showEvery = P.range === "m" ? 5 : 1;
+    const barsHtml = bucketVals
+      .map((x) => {
+        const hp = x.cnt ? Math.max(12, Math.round((x.cnt / maxC) * 100)) : 4;
+        const showLbl = P.range !== "m" || x.bi === 0 || x.bi === bucketVals.length - 1 || (x.bi + 1) % showEvery === 0;
+        const lbl = P.range === "y" ? x.b.short.slice(0, 1) : x.b.short;
+        return `<div class="dx-bar-col" title="${esc(x.b.label)}: ${x.cnt} done (${x.mins} min)"><span class="dx-bar-track"><i style="height:${hp}%;background:${x.cnt ? "#7d63d8" : "rgba(168,144,232,0.18)"}"></i></span><em>${showLbl ? esc(lbl) : ""}</em></div>`;
+      })
+      .join("");
+    const actBreakdown = (S.det || [])
+      .map((x) => {
+        const cnt = pEvents.filter((e) => e.id === x.id).length;
+        return { n: x.n, cnt, mins: cnt * (+x.m || 0) };
+      })
+      .sort((a, b) => b.cnt - a.cnt);
+    return `<div class="dx-tracker">
+      <div class="dx-trk-head">
+        <b>📊 Phone Detox Tracker</b>
+        <div class="hb-seg-mini">
+          <button type="button" class="${dtRange === "w" ? "on" : ""}" onclick="DX.trkRange('w')">W</button>
+          <button type="button" class="${dtRange === "m" ? "on" : ""}" onclick="DX.trkRange('m')">M</button>
+          <button type="button" class="${dtRange === "y" ? "on" : ""}" onclick="DX.trkRange('y')">Y</button>
+        </div>
+      </div>
+      <div class="dx-trk-nav">
+        <button type="button" class="hb-nav-btn" onclick="DX.trkNav(-1)">◀</button>
+        <b>${esc(P.title)}</b>
+        <button type="button" class="hb-nav-btn" onclick="DX.trkNav(1)">▶</button>
+      </div>
+      <div class="dx-trk-stats">
+        <div><b>${totalDone}</b><span>sessions</span></div>
+        <div><b>${totalMins}</b><span>minutes offline</span></div>
+      </div>
+      <div class="dx-bars${P.range === "m" ? " is-month" : ""}">${barsHtml}</div>
+      ${actBreakdown.length ? `<div class="dx-act-list">${actBreakdown.map((a) => `<div class="dx-act-row"><span>${esc(a.n)}</span><b>${a.cnt}× · ${a.mins}m</b></div>`).join("")}</div>` : ""}
+    </div>`;
+  };
   const vDet = () => {
     const priorities = [...S.pri].sort((a, b) => {
       const manualOrder = S.pri.indexOf(a) - S.pri.indexOf(b);
@@ -621,7 +710,9 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       (pe
         ? `<div class=row><button class=s onclick="DX.padd()">＋ Add priority</button></div>`
         : "") +
-      `<div class=row><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><button onclick="DX.add()">＋ New</button></div><div class=gal>${S.det.map(dcard).join("")}</div>` +
+      `<div class=row style="flex-wrap:wrap;gap:6px"><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><span style="display:flex;gap:6px;margin-top:8px"><button type="button" class="s" onclick="DX.trkTog()">${dtTrackOpen ? "🙈 Hide tracker" : "📊 Show tracker"}</button><button onclick="DX.add()">＋ New</button></span></div>` +
+      (dtTrackOpen ? vDetTracker() : "") +
+      `<div class=gal>${S.det.map(dcard).join("")}</div>` +
       (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>")
     );
   };
@@ -661,10 +752,30 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         R();
       }
     },
+    trkTog: () => {
+      dtTrackOpen = !dtTrackOpen;
+      R();
+    },
+    trkRange: (r) => {
+      dtRange = ["w", "m", "y"].includes(r) ? r : "w";
+      R();
+    },
+    trkNav: (delta) => {
+      const a = new Date((dtAnchor || td()) + "T12:00:00");
+      if (dtRange === "y") a.setFullYear(a.getFullYear() + delta);
+      else if (dtRange === "m") {
+        a.setDate(1);
+        a.setMonth(a.getMonth() + delta);
+      } else a.setDate(a.getDate() + 7 * delta);
+      dtAnchor = td(a);
+      R();
+    },
     done: (i) => {
       const x = S.det.find((d) => d.id == i);
       x.c++;
       x.l = td();
+      if (!Array.isArray(x.hist)) x.hist = [];
+      x.hist.push(td());
       xp(5);
       save();
       R();
@@ -714,18 +825,56 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   /* ================= JOURNAL (journal + manifest merged) ================= */
   let jd = td(),
     jt = "am";
-  const FEELS = [
-    "Calm",
-    "Focused",
-    "Hopeful",
-    "Tired",
-    "Anxious",
-    "Irritable",
-    "Overwhelmed",
-    "Grateful",
+  const MOOD_CATS = [
+    { k: "Positive", e: "😊", c: "#3ea46c" },
+    { k: "Neutral", e: "😐", c: "#c99a3f" },
+    { k: "Negative", e: "😔", c: "#d95d6c" },
   ];
-  const ENERGY_NUM = { low: 1, okay: 2, good: 3, high: 4 },
-    ENERGY_LBL = ["", "Low", "Steady", "Good", "High"];
+  const DEFAULT_FEEL_TAGS = [
+    { name: "Calm", cat: "Positive" },
+    { name: "Focused", cat: "Positive" },
+    { name: "Hopeful", cat: "Positive" },
+    { name: "Grateful", cat: "Positive" },
+    { name: "Reflective", cat: "Neutral" },
+    { name: "Tired", cat: "Neutral" },
+    { name: "Anxious", cat: "Negative" },
+    { name: "Irritable", cat: "Negative" },
+    { name: "Overwhelmed", cat: "Negative" },
+  ];
+  let feelMgrOpen = false,
+    feelEditId = null,
+    feelDelId = null,
+    feelErr = "";
+  const normFeelCat = (c) =>
+    MOOD_CATS.some((x) => x.k === c) ? c : "Neutral";
+  const ensureFeelTags = () => {
+    if (!Array.isArray(S.feelTags)) {
+      const seen = new Set();
+      const seeded = [];
+      const push = (name, cat) => {
+        const clean = String(name || "").trim();
+        if (!clean || seen.has(clean.toLowerCase())) return;
+        seen.add(clean.toLowerCase());
+        seeded.push({ id: id(), name: clean, cat: normFeelCat(cat) });
+      };
+      DEFAULT_FEEL_TAGS.forEach((t) => push(t.name, t.cat));
+      Object.values(S.jr || {}).forEach((entry) => {
+        if (entry && Array.isArray(entry.feel)) {
+          entry.feel.forEach((n) => push(n, "Neutral"));
+        }
+      });
+      S.feelTags = seeded;
+    } else {
+      S.feelTags.forEach((t) => {
+        if (!t.id) t.id = id();
+        t.name = String(t.name || "").trim();
+        t.cat = normFeelCat(t.cat);
+      });
+    }
+    return S.feelTags;
+  };
+  const ENERGY_NUM = { low: 2, okay: 5, good: 8, high: 10 },
+    ENERGY_LBL = { 1: "1", 2: "Low (2)", 3: "3", 4: "4", 5: "Steady (5)", 6: "6", 7: "7", 8: "Good (8)", 9: "9", 10: "High (10)" };
   const jCheckVal = (d, slot, key) => {
     const j = (S.jr || {})[d] || {};
     if (slot === "pm") {
@@ -739,7 +888,11 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   const jCheckNum = (d, slot, key) => {
     const raw = jCheckVal(d, slot, key);
     if (raw === "" || raw == null) return null;
-    if (key === "energy") return ENERGY_NUM[raw] || null;
+    if (key === "energy") {
+      if (ENERGY_NUM[raw]) return ENERGY_NUM[raw];
+      const n = +raw;
+      return Number.isFinite(n) && n >= 1 && n <= 10 ? n : null;
+    }
     const n = +raw;
     return Number.isFinite(n) ? n : null;
   };
@@ -754,11 +907,84 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       st = jCheckVal(d, slot, "stress"),
       pn = jCheckVal(d, slot, "pain"),
       title = slot === "am" ? "🩺 Morning Check-up" : "🩺 Night Check-up";
-    return `<div class="q-card" style="--qc:${slot === "am" ? "#3f9c72" : "#7d63d8"};display:block;cursor:default;margin-bottom:7px"><div class=q-title>${title}</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.chk('${slot}','energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${en === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.chk('${slot}','stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(st) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.chk('${slot}','pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(pn) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div>${slot === "am" ? `<div class="g-chips" style="margin-top:6px">${FEELS.map((f) => `<button class="g-btn sm ${feels.includes(f) ? "pri" : ""}" onclick="JN.feel('${f}')">${f}</button>`).join("")}</div>` : ""}</div>`;
+    let moodHtml = "";
+    if (slot === "am") {
+      const tags = ensureFeelTags();
+      const groupsHtml = MOOD_CATS.map((mc) => {
+        const list = tags.filter((t) => t.cat === mc.k);
+        return `<div class="jt-feel-grp is-${mc.k.toLowerCase()}" style="--fc:${mc.c}">
+          <span class="jt-feel-lbl">${mc.e} ${mc.k}</span>
+          <div class="jt-feel-chips">${
+            list.length
+              ? list
+                  .map(
+                    (t) =>
+                      `<button type="button" class="jt-feel-chip${feels.includes(t.name) ? " on" : ""}" onclick="JN.feelTog('${t.id}')">${esc(t.name)}</button>`,
+                  )
+                  .join("")
+              : `<small class="jt-feel-empty">None</small>`
+          }</div>
+        </div>`;
+      }).join("");
+      const mgrHtml = feelMgrOpen
+        ? `<div class="jt-feel-mgr">
+            <div class="jt-feel-add">
+              <input id="jt_fn" placeholder="Add mood tag…" onkeydown="if(event.key==='Enter'){event.preventDefault();JN.feelAdd();}">
+              <select id="jt_fc">${MOOD_CATS.map((mc) => `<option value="${mc.k}">${mc.e} ${mc.k}</option>`).join("")}</select>
+              <button type="button" class="g-btn sm pri" onclick="JN.feelAdd()">＋ Add</button>
+            </div>
+            ${feelErr ? `<small class="jt-feel-err">${esc(feelErr)}</small>` : ""}
+            <div class="jt-feel-mgr-groups">${MOOD_CATS.map((mc) => {
+              const list = tags.filter((t) => t.cat === mc.k);
+              return `<div class="jt-feel-mgr-grp" style="--fc:${mc.c}">
+                <b class="jt-feel-mgr-title">${mc.e} ${mc.k} (${list.length})</b>
+                <div class="jt-feel-mgr-list">${
+                  list.length
+                    ? list
+                        .map((t) =>
+                          feelEditId === t.id
+                            ? `<div class="jt-feel-mgr-item is-edit">
+                                <input id="jt_en" value="${esc(t.name)}" onkeydown="if(event.key==='Enter'){event.preventDefault();JN.feelSave('${t.id}');}">
+                                <select id="jt_ec">${MOOD_CATS.map((opt) => `<option value="${opt.k}" ${t.cat === opt.k ? "selected" : ""}>${opt.e} ${opt.k}</option>`).join("")}</select>
+                                <button type="button" class="g-btn sm pri" onclick="JN.feelSave('${t.id}')">Save</button>
+                                <button type="button" class="g-btn sm" onclick="JN.feelEdit(null)">Cancel</button>
+                              </div>`
+                            : `<div class="jt-feel-mgr-item">
+                                <span>${esc(t.name)}</span>
+                                <div class="jt-feel-acts">
+                                  <button type="button" class="g-btn sm" onclick="JN.feelEdit('${t.id}')" aria-label="Edit mood">✎</button>
+                                  <button type="button" class="g-btn sm${feelDelId === t.id ? " is-sure" : ""}" onclick="JN.feelDel('${t.id}')" aria-label="Delete mood">${feelDelId === t.id ? "?" : "✕"}</button>
+                                </div>
+                              </div>`,
+                        )
+                        .join("")
+                    : `<small class="jt-feel-empty">No moods yet</small>`
+                }</div>
+              </div>`;
+            }).join("")}</div>
+          </div>`
+        : "";
+      moodHtml = `<div class="jt-feel-box">
+        <div class="jt-feel-head">
+          <b>Mood tags</b>
+          <button type="button" class="g-btn sm jt-feel-tog" onclick="JN.feelMgr()">${feelMgrOpen ? "Hide edit" : "⚙ Edit moods"}</button>
+        </div>
+        ${mgrHtml}
+        <div class="jt-feel-groups">${groupsHtml}</div>
+      </div>`;
+    }
+    return `<div class="q-card" style="--qc:${slot === "am" ? "#3f9c72" : "#7d63d8"};display:block;cursor:default;margin-bottom:7px"><div class=q-title>${title}</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.chk('${slot}','energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${en === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.chk('${slot}','stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(st) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.chk('${slot}','pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(pn) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div>${moodHtml}</div>`;
+  };
+  const jZoneColor = (key, v) => {
+    if (v == null) return "#a295ad";
+    if (key === "energy") return v >= 7 ? "#3ea46c" : v >= 4 ? "#e5b832" : "#e05a68";
+    if (key === "sleep") return v >= 7 ? "#3ea46c" : v >= 6 ? "#e5b832" : "#e05a68";
+    // stress & pain: >= 7 red, 3-6 yellow, < 3 green
+    return v >= 7 ? "#e05a68" : v >= 3 ? "#e5b832" : "#3ea46c";
   };
   const jLineSvg = (days, activeDay, key, minV, maxV, ticks, fmtVal) => {
     const W = 280,
-      H = 98,
+      H = 104,
       padL = 26,
       padR = 10,
       padT = 10,
@@ -776,7 +1002,17 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     };
     const amAvg = avg(amPts),
       pmAvg = avg(pmPts);
-    const poly = (pts, color, dashed) => {
+    // Subtle traffic-light background bands
+    const band = (v0, v1, col) => {
+      const yTop = yAt(Math.min(maxV, v1)),
+        yBot = yAt(Math.max(minV, v0));
+      return `<rect x="${padL}" y="${yTop.toFixed(1)}" width="${iw}" height="${Math.max(0, yBot - yTop).toFixed(1)}" fill="${col}" opacity="0.09"/>`;
+    };
+    const bands =
+      key === "energy"
+        ? band(1, 3.5, "#e05a68") + band(3.5, 6.5, "#e5b832") + band(6.5, 10, "#3ea46c")
+        : band(0, 2.5, "#3ea46c") + band(2.5, 6.5, "#e5b832") + band(6.5, 10, "#e05a68");
+    const poly = (pts, dashed) => {
       const valid = pts.filter((p) => p.v != null);
       if (!valid.length) return "";
       const path = valid
@@ -786,16 +1022,17 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         .map((p) => {
           const cx = xAt(p.i).toFixed(1),
             cy = yAt(p.v).toFixed(1),
-            lbl = fmtVal ? fmtVal(p.v) : p.v;
-          return `<circle cx="${cx}" cy="${cy}" r="2.4" fill="${dashed ? "#fff" : color}" stroke="${color}" stroke-width="1.6"><title>${p.d} · ${dashed ? "Night" : "Morning"}: ${lbl}</title></circle>`;
+            lbl = fmtVal ? fmtVal(p.v) : p.v,
+            zc = jZoneColor(key, p.v);
+          return `<circle cx="${cx}" cy="${cy}" r="3.4" fill="${dashed ? "#fff" : zc}" stroke="${zc}" stroke-width="2"><title>${p.d} · ${dashed ? "Night" : "Morning"}: ${lbl}</title></circle>`;
         })
         .join("");
-      return `<path d="${path}" fill="none" stroke="${color}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
+      return `<path d="${path}" fill="none" stroke="${dashed ? "#7d63d8" : "#6c6391"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 3"' : ""}/>${dots}`;
     };
     const grid = ticks
       .map(
         ([val, lbl]) =>
-          `<line x1="${padL}" y1="${yAt(val).toFixed(1)}" x2="${W - padR}" y2="${yAt(val).toFixed(1)}" stroke="#f3eef9" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(val) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${lbl}</text>`,
+          `<line x1="${padL}" y1="${yAt(val).toFixed(1)}" x2="${W - padR}" y2="${yAt(val).toFixed(1)}" stroke="#ece4f5" stroke-width="1"/><text x="${padL - 5}" y="${(yAt(val) + 3).toFixed(1)}" text-anchor="end" font-size="8" fill="#a295ad">${lbl}</text>`,
       )
       .join("");
     const xLbls = days
@@ -805,12 +1042,11 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         return `<text x="${xAt(i).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" font-weight="${on ? "700" : "500"}" fill="${on ? "#8f6fe0" : "#9b8ea6"}">${wday}</text>`;
       })
       .join("");
-    const fmtAvg = (v) =>
-      v == null ? "—" : key === "energy" ? `${v.toFixed(1)}/4` : v.toFixed(1);
+    const fmtAvg = (v) => (v == null ? "—" : v.toFixed(1));
     return {
       amAvg: fmtAvg(amAvg),
       pmAvg: fmtAvg(pmAvg),
-      svg: `<svg viewBox="0 0 ${W} ${H}" class="jt-svg">${grid}${xLbls}${poly(amPts, "#e5962c", false)}${poly(pmPts, "#7d63d8", true)}</svg>`,
+      svg: `<svg viewBox="0 0 ${W} ${H}" class="jt-svg">${bands}${grid}${xLbls}${poly(amPts, false)}${poly(pmPts, true)}</svg>`,
     };
   };
   const SLEEP_Q = [
@@ -872,7 +1108,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
           on = d === activeDay;
         const bar =
           hrs != null
-            ? `<rect x="${x.toFixed(1)}" y="${yAt(hrs).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(3, padT + ih - yAt(hrs)).toFixed(1)}" rx="4" fill="${q ? q.color : "#6e7de6"}" opacity="${on ? "1" : "0.78"}"><title>${d}: ${hrs}h${jr.wakeTime ? ` · Up ${jr.wakeTime}` : ""}${jr.bedTime ? ` · Bed ${jr.bedTime}` : ""}</title></rect>
+            ? `<rect x="${x.toFixed(1)}" y="${yAt(hrs).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(3, padT + ih - yAt(hrs)).toFixed(1)}" rx="4" fill="${jZoneColor("sleep", hrs)}" opacity="${on ? "1" : "0.84"}"><title>${d}: ${hrs}h${jr.wakeTime ? ` · Up ${jr.wakeTime}` : ""}${jr.bedTime ? ` · Bed ${jr.bedTime}` : ""}</title></rect>
                <text x="${cx.toFixed(1)}" y="${Math.max(9, yAt(hrs) - 3).toFixed(1)}" text-anchor="middle" font-size="7.5" font-weight="700" fill="#4f4276">${hrs}</text>`
             : `<rect x="${x.toFixed(1)}" y="${(padT + ih - 4).toFixed(1)}" width="${barW.toFixed(1)}" height="4" rx="2" fill="rgba(168,144,232,0.18)"/>`;
         const lbl = `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="8.5" font-weight="${on ? "800" : "600"}" fill="${on ? "#8f6fe0" : "#9b8ea6"}">${wday}</text>`;
@@ -887,7 +1123,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       .map((d) => (S.jr || {})[d]?.sleep)
       .filter((x) => x != null && x !== "")
       .map(Number);
-    const avgH = hrsArr.length ? (hrsArr.reduce((a, b) => a + b, 0) / hrsArr.length).toFixed(1) + "h avg" : "Blank days carry no penalty";
+    const avgH = hrsArr.length ? (hrsArr.reduce((a, b) => a + b, 0) / hrsArr.length).toFixed(1) + "h avg" : "—";
     const timeChips = days
       .map((d) => {
         const r = (S.jr || {})[d] || {},
@@ -897,25 +1133,23 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       })
       .filter(Boolean)
       .join("");
-    return `<div class="slp-week">
-      <div class="slp-week-head"><b>📊 Weekly Wake &amp; Sleep</b><small>${esc(avgH)}</small></div>
-      <svg viewBox="0 0 ${W} ${H}" class="slp-week-svg" role="img" aria-label="Weekly sleep hours chart">${grid}${bars}</svg>
-      ${timeChips ? `<div class="slp-wchips">${timeChips}</div>` : ""}
-    </div>`;
+    return {
+      avgH,
+      html: `<svg viewBox="0 0 ${W} ${H}" class="slp-week-svg" role="img" aria-label="Weekly sleep hours chart">${grid}${bars}</svg>${timeChips ? `<div class="slp-wchips">${timeChips}</div>` : ""}`,
+    };
   };
   const jSleepGauge = (j) => {
     const val = j.sleep != null && j.sleep !== "" ? Math.max(0, Math.min(12, +j.sleep)) : null,
-      q = sleepQuality(val),
-      weekDays = jWeekDays(jd);
-    return `<div class="q-card" style="--qc:${q ? q.color : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
-      <div class="q-title">🌙 Wake &amp; Sleep Log <span style="margin-left:auto;font-size:12px;color:${q ? q.color : "#7c6d84"}">${val != null ? `${val}h · ${q.lbl}` : "Log sleep or times"}</span></div>
+      q = sleepQuality(val);
+    return `<div class="q-card j-slp-inputs" style="--qc:${val != null ? jZoneColor("sleep", val) : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
+      <div class="q-title">🌙 Wake up &amp; Sleep time <span style="margin-left:auto;font-size:12px;color:${val != null ? jZoneColor("sleep", val) : "#7c6d84"}">${val != null ? `${val}h · ${q ? q.lbl : ""}` : "Log sleep or times"}</span></div>
       <div class="slp-wake-bar">
         <button type="button" class="g-btn sm slp-btn-up" onclick="JN.markUp()">☀️ I'm up${j.wakeTime ? ` · ${esc(j.wakeTime)}` : ""}</button>
         <button type="button" class="g-btn sm slp-btn-bed" onclick="JN.markBed()">🌙 Going to bed${j.bedTime ? ` · ${esc(j.bedTime)}` : ""}</button>
       </div>
       <div class="slp-time-inputs">
         <label><span>Wake time</span><input type="time" value="${esc(j.wakeTime || "")}" onchange="JN.setSleepTime('wakeTime',this.value)"></label>
-        <label><span>Bedtime</span><input type="time" value="${esc(j.bedTime || "")}" onchange="JN.setSleepTime('bedTime',this.value)"></label>
+        <label><span>Sleep / Bedtime</span><input type="time" value="${esc(j.bedTime || "")}" onchange="JN.setSleepTime('bedTime',this.value)"></label>
         <label><span>Sleep (hrs)</span><input type="number" min="0" max="12" step="0.5" placeholder="hrs" value="${val != null ? val : ""}" onchange="JN.sleepSet(this.value)"></label>
         ${j.wakeTime || j.bedTime || val != null ? `<button type="button" class="s" onclick="JN.clearSleepTimes()" title="Clear recorded sleep &amp; times">Clear</button>` : ""}
       </div>
@@ -923,15 +1157,30 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         <button type="button" class="g-btn sm" onclick="JN.sleepStep(-0.5)">−0.5h</button>
         <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
       </div>
-      ${jSleepWeekChart(weekDays, jd)}
     </div>`;
   };
   const vJrnWeekGraph = (d) => {
     const days = jWeekDays(d),
-      en = jLineSvg(days, d, "energy", 1, 4, [[1, "Lo"], [2, "St"], [3, "Gd"], [4, "Hi"]], (v) => ENERGY_LBL[v] || v),
-      st = jLineSvg(days, d, "stress", 0, 10, [[0, "0"], [5, "5"], [10, "10"]]),
-      pn = jLineSvg(days, d, "pain", 0, 10, [[0, "0"], [5, "5"], [10, "10"]]);
-    return `<div class="q-card jt-week-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class="jt-head"><b>📊 Weekly Morning vs Night</b><small>${days[0].slice(5)} → ${days[6].slice(5)}</small></div><div class="jt-legend"><span><i style="background:#e5962c"></i>☀️ Morning</span><span><i class="dash" style="border-color:#7d63d8"></i>🌙 Night</span></div><div class="jt-grid"><div class="jt-mini"><div class="jt-mini-h"><b>⚡ Energy</b><small>☀️ ${en.amAvg} · 🌙 ${en.pmAvg}</small></div>${en.svg}</div><div class="jt-mini"><div class="jt-mini-h"><b>😰 Stress</b><small>☀️ ${st.amAvg} · 🌙 ${st.pmAvg}</small></div>${st.svg}</div><div class="jt-mini"><div class="jt-mini-h"><b>🩹 Pain</b><small>☀️ ${pn.amAvg} · 🌙 ${pn.pmAvg}</small></div>${pn.svg}</div></div></div>`;
+      slp = jSleepWeekChart(days, d),
+      en = jLineSvg(days, d, "energy", 1, 10, [[1, "1"], [4, "4"], [7, "7"], [10, "10"]], (v) => ENERGY_LBL[v] || v),
+      st = jLineSvg(days, d, "stress", 0, 10, [[0, "0"], [3, "3"], [7, "7"], [10, "10"]]),
+      pn = jLineSvg(days, d, "pain", 0, 10, [[0, "0"], [3, "3"], [7, "7"], [10, "10"]]);
+    return `<div class="q-card jt-week-card" style="--qc:#8f6fe0;display:block;cursor:default">
+      <div class="jt-head"><b>📊 Weekly Health Graphs (4)</b><small>${days[0].slice(5)} → ${days[6].slice(5)}</small></div>
+      <div class="jt-legend">
+        <span><i style="background:#3ea46c"></i>Good</span>
+        <span><i style="background:#e5b832"></i>Mid</span>
+        <span><i style="background:#e05a68"></i>Alert</span>
+        <span><i style="background:#6c6391"></i>AM</span>
+        <span><i class="dash" style="border-color:#7d63d8"></i>PM</span>
+      </div>
+      <div class="jt-grid jt-grid-4">
+        <div class="jt-mini"><div class="jt-mini-h"><b>🌙 Sleep</b><small>${esc(slp.avgH)} · &lt;6 red · 7+ green</small></div>${slp.html}</div>
+        <div class="jt-mini"><div class="jt-mini-h"><b>⚡ Energy</b><small>☀️ ${en.amAvg} · 🌙 ${en.pmAvg} · 1–3 red · 7–10 green</small></div>${en.svg}</div>
+        <div class="jt-mini"><div class="jt-mini-h"><b>😰 Stress</b><small>☀️ ${st.amAvg} · 🌙 ${st.pmAvg} · &lt;3 green · 7+ red</small></div>${st.svg}</div>
+        <div class="jt-mini"><div class="jt-mini-h"><b>🩹 Pain</b><small>☀️ ${pn.amAvg} · 🌙 ${pn.pmAvg} · &lt;3 green · 7+ red</small></div>${pn.svg}</div>
+      </div>
+    </div>`;
   };
   const jf = (j, s, k, l, r, fbKey) =>
     `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
@@ -982,18 +1231,20 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
       jManifestFocusCard(j) +
       `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
-      jSleepGauge(j) +
       (jt == "am"
         ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
           jCheckCard(jd, "am", feels) +
-          jf(j, "am", "int", "Today's intention") +
-          jf(j, "am", "goal", "Top goal today")
+          (window.WL_PLAN
+            ? `<div class="q-card j-plan-link" style="--qc:#d9a93b;display:block;cursor:default;margin-bottom:7px"><div class="j-plan-head"><div class="q-title" style="margin:0">🎯 Top Priorities &amp; Today's Goal</div><button type="button" class="g-btn sm" onclick="WL_PLAN.openCal('${jd}')">⇄ Calendar</button></div><small class="g-sub" style="display:block;margin:2px 0 6px">Synced with Calendar for ${esc(jd)}</small><div class="j-pri-list">${[0, 1, 2, 3].map((i) => window.WL_PLAN.priHtml(jd, i)).join("")}</div><label class="fl" style="display:block;margin-top:8px">Today's goal<textarea rows="2" oninput="WL_PLAN.goalSet('${jd}',this.value)" placeholder="Main focus for ${esc(jd)}…">${esc(window.WL_PLAN.goalGet(jd))}</textarea></label></div>`
+            : jf(j, "am", "goal", "Top goal today")) +
+          jf(j, "am", "int", "Today's intention")
         : jCheckCard(jd, "pm", feels) +
           jf(j, "pm", "day", "How's your day?", 3, "well") +
           jf(j, "pm", "win", "A win I'm celebrating") +
           jf(j, "pm", "les", "A lesson I learned") +
           `<button class="g-btn sm" onclick="JN.tolog()" style="margin-bottom:7px">📚 Add lesson to my Logs</button>` +
           jf(j, "pm", "ref", "Reflection", 3)) +
+      jSleepGauge(j) +
       vJrnWeekGraph(jd)
     );
   };
@@ -1132,6 +1383,95 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       save();
       R();
     },
+    feelTog: (tagId) => {
+      const hit = ensureFeelTags().find((t) => t.id === tagId);
+      if (!hit) return;
+      JN.feel(hit.name);
+    },
+    feelMgr: () => {
+      feelMgrOpen = !feelMgrOpen;
+      if (!feelMgrOpen) {
+        feelEditId = null;
+        feelDelId = null;
+        feelErr = "";
+      }
+      R();
+    },
+    feelAdd: () => {
+      const name = (v("jt_fn") || "").trim();
+      const cat = normFeelCat(v("jt_fc") || "Positive");
+      if (!name) {
+        feelErr = "Enter a mood name first.";
+        R();
+        return;
+      }
+      const list = ensureFeelTags();
+      if (list.some((t) => t.name.toLowerCase() === name.toLowerCase())) {
+        feelErr = `“${name}” is already in your moods.`;
+        R();
+        return;
+      }
+      list.push({ id: id(), name, cat });
+      feelErr = "";
+      save();
+      R();
+    },
+    feelEdit: (tagId) => {
+      feelEditId = tagId || null;
+      feelDelId = null;
+      feelErr = "";
+      R();
+    },
+    feelSave: (tagId) => {
+      const list = ensureFeelTags();
+      const item = list.find((t) => t.id === tagId);
+      if (!item) return;
+      const nextName = (v("jt_en") || "").trim();
+      const nextCat = normFeelCat(v("jt_ec") || item.cat);
+      if (!nextName) {
+        feelErr = "Mood name cannot be empty.";
+        R();
+        return;
+      }
+      if (
+        list.some(
+          (t) =>
+            t.id !== tagId && t.name.toLowerCase() === nextName.toLowerCase(),
+        )
+      ) {
+        feelErr = `Another mood is already named “${nextName}”.`;
+        R();
+        return;
+      }
+      const oldName = item.name;
+      item.name = nextName;
+      item.cat = nextCat;
+      if (oldName !== nextName) {
+        Object.values(S.jr || {}).forEach((entry) => {
+          if (entry && Array.isArray(entry.feel)) {
+            entry.feel = entry.feel.map((n) => (n === oldName ? nextName : n));
+          }
+        });
+      }
+      feelEditId = null;
+      feelErr = "";
+      save();
+      R();
+    },
+    feelDel: (tagId) => {
+      const list = ensureFeelTags();
+      if (feelDelId !== tagId) {
+        feelDelId = tagId;
+        R();
+        return;
+      }
+      S.feelTags = list.filter((t) => t.id !== tagId);
+      feelDelId = null;
+      if (feelEditId === tagId) feelEditId = null;
+      feelErr = "";
+      save();
+      R();
+    },
     wx: (i) => {
       const j = (S.jr[jd] = S.jr[jd] || {});
       j.wx = j.wx === i ? null : i;
@@ -1181,18 +1521,407 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
 
   /* ================= LOGS (books + lessons) ================= */
   let lt = "b";
-  const BS = ["📖 Reading", "✅ Finished", "🔖 Want to read"];
-  const vLog = () =>
-    `<div class=tabs><button class="${lt == "b" ? "on" : ""}" onclick="LG.tab('b')">📚 Book logs</button><button class="${lt == "l" ? "on" : ""}" onclick="LG.tab('l')">💡 Lessons learnt</button></div>` +
-    (lt == "b"
-      ? `<input id=lbt placeholder="Book title"><div class=row><input id=lba placeholder="Author"><select id=lbs style="max-width:140px">${BS.map((s, i) => `<option value=${i}>${s}</option>`).join("")}</select></div><button style="width:100%" onclick="LG.badd()">Add book</button>` +
-        [...S.lg.books]
-          .reverse()
-          .map(
-            (b) =>
-              `<div class=card><div class=row><b>${esc(b.t)}</b><button class=s onclick="LG.bdel('${b.id}')">${dc == b.id ? "Delete?" : "✕"}</button></div><small>${esc(b.a)} · added ${b.d}</small><div class=row><button class=s onclick="LG.bnext('${b.id}')">${BS[b.s]}</button><select onchange="LG.bset('${b.id}','r',+this.value)">${[0, 1, 2, 3, 4, 5].map((n) => `<option value=${n} ${n == b.r ? "selected" : ""}>${n ? "★".repeat(n) : "No rating"}</option>`).join("")}</select></div><textarea rows=2 placeholder="Notes…" onchange="LG.bset('${b.id}','n',this.value)">${esc(b.n)}</textarea></div>`,
+  let btSelId = null;
+  let btShelf = "genre";
+  let btFilterGenre = "";
+  let btFilterFmt = "";
+  let btFilterRating = 0;
+  let btAddOpen = false;
+  let btTaxOpen = false;
+  let btTaxEdit = null;
+  let btTaxDel = null;
+  let btTaxErr = "";
+  let btYear = new Date().getFullYear();
+  const BS = ["📖 Reading", "✅ Finished", "🔖 Want to read", "🛍 Wishlist"];
+  const BT_GENRES = ["Fiction", "Romance", "Thriller", "Fantasy", "Self-Help", "Finance", "Business", "Mystery", "Biography", "Sci-Fi", "Non-Fiction", "Other"];
+  const BT_FMTS = ["Paperback", "Hardcover", "E-Book", "Audiobook"];
+  const ensureBtList = (key, defaults, bookField) => {
+    if (!Array.isArray(S[key])) {
+      const seen = new Set();
+      const out = [];
+      const push = (val) => {
+        const clean = String(val || "").trim();
+        if (!clean || seen.has(clean.toLowerCase())) return;
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+      };
+      defaults.forEach(push);
+      (Array.isArray(S.lg?.books) ? S.lg.books : []).forEach((b) => push(b[bookField]));
+      S[key] = out;
+    }
+    return S[key];
+  };
+  const ensureBtGenres = () => ensureBtList("btGenres", BT_GENRES, "g");
+  const ensureBtFmts = () => ensureBtList("btFmts", BT_FMTS, "fmt");
+  const BT_SPINES = [
+    { bg: "#b5d8fa", ink: "#1b2840" }, // sky blue
+    { bg: "#f7b7d2", ink: "#3c1c2c" }, // pastel pink
+    { bg: "#c6bdf9", ink: "#251f47" }, // lavender
+    { bg: "#a9e5d1", ink: "#16382d" }, // mint
+    { bg: "#fce6a2", ink: "#3c3012" }, // butter yellow
+    { bg: "#f9c9b6", ink: "#412115" }, // peach
+  ];
+  const BT_CHART_COLORS = ["#9ec5fe", "#f7b7d2", "#c6bdf9", "#a9e5d1", "#fce6a2", "#f9c9b6", "#b2e2f2", "#e2c2ff", "#ffd6a5", "#caffbf"];
+  const btColorFor = (str) => {
+    const s = String(str || "");
+    let h = 0;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return BT_SPINES[h % BT_SPINES.length];
+  };
+  const btNormBook = (b) => {
+    const col = b.col || btColorFor((b.t || "") + (b.g || "")).bg;
+    const sp = BT_SPINES.find((x) => x.bg === col) || btColorFor(b.t || "");
+    return {
+      ...b,
+      t: b.t || "Untitled",
+      a: b.a || "",
+      g: b.g || "Fiction",
+      fmt: b.fmt || "Paperback",
+      s: typeof b.s === "number" ? b.s : 0,
+      r: +b.r || 0,
+      pages: +b.pages || 0,
+      sd: b.sd || b.d || "",
+      fd: b.fd || "",
+      q: b.q || "",
+      n: b.n || "",
+      fav: !!b.fav,
+      col: sp.bg,
+      ink: sp.ink,
+    };
+  };
+  const btDonutSvg = (title, items) => {
+    const total = items.reduce((s, x) => s + x.v, 0);
+    if (!total) {
+      return `<div class="bt-donut-card"><div class="bt-card-lbl">${esc(title)}</div><div class="bt-donut-empty">No data yet</div></div>`;
+    }
+    const R = 36, C = 2 * Math.PI * R;
+    let acc = 0;
+    const slices = items.map((it, idx) => {
+      const frac = it.v / total;
+      const len = frac * C;
+      const col = BT_CHART_COLORS[idx % BT_CHART_COLORS.length];
+      const seg = `<circle cx="50" cy="50" r="${R}" fill="none" stroke="${col}" stroke-width="15" stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 50 50)"><title>${esc(it.k)}: ${it.v} (${Math.round(frac * 100)}%)</title></circle>`;
+      acc += len;
+      return { seg, col, k: it.k, v: it.v, pct: Math.round(frac * 1000) / 10 };
+    });
+    const legend = slices
+      .slice(0, 6)
+      .map(
+        (sl) =>
+          `<div class="bt-dleg-row"><i style="background:${sl.col}"></i><span>${esc(sl.k)}</span><b>${sl.pct}%</b></div>`,
+      )
+      .join("");
+    return `<div class="bt-donut-card">
+      <div class="bt-card-lbl">${esc(title)}</div>
+      <div class="bt-donut-body">
+        <svg viewBox="0 0 100 100" class="bt-donut-svg">
+          <circle cx="50" cy="50" r="${R}" fill="none" class="bt-donut-track" stroke-width="15"/>
+          ${slices.map((x) => x.seg).join("")}
+          <text x="50" y="54" text-anchor="middle" font-size="14" font-weight="800" class="bt-donut-num">${total}</text>
+        </svg>
+        <div class="bt-dleg">${legend}</div>
+      </div>
+    </div>`;
+  };
+  const btShelfHtml = (books, label, filterHtml) => {
+    const decors = ["🪴", "🕯️", "💐", "🐱", "🌿", "🧸"];
+    const rows = [];
+    const perRow = 7;
+    for (let i = 0; i < books.length; i += perRow) rows.push(books.slice(i, i + perRow));
+    while (rows.length < 3) rows.push([]);
+    const shelves = rows
+      .map((row, ri) => {
+        if (!row.length) {
+          return `<div class="bt-shelf-row"><span class="bt-decor">${decors[ri % decors.length]}</span><span class="bt-shelf-hint">${ri === 0 ? "Add a book to fill this shelf" : ""}</span><span class="bt-decor">${decors[(ri + 2) % decors.length]}</span></div>`;
+        }
+        const vert = row.slice(0, Math.min(row.length, 5));
+        const stacked = row.slice(5);
+        const vertHtml = vert
+          .map((b, bi) => {
+            const h = 68 + ((b.t.length * 7 + bi * 11) % 24);
+            const active = btSelId === b.id;
+            return `<button type="button" class="bt-spine${active ? " on" : ""}" style="background:${b.col};color:${b.ink};height:${h}px" onclick="LG.pick('${b.id}')" title="${esc(b.t)}${b.a ? " — " + esc(b.a) : ""}"><span>${esc(b.t.length > 22 ? b.t.slice(0, 21) + "…" : b.t)}</span></button>`;
+          })
+          .join("");
+        const stackHtml = stacked.length
+          ? `<div class="bt-stack">${stacked
+              .map(
+                (b) =>
+                  `<button type="button" class="bt-flat${btSelId === b.id ? " on" : ""}" style="background:${b.col};color:${b.ink}" onclick="LG.pick('${b.id}')" title="${esc(b.t)}">${esc(b.t.length > 20 ? b.t.slice(0, 19) + "…" : b.t)}</button>`,
+              )
+              .join("")}</div>`
+          : "";
+        return `<div class="bt-shelf-row">${ri % 2 === 0 ? `<span class="bt-decor">${decors[ri % decors.length]}</span>` : ""}${vertHtml}${stackHtml}${ri % 2 === 1 ? `<span class="bt-decor">${decors[(ri + 1) % decors.length]}</span>` : ""}</div>`;
+      })
+      .join("");
+    return `<div class="bt-shelf-card">
+      <div class="bt-shelf-head"><b>${esc(label)}</b>${filterHtml}</div>
+      <div class="bt-bookcase">${shelves}</div>
+    </div>`;
+  };
+  const vBooksDashboard = () => {
+    const rawBooks = Array.isArray(S.lg?.books) ? S.lg.books : [];
+    const books = rawBooks.map(btNormBook);
+    const total = books.length;
+    const completed = books.filter((b) => b.s === 1);
+    const reading = books.filter((b) => b.s === 0);
+    const tbr = books.filter((b) => b.s === 2);
+    const wishlist = books.filter((b) => b.s === 3);
+    const favs = books.filter((b) => b.fav || b.r === 5);
+    const compPct = total ? ((completed.length / total) * 100).toFixed(1) : "0.0";
+
+    const countBy = (fn) => {
+      const m = new Map();
+      books.forEach((b) => {
+        const k = fn(b);
+        if (!k) return;
+        m.set(k, (m.get(k) || 0) + 1);
+      });
+      return [...m.entries()].map(([k, v]) => ({ k, v })).sort((a, b) => b.v - a.v);
+    };
+    const genreCounts = countBy((b) => b.g);
+    const fmtCounts = countBy((b) => b.fmt);
+    const authorCounts = countBy((b) => b.a.trim());
+    const ratingCounts = [5, 4, 3, 2, 1]
+      .map((r) => ({ k: "★".repeat(r), v: books.filter((b) => b.r === r).length }))
+      .filter((x) => x.v > 0);
+    const topGenre = genreCounts[0]?.k || "—";
+    const topFmt = fmtCounts[0]?.k || "—";
+    const topAuthor = authorCounts[0]?.k || "—";
+
+    // Monthly bar chart (Jan-Dec)
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const mDone = Array(12).fill(0);
+    const mStart = Array(12).fill(0);
+    books.forEach((b) => {
+      if (b.fd && b.fd.startsWith(String(btYear) + "-")) {
+        const mi = +b.fd.slice(5, 7) - 1;
+        if (mi >= 0 && mi < 12) mDone[mi]++;
+      } else if (b.s === 1 && b.d && b.d.startsWith(String(btYear) + "-")) {
+        const mi = +b.d.slice(5, 7) - 1;
+        if (mi >= 0 && mi < 12) mDone[mi]++;
+      }
+      if (b.sd && b.sd.startsWith(String(btYear) + "-")) {
+        const mi = +b.sd.slice(5, 7) - 1;
+        if (mi >= 0 && mi < 12) mStart[mi]++;
+      }
+    });
+    const mMax = Math.max(1, ...mDone, ...mStart);
+    const barSvg = `<svg viewBox="0 0 360 112" class="bt-bar-svg" role="img" aria-label="Monthly reading chart">
+      ${[0, 0.5, 1]
+        .map((r) => {
+          const y = 14 + (1 - r) * 74;
+          return `<line x1="22" y1="${y.toFixed(1)}" x2="352" y2="${y.toFixed(1)}" class="bt-bar-grid" stroke-width="1"/><text x="18" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="8" class="bt-bar-lbl">${Math.round(mMax * r)}</text>`;
+        })
+        .join("")}
+      ${months
+        .map((mn, i) => {
+          const cw = 330 / 12;
+          const x = 22 + i * cw;
+          const h1 = (mStart[i] / mMax) * 74;
+          const h2 = (mDone[i] / mMax) * 74;
+          return `<rect x="${(x + 4).toFixed(1)}" y="${(88 - h1).toFixed(1)}" width="${Math.max(5, cw * 0.32).toFixed(1)}" height="${Math.max(2, h1).toFixed(1)}" rx="2" fill="#c6bdf9"><title>${mn} ${btYear} · Started/Added: ${mStart[i]}</title></rect>
+            <rect x="${(x + 4 + Math.max(6, cw * 0.36)).toFixed(1)}" y="${(88 - h2).toFixed(1)}" width="${Math.max(5, cw * 0.32).toFixed(1)}" height="${Math.max(2, h2).toFixed(1)}" rx="2" fill="#f7b7d2"><title>${mn} ${btYear} · Completed: ${mDone[i]}</title></rect>
+            <text x="${(x + cw / 2).toFixed(1)}" y="103" text-anchor="middle" font-size="7.5" class="bt-bar-lbl">${mn}</text>`;
+        })
+        .join("")}
+    </svg>`;
+
+    // Active quote
+    const quoteBook = books.find((b) => b.id === btSelId && b.q) || books.find((b) => b.q);
+    const quoteText = quoteBook
+      ? quoteBook.q
+      : "“A reader lives a thousand lives before he dies. Add a favourite quote to any book to feature it here.”";
+
+    // Bookshelf filters
+    const genreBooks = btFilterGenre ? books.filter((b) => b.g === btFilterGenre) : books;
+    const fmtBooks = btFilterFmt ? books.filter((b) => b.fmt === btFilterFmt) : books;
+    const ratingBooks = btFilterRating ? books.filter((b) => b.r === btFilterRating) : books.filter((b) => b.r > 0);
+    const savedGenres = ensureBtGenres();
+    const savedFmts = ensureBtFmts();
+    const genreOpts = [...new Set([...savedGenres, ...books.map((b) => b.g)])];
+    const fmtOpts = [...new Set([...savedFmts, ...books.map((b) => b.fmt)])];
+
+    const shelfTabs = `<div class="bt-shelf-tabs">
+      <button type="button" class="${btShelf === "genre" ? "on" : ""}" onclick="LG.shelf('genre')">Genre Shelf</button>
+      <button type="button" class="${btShelf === "format" ? "on" : ""}" onclick="LG.shelf('format')">Format Shelf</button>
+      <button type="button" class="${btShelf === "rating" ? "on" : ""}" onclick="LG.shelf('rating')">Rating Shelf</button>
+    </div>`;
+    const activeShelf =
+      btShelf === "format"
+        ? btShelfHtml(
+            fmtBooks,
+            "FORMAT BOOKSHELF",
+            `<select onchange="LG.fFmt(this.value)"><option value="">All formats</option>${fmtOpts.map((f) => `<option value="${esc(f)}" ${btFilterFmt === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select>`,
           )
-          .join("")
+        : btShelf === "rating"
+          ? btShelfHtml(
+              ratingBooks,
+              "RATING BOOKSHELF",
+              `<select onchange="LG.fRat(+this.value)"><option value="0">All rated</option>${[5, 4, 3, 2, 1].map((r) => `<option value="${r}" ${btFilterRating === r ? "selected" : ""}>${"★".repeat(r)}</option>`).join("")}</select>`,
+            )
+          : btShelfHtml(
+              genreBooks,
+              "GENRE BOOKSHELF",
+              `<select onchange="LG.fGenre(this.value)"><option value="">All genres</option>${genreOpts.map((g) => `<option value="${esc(g)}" ${btFilterGenre === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>`,
+            );
+
+    // Book finder / review card
+    const selBook = books.find((b) => b.id === btSelId) || books[books.length - 1] || null;
+    if (selBook && btSelId !== selBook.id) btSelId = selBook.id;
+    const finderHtml = selBook
+      ? `<div class="bt-finder-card">
+          <div class="bt-finder-head"><b>🔎 BOOK FINDER &amp; REVIEW</b><select onchange="LG.pick(this.value)">${books.map((b) => `<option value="${b.id}" ${b.id === selBook.id ? "selected" : ""}>${esc(b.t)}</option>`).join("")}</select></div>
+          <div class="bt-finder-body">
+            <div class="bt-cover-lg" style="background:${selBook.col};color:${selBook.ink}">
+              <span>${esc(selBook.t)}</span>
+              <small>${esc(selBook.a || "Unknown author")}</small>
+              <em>${selBook.r ? "★".repeat(selBook.r) : "Unrated"}</em>
+            </div>
+            <div class="bt-finder-fields">
+              <label>Title<input value="${esc(selBook.t)}" onchange="LG.bset('${selBook.id}','t',this.value)"></label>
+              <label>Author<input value="${esc(selBook.a)}" onchange="LG.bset('${selBook.id}','a',this.value)"></label>
+              <label>Genre<select onchange="LG.bset('${selBook.id}','g',this.value)">${genreOpts.map((g) => `<option value="${esc(g)}" ${selBook.g === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></label>
+              <label>Format<select onchange="LG.bset('${selBook.id}','fmt',this.value)">${fmtOpts.map((f) => `<option value="${esc(f)}" ${selBook.fmt === f ? "selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
+              <label>Status<select onchange="LG.bset('${selBook.id}','s',+this.value)">${BS.map((lbl, i) => `<option value="${i}" ${selBook.s === i ? "selected" : ""}>${lbl}</option>`).join("")}</select></label>
+              <label>Rating<select onchange="LG.bset('${selBook.id}','r',+this.value)">${[0, 1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === selBook.r ? "selected" : ""}>${n ? "★".repeat(n) : "No rating"}</option>`).join("")}</select></label>
+              <label>Start<input type="date" value="${esc(selBook.sd)}" onchange="LG.bset('${selBook.id}','sd',this.value)"></label>
+              <label>Finish<input type="date" value="${esc(selBook.fd)}" onchange="LG.bset('${selBook.id}','fd',this.value)"></label>
+              <label>Pages<input type="number" min="0" value="${selBook.pages || ""}" onchange="LG.bset('${selBook.id}','pages',+this.value||0)"></label>
+              <label class="bt-fav-tog"><button type="button" class="bt-pill-btn${selBook.fav ? " on" : ""}" onclick="LG.bset('${selBook.id}','fav',${!selBook.fav})">${selBook.fav ? "💖 Favourite" : "🤍 Mark fav"}</button><button type="button" class="bt-pill-btn del" onclick="LG.bdel('${selBook.id}')">${dc === selBook.id ? "Confirm?" : "🗑 Delete"}</button></label>
+            </div>
+          </div>
+          <label class="bt-ta">Book Review / Notes<textarea rows="3" placeholder="Write your thoughts & review…" onchange="LG.bset('${selBook.id}','n',this.value)">${esc(selBook.n)}</textarea></label>
+          <label class="bt-ta">Favourite Quote<textarea rows="2" placeholder="Save a favourite line from this book…" onchange="LG.bset('${selBook.id}','q',this.value)">${esc(selBook.q)}</textarea></label>
+        </div>`
+      : `<div class="bt-finder-card"><div class="bt-donut-empty">Add your first book to unlock your pastel bookshelf &amp; review card.</div></div>`;
+
+    const miniStrip = (title, arr, emptyMsg) => `<div class="bt-mini-section">
+      <div class="bt-card-lbl">${esc(title)} <span>(${arr.length})</span></div>
+      ${
+        arr.length
+          ? `<div class="bt-mini-grid">${arr
+              .map(
+                (b) =>
+                  `<button type="button" class="bt-mini-book${btSelId === b.id ? " on" : ""}" onclick="LG.pick('${b.id}')"><div class="bt-mini-cover" style="background:${b.col};color:${b.ink}"><b>${esc(b.t.length > 26 ? b.t.slice(0, 25) + "…" : b.t)}</b></div><small>${esc(b.a || b.g)}</small><em>${b.r ? "★".repeat(b.r) : BS[b.s].split(" ")[0]}</em></button>`,
+              )
+              .join("")}</div>`
+          : `<div class="bt-mini-empty">${esc(emptyMsg)}</div>`
+      }
+    </div>`;
+
+    const addForm = btAddOpen
+      ? `<div class="bt-add-form">
+          <div class="bt-add-grid">
+            <label>Book Title<input id="lbt" placeholder="Title"></label>
+            <label>Author<input id="lba" placeholder="Author"></label>
+            <label>Genre<select id="lbg">${genreOpts.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}</select></label>
+            <label>Format<select id="lbf">${fmtOpts.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("")}</select></label>
+            <label>Status<select id="lbs">${BS.map((s, i) => `<option value="${i}">${s}</option>`).join("")}</select></label>
+            <label>Pages<input id="lbp" type="number" min="0" placeholder="320"></label>
+          </div>
+          <div class="bt-add-acts">
+            <button type="button" class="bt-pill-btn" onclick="LG.toggleAdd()">Cancel</button>
+            <button type="button" class="bt-pill-btn pri" onclick="LG.badd()">＋ Add to Shelf</button>
+          </div>
+        </div>`
+      : "";
+
+    const renderTaxCol = (kind, label, list, bookField) => {
+      const counts = {};
+      books.forEach((b) => {
+        counts[b[bookField]] = (counts[b[bookField]] || 0) + 1;
+      });
+      return `<div class="bt-tax-col">
+        <div class="bt-card-lbl">${label} <span>(${list.length})</span></div>
+        <div class="bt-tax-add">
+          <input id="bt_new_${kind}" placeholder="New ${kind === "g" ? "genre" : "format"}…" onkeydown="if(event.key==='Enter'){event.preventDefault();LG.taxAdd('${kind}');}">
+          <button type="button" class="bt-pill-btn pri" onclick="LG.taxAdd('${kind}')">＋ Add</button>
+        </div>
+        <div class="bt-tax-list">${list
+          .map((item, idx) => {
+            const isEdit = btTaxEdit && btTaxEdit.kind === kind && btTaxEdit.idx === idx;
+            const isDel = btTaxDel === `${kind}:${idx}`;
+            const cnt = counts[item] || 0;
+            if (isEdit) {
+              return `<div class="bt-tax-item is-edit">
+                <input id="bt_ed_${kind}_${idx}" value="${esc(item)}" onkeydown="if(event.key==='Enter'){event.preventDefault();LG.taxSave('${kind}',${idx});}">
+                <button type="button" class="bt-pill-btn pri" onclick="LG.taxSave('${kind}',${idx})">Save</button>
+                <button type="button" class="bt-pill-btn" onclick="LG.taxEdit(null)">Cancel</button>
+              </div>`;
+            }
+            return `<div class="bt-tax-item">
+              <span>${esc(item)}${cnt ? ` <small>(${cnt})</small>` : ""}</span>
+              <div class="bt-tax-acts">
+                <button type="button" class="bt-pill-btn" onclick="LG.taxEdit('${kind}',${idx})" aria-label="Edit">✎</button>
+                <button type="button" class="bt-pill-btn del${isDel ? " is-sure" : ""}" onclick="LG.taxDel('${kind}',${idx})" aria-label="Delete">${isDel ? "?" : "✕"}</button>
+              </div>
+            </div>`;
+          })
+          .join("")}</div>
+      </div>`;
+    };
+    const taxMgr = btTaxOpen
+      ? `<div class="bt-tax-mgr">
+          ${btTaxErr ? `<small class="bt-tax-err">${esc(btTaxErr)}</small>` : ""}
+          <div class="bt-tax-grid">
+            ${renderTaxCol("g", "GENRES", savedGenres, "g")}
+            ${renderTaxCol("f", "FORMATS", savedFmts, "fmt")}
+          </div>
+        </div>`
+      : "";
+
+    return `<div class="bt-dash">
+      <div class="bt-head">
+        <div>
+          <h3>My Book Tracker</h3>
+          <small>Your pastel bookshelf &amp; reading analytics</small>
+        </div>
+        <div class="bt-head-acts">
+          <button type="button" class="bt-pill-btn" onclick="LG.taxToggle()">${btTaxOpen ? "Hide edit" : "⚙ Genres & Formats"}</button>
+          <button type="button" class="bt-pill-btn pri" onclick="LG.toggleAdd()">${btAddOpen ? "Hide form" : "＋ Add Book"}</button>
+        </div>
+      </div>
+      ${taxMgr}
+      ${addForm}
+      <div class="bt-kpis">
+        <div class="bt-kpi"><span>TOTAL BOOKS</span><b>${total}</b></div>
+        <div class="bt-kpi"><span>COMPLETED</span><b>${completed.length}</b></div>
+        <div class="bt-kpi"><span>COMPLETION</span><b>${compPct}%</b></div>
+        <div class="bt-kpi"><span>TOP GENRE</span><b>${esc(topGenre)}</b></div>
+        <div class="bt-kpi"><span>TOP FORMAT</span><b>${esc(topFmt)}</b></div>
+        <div class="bt-kpi"><span>TOP AUTHOR</span><b>${esc(topAuthor)}</b></div>
+      </div>
+      <div class="bt-quote-card">
+        <span class="bt-qmark">❝</span>
+        <p>${esc(quoteText)}</p>
+        ${quoteBook ? `<small>— ${esc(quoteBook.t)}${quoteBook.a ? ` by ${esc(quoteBook.a)}` : ""}</small>` : ""}
+      </div>
+      <div class="bt-donuts">
+        ${btDonutSvg("GENRE", genreCounts)}
+        ${btDonutSvg("FORMAT", fmtCounts)}
+        ${btDonutSvg("RATING", ratingCounts)}
+      </div>
+      <div class="bt-bar-card">
+        <div class="bt-bar-head">
+          <div class="bt-card-lbl">MONTHLY READING · ${btYear}</div>
+          <div class="bt-bar-leg"><span><i style="background:#c6bdf9"></i>Started</span><span><i style="background:#f7b7d2"></i>Completed</span><button type="button" class="bt-yr-btn" onclick="LG.yrNav(-1)">◀</button><button type="button" class="bt-yr-btn" onclick="LG.yrNav(1)">▶</button></div>
+        </div>
+        ${barSvg}
+      </div>
+      ${shelfTabs}
+      ${activeShelf}
+      ${finderHtml}
+      ${miniStrip("📖 BOOKS IN PROGRESS", reading, "No books currently being read.")}
+      ${miniStrip("🔖 NEXT BOOKS TO READ (TBR)", tbr, "No books in your TBR list yet.")}
+      ${miniStrip("🛍 WISHLIST BOOKS TO BUY", wishlist, "No books on your wishlist yet.")}
+      ${miniStrip("💖 MY FAVOURITE BOOKS", favs, "Rate a book 5★ or tap Mark fav to feature it here.")}
+    </div>`;
+  };
+  const vLog = () =>
+    `<div class=tabs><button class="${lt == "b" ? "on" : ""}" onclick="LG.tab('b')">📚 Book Tracker</button><button class="${lt == "l" ? "on" : ""}" onclick="LG.tab('l')">💡 Lessons learnt</button></div>` +
+    (lt == "b"
+      ? vBooksDashboard()
       : `<textarea id=llt rows=3 placeholder="What did I learn?"></textarea><button style="width:100%" onclick="LG.ladd()">Add lesson</button>` +
         [...S.lg.lessons]
           .reverse()
@@ -1206,38 +1935,183 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       lt = k;
       R();
     },
+    toggleAdd: () => {
+      btAddOpen = !btAddOpen;
+      R();
+    },
+    taxToggle: () => {
+      btTaxOpen = !btTaxOpen;
+      if (!btTaxOpen) {
+        btTaxEdit = null;
+        btTaxDel = null;
+        btTaxErr = "";
+      }
+      R();
+    },
+    taxAdd: (kind) => {
+      const list = kind === "g" ? ensureBtGenres() : ensureBtFmts();
+      const name = (v(`bt_new_${kind}`) || "").trim();
+      if (!name) {
+        btTaxErr = `Enter a ${kind === "g" ? "genre" : "format"} name first.`;
+        R();
+        return;
+      }
+      if (list.some((x) => x.toLowerCase() === name.toLowerCase())) {
+        btTaxErr = `“${name}” already exists.`;
+        R();
+        return;
+      }
+      list.push(name);
+      btTaxErr = "";
+      save();
+      R();
+    },
+    taxEdit: (kind, idx) => {
+      btTaxEdit = kind ? { kind, idx } : null;
+      btTaxDel = null;
+      btTaxErr = "";
+      R();
+    },
+    taxSave: (kind, idx) => {
+      const list = kind === "g" ? ensureBtGenres() : ensureBtFmts();
+      const oldName = list[idx];
+      if (oldName == null) return;
+      const nextName = (v(`bt_ed_${kind}_${idx}`) || "").trim();
+      if (!nextName) {
+        btTaxErr = "Name cannot be empty.";
+        R();
+        return;
+      }
+      if (
+        list.some(
+          (x, i) => i !== idx && x.toLowerCase() === nextName.toLowerCase(),
+        )
+      ) {
+        btTaxErr = `“${nextName}” already exists.`;
+        R();
+        return;
+      }
+      list[idx] = nextName;
+      const field = kind === "g" ? "g" : "fmt";
+      (Array.isArray(S.lg?.books) ? S.lg.books : []).forEach((b) => {
+        if ((b[field] || "") === oldName) b[field] = nextName;
+      });
+      if (kind === "g" && btFilterGenre === oldName) btFilterGenre = nextName;
+      if (kind === "f" && btFilterFmt === oldName) btFilterFmt = nextName;
+      btTaxEdit = null;
+      btTaxErr = "";
+      save();
+      R();
+    },
+    taxDel: (kind, idx) => {
+      const list = kind === "g" ? ensureBtGenres() : ensureBtFmts();
+      const target = list[idx];
+      if (target == null) return;
+      if (list.length <= 1) {
+        btTaxErr = `Keep at least one ${kind === "g" ? "genre" : "format"}.`;
+        R();
+        return;
+      }
+      const delKey = `${kind}:${idx}`;
+      if (btTaxDel !== delKey) {
+        btTaxDel = delKey;
+        btTaxErr = "";
+        R();
+        return;
+      }
+      list.splice(idx, 1);
+      const fallback = list[0];
+      const field = kind === "g" ? "g" : "fmt";
+      (Array.isArray(S.lg?.books) ? S.lg.books : []).forEach((b) => {
+        if ((b[field] || "") === target) b[field] = fallback;
+      });
+      if (kind === "g" && btFilterGenre === target) btFilterGenre = "";
+      if (kind === "f" && btFilterFmt === target) btFilterFmt = "";
+      btTaxDel = null;
+      btTaxEdit = null;
+      btTaxErr = "";
+      save();
+      R();
+    },
+    shelf: (s) => {
+      btShelf = s;
+      R();
+    },
+    fGenre: (g) => {
+      btFilterGenre = g;
+      R();
+    },
+    fFmt: (f) => {
+      btFilterFmt = f;
+      R();
+    },
+    fRat: (r) => {
+      btFilterRating = r;
+      R();
+    },
+    yrNav: (delta) => {
+      btYear += delta;
+      R();
+    },
+    pick: (bid) => {
+      btSelId = bid;
+      R();
+    },
     badd: () => {
       const t = v("lbt").trim();
-      if (t) {
-        S.lg.books.push({
-          id: id(),
-          t,
-          a: v("lba"),
-          s: +v("lbs"),
-          r: 0,
-          n: "",
-          d: td(),
-        });
-        xp(3);
-        save();
-        R();
-      }
+      if (!t) return;
+      const g = v("lbg") || "Fiction";
+      const s = +v("lbs");
+      const newId = id();
+      const sp = btColorFor(t + g);
+      S.lg.books.push({
+        id: newId,
+        t,
+        a: v("lba").trim(),
+        g,
+        fmt: v("lbf") || "Paperback",
+        pages: +v("lbp") || 0,
+        s,
+        r: 0,
+        n: "",
+        q: "",
+        fav: false,
+        col: sp.bg,
+        d: td(),
+        sd: td(),
+        fd: s === 1 ? td() : "",
+      });
+      btSelId = newId;
+      btAddOpen = false;
+      xp(s === 1 ? 10 : 3);
+      save();
+      R();
     },
     bset: (i, f, x) => {
-      S.lg.books.find((b) => b.id == i)[f] = x;
+      const b = S.lg.books.find((y) => y.id == i);
+      if (!b) return;
+      const prevS = b.s;
+      b[f] = x;
+      if (f === "s" && x === 1 && !b.fd) b.fd = td();
+      if (f === "s" && x === 1 && prevS !== 1) xp(10);
       save();
-      if (f == "r") R();
+      if (f !== "n" && f !== "q" && f !== "t" && f !== "a") R();
     },
     bnext: (i) => {
       const b = S.lg.books.find((y) => y.id == i);
-      b.s = (b.s + 1) % 3;
-      if (b.s == 1) xp(10);
+      if (!b) return;
+      b.s = (b.s + 1) % BS.length;
+      if (b.s === 1) {
+        if (!b.fd) b.fd = td();
+        xp(10);
+      }
       save();
       R();
     },
     bdel: (i) => {
       if (sure(i)) {
         S.lg.books = S.lg.books.filter((b) => b.id != i);
+        if (btSelId === i) btSelId = null;
         save();
         R();
       }
