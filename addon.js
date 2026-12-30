@@ -973,7 +973,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         <div class="jt-feel-groups">${groupsHtml}</div>
       </div>`;
     }
-    return `<div class="q-card" style="--qc:${slot === "am" ? "#3f9c72" : "#7d63d8"};display:block;cursor:default;margin-bottom:7px"><div class=q-title>${title}</div><div class=row style="gap:6px"><label class=fl style="flex:1">Energy<select onchange="JN.chk('${slot}','energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${en === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl style="flex:1">Stress (0–10)<select onchange="JN.chk('${slot}','stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(st) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl style="flex:1">Pain (0–10)<select onchange="JN.chk('${slot}','pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(pn) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div>${moodHtml}</div>`;
+    return `<div class="q-card jrn-card" style="--qc:${slot === "am" ? "#3f9c72" : "#7d63d8"};display:block;cursor:default"><div class=q-title>${title}</div><div class="jrn-chk-grid"><label class=fl>Energy<select onchange="JN.chk('${slot}','energy',this.value)"><option value="">-</option>${[["low", "😴 Low"], ["okay", "🙂 Steady"], ["good", "✨ Good"], ["high", "⚡ High"]].map(([val, lbl]) => `<option value="${val}" ${en === val ? "selected" : ""}>${lbl}</option>`).join("")}</select></label><label class=fl>Stress (0–10)<select onchange="JN.chk('${slot}','stress',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(st) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label><label class=fl>Pain (0–10)<select onchange="JN.chk('${slot}','pain',this.value)"><option value="">-</option>${[...Array(11)].map((_, i) => `<option value="${i}" ${String(pn) === String(i) ? "selected" : ""}>${i}</option>`).join("")}</select></label></div>${moodHtml}</div>`;
   };
   const jZoneColor = (key, v) => {
     if (v == null) return "#a295ad";
@@ -1101,7 +1101,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       .map((d, i) => {
         const jr = (S.jr || {})[d] || {},
           hrs = jr.sleep != null && jr.sleep !== "" ? Math.max(0, Math.min(12, +jr.sleep)) : null,
-          q = sleepQuality(hrs),
           cx = padL + i * colW + colW / 2,
           x = cx - barW / 2,
           wday = new Date(d + "T12:00:00").toLocaleString("en", { weekday: "narrow" }),
@@ -1141,8 +1140,8 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   const jSleepGauge = (j) => {
     const val = j.sleep != null && j.sleep !== "" ? Math.max(0, Math.min(12, +j.sleep)) : null,
       q = sleepQuality(val);
-    return `<div class="q-card j-slp-inputs" style="--qc:${val != null ? jZoneColor("sleep", val) : "#6e7de6"};display:block;cursor:default;margin-bottom:7px">
-      <div class="q-title">🌙 Wake up &amp; Sleep time <span style="margin-left:auto;font-size:12px;color:${val != null ? jZoneColor("sleep", val) : "#7c6d84"}">${val != null ? `${val}h · ${q ? q.lbl : ""}` : "Log sleep or times"}</span></div>
+    return `<div class="q-card jrn-card j-slp-inputs" style="--qc:${val != null ? jZoneColor("sleep", val) : "#6e7de6"};display:block;cursor:default">
+      <div class="q-title jrn-slp-head"><span>🌙 Wake up &amp; Sleep time</span><b style="color:${val != null ? jZoneColor("sleep", val) : "#7c6d84"}">${val != null ? `${val}h · ${q ? q.lbl : ""}` : "Log sleep or times"}</b></div>
       <div class="slp-wake-bar">
         <button type="button" class="g-btn sm slp-btn-up" onclick="JN.markUp()">☀️ I'm up${j.wakeTime ? ` · ${esc(j.wakeTime)}` : ""}</button>
         <button type="button" class="g-btn sm slp-btn-bed" onclick="JN.markBed()">🌙 Going to bed${j.bedTime ? ` · ${esc(j.bedTime)}` : ""}</button>
@@ -1151,11 +1150,11 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         <label><span>Wake time</span><input type="time" value="${esc(j.wakeTime || "")}" onchange="JN.setSleepTime('wakeTime',this.value)"></label>
         <label><span>Sleep / Bedtime</span><input type="time" value="${esc(j.bedTime || "")}" onchange="JN.setSleepTime('bedTime',this.value)"></label>
         <label><span>Sleep (hrs)</span><input type="number" min="0" max="12" step="0.5" placeholder="hrs" value="${val != null ? val : ""}" onchange="JN.sleepSet(this.value)"></label>
-        ${j.wakeTime || j.bedTime || val != null ? `<button type="button" class="s" onclick="JN.clearSleepTimes()" title="Clear recorded sleep &amp; times">Clear</button>` : ""}
       </div>
       <div class="slp-ctrl">
         <button type="button" class="g-btn sm" onclick="JN.sleepStep(-0.5)">−0.5h</button>
         <button type="button" class="g-btn sm" onclick="JN.sleepStep(0.5)">+0.5h</button>
+        ${j.wakeTime || j.bedTime || val != null ? `<button type="button" class="s slp-clear-btn" onclick="JN.clearSleepTimes()" title="Clear recorded sleep &amp; times">Clear</button>` : ""}
       </div>
     </div>`;
   };
@@ -1165,7 +1164,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       en = jLineSvg(days, d, "energy", 1, 10, [[1, "1"], [4, "4"], [7, "7"], [10, "10"]], (v) => ENERGY_LBL[v] || v),
       st = jLineSvg(days, d, "stress", 0, 10, [[0, "0"], [3, "3"], [7, "7"], [10, "10"]]),
       pn = jLineSvg(days, d, "pain", 0, 10, [[0, "0"], [3, "3"], [7, "7"], [10, "10"]]);
-    return `<div class="q-card jt-week-card" style="--qc:#8f6fe0;display:block;cursor:default">
+    return `<div class="q-card jrn-card jt-week-card" style="--qc:#8f6fe0;display:block;cursor:default">
       <div class="jt-head"><b>📊 Weekly Health Graphs (4)</b><small>${days[0].slice(5)} → ${days[6].slice(5)}</small></div>
       <div class="jt-legend">
         <span><i style="background:#3ea46c"></i>Good</span>
@@ -1175,15 +1174,15 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         <span><i class="dash" style="border-color:#7d63d8"></i>PM</span>
       </div>
       <div class="jt-grid jt-grid-4">
-        <div class="jt-mini"><div class="jt-mini-h"><b>🌙 Sleep</b><small>${esc(slp.avgH)} · &lt;6 red · 7+ green</small></div>${slp.html}</div>
-        <div class="jt-mini"><div class="jt-mini-h"><b>⚡ Energy</b><small>☀️ ${en.amAvg} · 🌙 ${en.pmAvg} · 1–3 red · 7–10 green</small></div>${en.svg}</div>
-        <div class="jt-mini"><div class="jt-mini-h"><b>😰 Stress</b><small>☀️ ${st.amAvg} · 🌙 ${st.pmAvg} · &lt;3 green · 7+ red</small></div>${st.svg}</div>
-        <div class="jt-mini"><div class="jt-mini-h"><b>🩹 Pain</b><small>☀️ ${pn.amAvg} · 🌙 ${pn.pmAvg} · &lt;3 green · 7+ red</small></div>${pn.svg}</div>
+        <div class="jt-mini" title="Sleep: <6h red, 6-7h yellow, 7h+ green"><div class="jt-mini-h"><b>🌙 Sleep</b><small>${esc(slp.avgH)}</small></div>${slp.html}</div>
+        <div class="jt-mini" title="Energy: 1-3 red, 4-6 yellow, 7-10 green"><div class="jt-mini-h"><b>⚡ Energy</b><small>☀️ ${en.amAvg} · 🌙 ${en.pmAvg}</small></div>${en.svg}</div>
+        <div class="jt-mini" title="Stress: <3 green, 3-6 yellow, 7+ red"><div class="jt-mini-h"><b>😰 Stress</b><small>☀️ ${st.amAvg} · 🌙 ${st.pmAvg}</small></div>${st.svg}</div>
+        <div class="jt-mini" title="Pain: <3 green, 3-6 yellow, 7+ red"><div class="jt-mini-h"><b>🩹 Pain</b><small>☀️ ${pn.amAvg} · 🌙 ${pn.pmAvg}</small></div>${pn.svg}</div>
       </div>
     </div>`;
   };
   const jf = (j, s, k, l, r, fbKey) =>
-    `<div class="q-card" style="--qc:#8f6fe0;display:block;cursor:default;margin-bottom:7px"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
+    `<div class="q-card jrn-card" style="--qc:#8f6fe0;display:block;cursor:default"><div class=q-title>${l}</div><textarea rows=${r || 2} oninput="JN.t('${s}','${k}',this.value)">${esc((j[s] || {})[k] ?? (fbKey ? (j[s] || {})[fbKey] : ""))}</textarea></div>`;
   const jManifestFocusCard = (j) => {
     const W = window.WLV;
     if (!W) return "";
@@ -1210,7 +1209,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
             .join("")}</div>`
         : `<small class="g-sub" style="display:block;margin-top:6px">No active manifestations in ${selLabels.map((l) => `“${esc(l)}”`).join(", ")} yet. <button type="button" class="s" onclick="JN.mnOpen()">＋ Add one</button></small>`
       : `<small class="g-sub" style="display:block;margin-top:4px">Pick one or more categories to focus your manifestation energy today.</small>`;
-    return `<div class="q-card jmn-focus" style="--qc:#8f6fe0;display:block;cursor:default">
+    return `<div class="q-card jrn-card jmn-focus" style="--qc:#8f6fe0;display:block;cursor:default">
       <div class="jmn-head">
         <div class="q-title" style="margin:0">🌟 Manifestation Focus${selLabels.length ? ` <small>(${selLabels.length})</small>` : ""}</div>
         <div class="jmn-acts">
@@ -1227,25 +1226,27 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
       af = pick([...S.affs, ...AF], jd, j.ao),
       feels = Array.isArray(j.feel) ? j.feel : [];
     return (
-      `<div class="q-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class=row style="margin-top:6px"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)" style="flex:1;max-width:170px"><button class="g-btn sm" onclick="JN.day(1)">▶</button><button type="button" class="g-btn sm" style="margin-left:auto" onclick="JN.mnOpen()">🌟 Manifestation</button></div></div>` +
-      `<div class="g-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
+      `<div class="jrn-wrap">` +
+      `<div class="q-top jrn-top" style="border-color:#ff9ec7"><div class=q-top-row><b style="font-family:inherit">📓 Journal</b><small>${jd}</small></div><div class="jrn-date-row"><button class="g-btn sm" onclick="JN.day(-1)">◀</button><input type=date value="${jd}" onchange="JN.set(this.value)"><button class="g-btn sm" onclick="JN.day(1)">▶</button><button type="button" class="g-btn sm jrn-mn-btn" onclick="JN.mnOpen()">🌟 Manifestation</button></div></div>` +
+      `<div class="g-seg jrn-seg"><button class="${jt == "am" ? "on" : ""}" onclick="JN.tab('am')">☀️ Morning</button><button class="${jt == "pm" ? "on" : ""}" onclick="JN.tab('pm')">🌙 Night</button></div>` +
       jManifestFocusCard(j) +
-      `<div class="q-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class=row style="margin-top:6px"><label class=g-sub>🌡 Temp (°C)<input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)" style="max-width:90px"></label><div class=cats>${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
+      `<div class="q-card jrn-card" style="--qc:#4b8bb3;display:block;cursor:default"><div class=q-title>🌤 Weather &amp; 🐈 Mood</div><div class="g-chips">${WX.map((w, i) => `<button class="g-btn sm ${j.wx === i ? "gold" : ""}" onclick="JN.wx(${i})">${w}</button>`).join("")}</div><div class="jrn-wx-row"><label class="jrn-temp-in"><span>🌡 Temp (°C)</span><input type=number value="${j.temp ?? ""}" onchange="JN.f('temp',this.value)"></label><div class="cats jrn-cats">${[0, 1, 2, 3, 4].map((m) => `<button class="cat ${j.mood === m ? "on" : ""}" onclick="JN.mood(${m})" aria-label="${MN[m]}">${cat(m)}</button>`).join("")}</div></div></div>` +
       (jt == "am"
-        ? `<div class="q-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div style="font-size:22px;font-weight:700;color:var(--r)">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
+        ? `<div class="q-card jrn-card jrn-aff-card" style="--qc:#ff9ec7;display:block;cursor:default;text-align:center"><div class=q-title>Affirmation of the day</div><div class="jrn-aff-txt">${esc(af)}</div><button class="g-btn sm" onclick="JN.shuf()">🔀 Another</button></div><details class="g-more jrn-more"><summary>My affirmations</summary>${S.affs.map((a, i) => `<div class=row><span>${esc(a)}</span><button class="q-ico del" onclick="JN.adel(${i})">✕</button></div>`).join("")}<div class=row><input id=afn placeholder="Write your own affirmation"><button class="g-btn sm" onclick="JN.aadd()">Add</button></div></details>` +
           jCheckCard(jd, "am", feels) +
           (window.WL_PLAN
-            ? `<div class="q-card j-plan-link" style="--qc:#d9a93b;display:block;cursor:default;margin-bottom:7px"><div class="j-plan-head"><div class="q-title" style="margin:0">🎯 Top Priorities &amp; Today's Goal</div><button type="button" class="g-btn sm" onclick="WL_PLAN.openCal('${jd}')">⇄ Calendar</button></div><small class="g-sub" style="display:block;margin:2px 0 6px">Synced with Calendar for ${esc(jd)}</small><div class="j-pri-list">${[0, 1, 2, 3].map((i) => window.WL_PLAN.priHtml(jd, i)).join("")}</div><label class="fl" style="display:block;margin-top:8px">Today's goal<textarea rows="2" oninput="WL_PLAN.goalSet('${jd}',this.value)" placeholder="Main focus for ${esc(jd)}…">${esc(window.WL_PLAN.goalGet(jd))}</textarea></label></div>`
+            ? `<div class="q-card jrn-card j-plan-link" style="--qc:#d9a93b;display:block;cursor:default"><div class="j-plan-head"><div class="q-title" style="margin:0">🎯 Top Priorities &amp; Today's Goal</div><button type="button" class="g-btn sm" onclick="WL_PLAN.openCal('${jd}')">⇄ Calendar</button></div><small class="g-sub j-plan-sub">Synced with Calendar for ${esc(jd)}</small><div class="j-pri-list">${[0, 1, 2, 3].map((i) => window.WL_PLAN.priHtml(jd, i)).join("")}</div><label class="fl j-plan-goal">Today's goal<textarea rows="2" oninput="WL_PLAN.goalSet('${jd}',this.value)" placeholder="Main focus for ${esc(jd)}…">${esc(window.WL_PLAN.goalGet(jd))}</textarea></label></div>`
             : jf(j, "am", "goal", "Top goal today")) +
           jf(j, "am", "int", "Today's intention")
         : jCheckCard(jd, "pm", feels) +
           jf(j, "pm", "day", "How's your day?", 3, "well") +
           jf(j, "pm", "win", "A win I'm celebrating") +
           jf(j, "pm", "les", "A lesson I learned") +
-          `<button class="g-btn sm" onclick="JN.tolog()" style="margin-bottom:7px">📚 Add lesson to my Logs</button>` +
+          `<div class="jrn-log-act"><button class="g-btn sm" onclick="JN.tolog()">📚 Add lesson to my Logs</button></div>` +
           jf(j, "pm", "ref", "Reflection", 3)) +
       jSleepGauge(j) +
-      vJrnWeekGraph(jd)
+      vJrnWeekGraph(jd) +
+      `</div>`
     );
   };
   window.JN = {

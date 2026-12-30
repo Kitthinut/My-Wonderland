@@ -2246,7 +2246,7 @@
         },
         repFor = (h, k) =>
           (S.calRep || []).find((r) => r.h == h && repMatch(r, k || cd));
-      const priRow = (i, a) => {
+      const priRow = (i, a, dk = cd) => {
         const x = (a || [])[i] || {};
         const sortedTasks = (S.tasks || [])
           .slice()
@@ -2254,9 +2254,20 @@
         const matchedLive = x.taskId
           ? sortedTasks.find((t) => t.id === x.taskId)
           : null;
-        const legacyVal = !matchedLive && x.t ? `__legacy__:${x.t}` : "";
+        const matchedDone =
+          !matchedLive && x.taskId
+            ? (S.doneTasks || [])
+                .slice()
+                .reverse()
+                .find((d) => d.task?.id === x.taskId)
+            : null;
+        const legacyVal =
+          !matchedLive && !matchedDone && x.t ? `__legacy__:${x.t}` : "";
         const opts =
           `<option value="">— Pick a task —</option>` +
+          (matchedDone
+            ? `<option value="${esc(matchedDone.task.id)}" selected>✓ ${esc(taskDisplayTitle(matchedDone.task))}</option>`
+            : "") +
           (legacyVal
             ? `<option value="${esc(legacyVal)}" selected>${esc(x.t)} (custom)</option>`
             : "") +
@@ -2268,7 +2279,8 @@
               return `<option value="${esc(t.id)}"${sel}>${QT[qd(t)]} ${t.parentId ? "↳ " : ""}${esc(lbl)}</option>`;
             })
             .join("");
-        return `<div class="row cal-pri-row" style="gap:6px"><input type="checkbox" style="width:auto" ${x.d ? "checked" : ""} onchange="A.pl('pri',${i},'d',this.checked)" aria-label="done"><select class="cal-pri-sel" onchange="A.plPriPick(${i},this.value)" aria-label="Top priority ${i + 1}">${opts}</select>${matchedLive ? `<button type="button" class="s" title="Open task" onclick="A.tchip('${matchedLive.id}')">↗</button>` : ""}</div>`;
+        const isChecked = matchedDone ? true : matchedLive ? !!x.d : !!x.d;
+        return `<div class="cal-pri-row"><input type="checkbox" ${isChecked ? "checked" : ""} onchange="WL_PLAN.priDone('${dk}',${i},this.checked)" aria-label="done"><select class="cal-pri-sel" onchange="WL_PLAN.priPick('${dk}',${i},this.value)" aria-label="Top priority ${i + 1}">${opts}</select>${matchedLive ? `<button type="button" class="s cal-pri-go" title="Open task" onclick="A.tchip('${matchedLive.id}')">↗</button>` : `<span class="cal-pri-sp" aria-hidden="true"></span>`}</div>`;
       };
       const gcs = () => {
         const evs = gcalEventsByDate[cd] || [];
@@ -2385,11 +2397,26 @@
         slotRepMode = "none",
         slotRepEveryN = 2,
         aptFormOpen = false,
+        slotCatMgrOpen = false,
+        editingSlotCatId = null,
         lastEnergyMoveMsg = "";
+      const DEFAULT_SLOT_CATS = [
+        { id: "work", name: "Work session", icon: "💼", color: "#ffe599", isWork: true },
+        { id: "study", name: "Study", icon: "📚", color: "#dbeafe", isWork: false },
+        { id: "personal", name: "Personal", icon: "🌷", color: "#fce7f3", isWork: false },
+        { id: "rest", name: "Rest / Break", icon: "🍵", color: "#dcfce7", isWork: false },
+      ];
+      const ensureSlotCategories = () => {
+        if (!Array.isArray(S.slotCategories) || !S.slotCategories.length) {
+          S.slotCategories = DEFAULT_SLOT_CATS.map((c) => ({ ...c }));
+        }
+        return S.slotCategories;
+      };
       const ensurePlanDay = (d = cd || td()) => {
         const P = (S.plan[d] = S.plan[d] || {});
         if (!P.s || typeof P.s !== "object") P.s = {};
         if (!P.work || typeof P.work !== "object") P.work = {};
+        if (!P.slotCat || typeof P.slotCat !== "object") P.slotCat = {};
         return P;
       };
       const slotLabelFor = (d, h) => {
@@ -2400,11 +2427,89 @@
         );
         return hit ? hit.t : "";
       };
-      const isWorkSlot = (d, h) =>
-        !!(
+      const slotCatFor = (d, h) => {
+        const cats = ensureSlotCategories();
+        const P = S.plan[d] || {};
+        let cid = P.slotCat?.[h] || "";
+        if (!cid) {
+          const hit = (S.calRep || []).find(
+            (r) => +r.h === +h && (r.catId || r.work) && repMatch(r, d),
+          );
+          if (hit?.catId) cid = hit.catId;
+          else if (P.work?.[h] || hit?.work) cid = "work";
+        }
+        if (!cid) return null;
+        return (
+          cats.find((c) => c.id === cid) ||
+          (cid === "work" ? cats.find((c) => c.isWork) || null : null)
+        );
+      };
+      const isWorkSlot = (d, h) => {
+        const cat = slotCatFor(d, h);
+        if (cat) return !!cat.isWork;
+        return !!(
           (S.plan[d]?.work && S.plan[d].work[h]) ||
           (S.calRep || []).some((r) => +r.h === +h && r.work && repMatch(r, d))
         );
+      };
+      const renderSlotCatMgr = () => {
+        if (!slotCatMgrOpen) return "";
+        const cats = ensureSlotCategories();
+        const taskCats = ensureTaskCategories();
+        return `<div class="dp-cat-mgr" role="region" aria-label="Manage hour session and task categories">
+          <div class="dp-cm-head"><b>🏷 Hour Session Categories</b><button type="button" class="s" onclick="A.slotCatMgr()">Hide ▴</button></div>
+          <div class="dp-cm-add">
+            <input id="sc_ico" class="dp-cm-ico" value="🏷" maxlength="4" aria-label="Icon" title="Emoji icon">
+            <input id="sc_name" placeholder="New hour category (e.g. Gym, Study)…" onkeydown="if(event.key==='Enter'){event.preventDefault();A.slotCatAdd();}">
+            <input id="sc_col" type="color" class="dp-cm-col" value="#dbeafe" aria-label="Highlight color" title="Highlight color">
+            <label class="dp-cm-chk" title="Allow Fit tasks to schedule tasks into this category"><input id="sc_work" type="checkbox"><span>Work</span></label>
+            <button type="button" class="g-btn sm pri" onclick="A.slotCatAdd()">＋ Add</button>
+          </div>
+          <div class="dp-cm-list">${cats
+            .map((c) => {
+              const isEdit = editingSlotCatId === c.id;
+              return `<div class="dp-cm-row${isEdit ? " is-edit" : ""}">
+                ${
+                  isEdit
+                    ? `<input id="sce_ico_${c.id}" class="dp-cm-ico" value="${esc(c.icon || "🏷")}" maxlength="4" aria-label="Icon">
+                       <input id="sce_name_${c.id}" value="${esc(c.name)}" aria-label="Category name" onkeydown="if(event.key==='Enter'){event.preventDefault();A.slotCatSave('${c.id}');}">
+                       <input id="sce_col_${c.id}" type="color" class="dp-cm-col" value="${esc(c.color || "#dbeafe")}" aria-label="Color">
+                       <label class="dp-cm-chk"><input id="sce_work_${c.id}" type="checkbox" ${c.isWork ? "checked" : ""}><span>Work</span></label>
+                       <button type="button" class="g-btn sm pri" onclick="A.slotCatSave('${c.id}')">Save</button>
+                       <button type="button" class="g-btn sm" onclick="A.slotCatEdit(null)">Cancel</button>`
+                    : `<i class="dp-cm-swatch" style="background:${esc(c.color || "#dbeafe")}"></i>
+                       <span class="dp-cm-name">${esc(c.icon || "🏷")} ${esc(c.name)}${c.isWork ? ` <em class="dp-cm-tag">Work</em>` : ""}</span>
+                       <button type="button" class="s" onclick="A.slotCatEdit('${c.id}')" aria-label="Edit ${esc(c.name)}">✎</button>
+                       <button type="button" class="s" onclick="A.slotCatDel('${c.id}')" aria-label="Delete ${esc(c.name)}">${dc === "slotcat:" + c.id ? "?" : "✕"}</button>`
+                }
+              </div>`;
+            })
+            .join("")}</div>
+          <div class="dp-cm-sub">
+            <div class="dp-cm-head" style="margin-top:6px"><b>📂 Task Categories</b><small class="g-sub">${taskCats.length} categories</small></div>
+            <div class="dp-cm-add">
+              <input id="dp_tcn" placeholder="New task category…" onkeydown="if(event.key==='Enter'){event.preventDefault();A.slotTaskCatAdd();}">
+              <button type="button" class="g-btn sm gold" onclick="A.slotTaskCatAdd()">＋ Add Task Cat</button>
+            </div>
+            <div class="dp-cm-list">${taskCats
+              .map((tc) => {
+                const isEdit = editingTaskCategory === tc.id;
+                return `<div class="dp-cm-row${isEdit ? " is-edit" : ""}">
+                  ${
+                    isEdit
+                      ? `<input id="dp_tcr_${tc.id}" value="${esc(tc.name)}" aria-label="Task category name" onkeydown="if(event.key==='Enter'){event.preventDefault();A.slotTaskCatRename('${tc.id}');}">
+                         <button type="button" class="g-btn sm pri" onclick="A.slotTaskCatRename('${tc.id}')">Save</button>
+                         <button type="button" class="g-btn sm" onclick="A.tcatedit('${tc.id}')">Cancel</button>`
+                      : `<span class="dp-cm-name">📂 ${esc(tc.name)}</span>
+                         <button type="button" class="s" onclick="A.tcatedit('${tc.id}')" aria-label="Rename ${esc(tc.name)}">✎</button>
+                         <button type="button" class="s" onclick="A.tcatdel('${tc.id}')" aria-label="Delete ${esc(tc.name)}">${dc === "category:" + tc.id ? "?" : "✕"}</button>`
+                  }
+                </div>`;
+              })
+              .join("")}</div>
+          </div>
+        </div>`;
+      };
       const parseHourOf = (hhmm) => {
         if (!hhmm || typeof hhmm !== "string") return -1;
         const m = /^(\d{1,2}):(\d{2})/.exec(hhmm.trim());
@@ -2740,7 +2845,8 @@
       const renderSlotActionBar = (d) => {
         if (slotSelDate !== d || !slotSelHours.size) return "";
         const sorted = [...slotSelHours].sort((a, b) => a - b);
-        const allWork = sorted.every((h) => isWorkSlot(d, h));
+        const slotCats = ensureSlotCategories();
+        const activeCatIds = new Set(sorted.map((h) => slotCatFor(d, h)?.id || ""));
         const taskOpts = (S.tasks || [])
           .slice()
           .sort((a, b) => {
@@ -2764,9 +2870,16 @@
             <small>${esc(formatSlotList(sorted))}</small>
             <button type="button" class="s" onclick="A.slotSelClear()" aria-label="Cancel selection">✕</button>
           </div>
-          <div class="dp-ab-row">
-            <button type="button" class="g-btn sm ${allWork ? "" : "gold"}" onclick="A.slotMarkWork('${d}',${allWork ? "false" : "true"})">${allWork ? "Remove Work Session" : "💼 Mark Work Session"}</button>
+          <div class="dp-ab-row dp-cat-chips">
+            ${slotCats
+              .map(
+                (c) =>
+                  `<button type="button" class="g-btn sm ${activeCatIds.size === 1 && activeCatIds.has(c.id) ? "pri" : ""}" style="--dp-pill:${esc(c.color)}" onclick="A.slotApplyCat('${d}','${c.id}')">${esc(c.icon)} ${esc(c.name)}</button>`,
+              )
+              .join("")}
+            <button type="button" class="g-btn sm" onclick="A.slotApplyCat('${d}','')">Clear cat</button>
             <button type="button" class="g-btn sm" onclick="A.slotClearLbl('${d}')">Clear text</button>
+            <button type="button" class="g-btn sm" onclick="A.slotCatMgr()">⚙ Edit cats</button>
           </div>
           <div class="dp-ab-row">
             <input id="dp-slot-lbl" placeholder="Label selected slot(s) e.g. Deep Work, Class" onkeydown="if(event.key==='Enter')A.slotApplyLbl('${d}')">
@@ -2800,6 +2913,7 @@
               (q &&
                 (Object.values(q.s || {}).some(Boolean) ||
                   Object.values(q.work || {}).some(Boolean) ||
+                  Object.values(q.slotCat || {}).some(Boolean) ||
                   (q.pri || []).some((x) => x && (x.t || x.taskId)) ||
                   q.g ||
                   (q.apt || []).some((x) => x && (x.t || "").trim()) ||
@@ -2955,22 +3069,24 @@
                 `<i class="${new Date(cd + "T12:00:00").getDay() == i ? "on" : ""}">${x}</i>`,
             )
             .join("")}</span></div>` +
-          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work · <b>${tk.length}</b> task${tk.length === 1 ? "" : "s"}${dayApts.length ? ` · <b>${dayApts.length}</b> apt` : ""}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm()">📌 ＋ Appointment</button></div></div>` +
+          `<div class="dp-quick-bar"><small><b>${workCnt}</b> work · <b>${tk.length}</b> task${tk.length === 1 ? "" : "s"}${dayApts.length ? ` · <b>${dayApts.length}</b> apt` : ""}</small><div class="dp-qbtns"><button type="button" class="s" onclick="A.slotSelPreset('${cd}',9,12)">9–12</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',13,17)">13–17</button><button type="button" class="s" onclick="A.slotSelPreset('${cd}',18,21)">18–21</button><button type="button" class="g-btn sm ${slotCatMgrOpen ? "pri" : ""}" onclick="A.slotCatMgr()">🏷 Categories</button><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm()">📌 ＋ Appointment</button></div></div>` +
+          renderSlotCatMgr() +
           aptFormHtml +
           renderSlotActionBar(cd) +
-          `<div class="slot-legend"><span><i class="lg-work"></i>Work (empty)</span><span><i class="lg-work-filled"></i>Work (filled)</span><span><i class="lg-assigned"></i>Assigned</span></div>` +
+          `<div class="slot-legend"><span><i class="lg-work"></i>Work (empty)</span><span><i class="lg-work-filled"></i>Work (filled)</span><span><i class="lg-assigned"></i>Assigned / Category</span></div>` +
           `<div class="pln pln-stacked"><div><h5>Today's schedule <small style="font-weight:500">(tap hours to select 1 or more)</small></h5><table class=sch>${HRS.map((h) => {
             const repObj = repFor(h);
             const rp = repObj?.rep || "none";
             const repN = Math.max(2, +repObj?.every || 2);
             const lbl = slotLabelFor(cd, h);
+            const slotCat = slotCatFor(cd, h);
             const isW = isWorkSlot(cd, h);
             const isSel = slotSelDate === cd && slotSelHours.has(h);
             const { active: hrTasks, done: hrDone } = tasksAtHour(cd, h);
             const hrApts = aptsAtHour(cd, h);
             const hasTaskOrApt =
               hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
-            const hasAssigned = hasTaskOrApt || !!(lbl && lbl.trim());
+            const hasAssigned = hasTaskOrApt || !!(lbl && lbl.trim()) || !!slotCat;
             const taskTags = [
               ...hrApts.map(
                 (a) =>
@@ -2988,12 +3104,18 @@
                 ? hasTaskOrApt
                   ? "dp-row-work-filled"
                   : "dp-row-work"
-                : hasAssigned
-                  ? "dp-row-assigned"
-                  : "",
+                : slotCat
+                  ? "dp-row-cat"
+                  : hasAssigned
+                    ? "dp-row-assigned"
+                    : "",
             ]
               .filter(Boolean)
               .join(" ");
+            const rowStyle =
+              !isW && slotCat?.color
+                ? ` style="--dp-cat-bg:${esc(slotCat.color)}"`
+                : "";
             const btnStateCls = isW
               ? hasTaskOrApt
                 ? " is-work-filled"
@@ -3001,14 +3123,22 @@
               : hasAssigned
                 ? " is-assigned"
                 : "";
-            return `<tr class="${rowCls}"><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${btnStateCls}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>${hasTaskOrApt ? "🔴" : "💼"}</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${isW ? "Work session…" : ""}" aria-label="${hrl(h)}"><button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${cd}',${h})">💼</button><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
+            const catOpts =
+              `<option value="">— Category —</option>` +
+              ensureSlotCategories()
+                .map(
+                  (c) =>
+                    `<option value="${esc(c.id)}" ${slotCat?.id === c.id ? "selected" : ""}>${esc(c.icon)} ${esc(c.name)}</option>`,
+                )
+                .join("");
+            return `<tr class="${rowCls}"${rowStyle}><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${btnStateCls}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>${hasTaskOrApt ? "🔴" : "💼"}</small>` : slotCat ? `<small>${esc(slotCat.icon)}</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${slotCat ? `${esc(slotCat.name)}…` : ""}" aria-label="${hrl(h)}"><select class="dp-cat-sel${slotCat ? " has-cat" : ""}" onchange="A.slotSetCat('${cd}',${h},this.value)" aria-label="Hour category ${hrl(h)}">${catOpts}</select><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
           }).join("")}</table>${
             tkUnscheduled.length
               ? `<div class="cal-unsched-strip"><small><b>Planned today (no hour yet):</b></small><div class="dp-cell-tasks">${tkUnscheduled.map((t) => `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}</button>`).join("")}</div></div>`
               : ""
           }</div>
 <div class="pl-below">
-  <div class="pl-below-card"><h5>Top priorities <small style="font-weight:500">(from your tasks)</small></h5>${[0, 1, 2, 3].map((i) => priRow(i, P.pri)).join("")}</div>
+  <div class="pl-below-card"><h5>Top priorities <small style="font-weight:500">(from your tasks)</small></h5>${[0, 1, 2, 3].map((i) => priRow(i, P.pri, cd)).join("")}</div>
   <div class="pl-below-card"><h5>Today's goal</h5><textarea rows=3 oninput="A.pset('g',this.value)" placeholder="Main focus for ${cd}…">${esc(P.g || (S.jr?.[cd]?.am?.goal || ""))}</textarea></div>
   <div class="pl-below-card"><div class="row" style="margin:0 0 4px"><h5 style="margin:0">Appointments (${dayApts.length})</h5><button type="button" class="g-btn sm" onclick="A.aptToggleForm(true)">＋ Add</button></div>${aptListHtml}</div>
   <div class="pl-below-card"><h5>Notes</h5><textarea rows=2 oninput="A.pset('n',this.value)" placeholder="Daily notes…">${esc(P.n)}</textarea></div>
@@ -3201,35 +3331,35 @@
         priHtml: (d, i) => {
           const dk = d || td();
           const P = (S.plan && S.plan[dk]) || {};
-          const x = (P.pri || [])[i] || {};
-          const sortedTasks = (S.tasks || [])
-            .slice()
-            .sort((A1, B1) => sc(B1) - sc(A1));
-          const matchedLive = x.taskId
-            ? sortedTasks.find((t) => t.id === x.taskId)
-            : null;
-          const legacyVal = !matchedLive && x.t ? `__legacy__:${x.t}` : "";
-          const opts =
-            `<option value="">— Pick a task —</option>` +
-            (legacyVal
-              ? `<option value="${esc(legacyVal)}" selected>${esc(x.t)} (custom)</option>`
-              : "") +
-            sortedTasks
-              .map((t) => {
-                const lbl = taskDisplayTitle(t);
-                const sel =
-                  matchedLive && matchedLive.id === t.id ? " selected" : "";
-                return `<option value="${esc(t.id)}"${sel}>${QT[qd(t)]} ${t.parentId ? "↳ " : ""}${esc(lbl)}</option>`;
-              })
-              .join("");
-          return `<div class="row cal-pri-row" style="gap:6px"><input type="checkbox" style="width:auto" ${x.d ? "checked" : ""} onchange="WL_PLAN.priDone('${dk}',${i},this.checked)" aria-label="done"><select class="cal-pri-sel" onchange="WL_PLAN.priPick('${dk}',${i},this.value)" aria-label="Top priority ${i + 1}">${opts}</select>${matchedLive ? `<button type="button" class="s" title="Open task" onclick="A.tchip('${matchedLive.id}')">↗</button>` : ""}</div>`;
+          return priRow(i, P.pri, dk);
         },
         priDone: (d, i, checked) => {
           const dk = d || td();
           const P = (S.plan[dk] = S.plan[dk] || {});
           P.pri = P.pri || [{}, {}, {}, {}];
           P.pri[i] = P.pri[i] || {};
-          P.pri[i].d = !!checked;
+          const item = P.pri[i];
+          item.d = !!checked;
+          if (!item.taskId && item.t) {
+            const found = (S.tasks || []).find((t) => taskDisplayTitle(t) === item.t) ||
+              (S.doneTasks || []).slice().reverse().find((dt) => dt.task && taskDisplayTitle(dt.task) === item.t)?.task;
+            if (found) item.taskId = found.id;
+          }
+          if (item.taskId) {
+            if (checked) {
+              if ((S.tasks || []).some((t) => t.id === item.taskId)) {
+                completeTaskById(item.taskId, false);
+              }
+            } else {
+              const doneHit = (S.doneTasks || [])
+                .slice()
+                .reverse()
+                .find((dt) => dt.task?.id === item.taskId);
+              if (doneHit) {
+                undoTaskById(doneHit.cid, false);
+              }
+            }
+          }
           save();
           R();
         },
@@ -3243,12 +3373,24 @@
             P.pri[i] = { t: val.slice(11), taskId: "", d: !!P.pri[i]?.d };
           } else {
             const task = (S.tasks || []).find((t) => t.id === val);
-            if (!task) return;
-            P.pri[i] = {
-              t: taskDisplayTitle(task),
-              taskId: task.id,
-              d: !!P.pri[i]?.d,
-            };
+            if (task) {
+              P.pri[i] = {
+                t: taskDisplayTitle(task),
+                taskId: task.id,
+                d: P.pri[i]?.taskId === task.id ? !!P.pri[i]?.d : false,
+              };
+            } else {
+              const doneHit = (S.doneTasks || [])
+                .slice()
+                .reverse()
+                .find((dt) => dt.task?.id === val);
+              if (!doneHit) return;
+              P.pri[i] = {
+                t: taskDisplayTitle(doneHit.task),
+                taskId: doneHit.task.id,
+                d: true,
+              };
+            }
           }
           save();
           R();
@@ -4795,6 +4937,7 @@
         moneyAddMore = false,
         moneyAddType = "out",
         moneyShowAllTx = false,
+        moneyListShown = false,
         wishFilter = "waiting",
         shoppingSub = "pause",
         boughtRange = "m",
@@ -5337,7 +5480,8 @@
               </div>`
             : `<div class="g-empty"><b>💳</b>No transactions match this view. Use the quick-log bar above to add one!</div>`;
 
-          return topBar + ringsHtml + catMgrHtml + quickAddHtml + overviewCard + budgetsHtml + scheduledBar + feedHtml;
+          const listToggleBar = `<div class="sb-list-bar"><button type="button" class="g-btn sm" onclick="A.mlisttog()">${moneyListShown ? "Hide Expense &amp; Income list ▴" : `Show Expense &amp; Income list (${shownEntries.length}) ▾`}</button></div>`;
+          return topBar + ringsHtml + catMgrHtml + quickAddHtml + overviewCard + budgetsHtml + scheduledBar + listToggleBar + (moneyListShown ? feedHtml : "");
         },
         vBills = () => {
           const bills = ensureBills(),
@@ -6053,15 +6197,24 @@
                 }),
                 ...hrDone.map((t) => `<div class="tl-task-chip is-done"><span>✓</span><b>${esc(taskDisplayTitle(t))}</b><small>Done</small></div>`),
               ].join("");
-              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isWorkFilled ? " is-work-filled" : isW ? " is-work" : hasAssigned ? " is-assigned" : ""}${isNow ? " is-now" : ""}">
+              const slotCat = slotCatFor(dKey, h);
+              const catOpts =
+                `<option value="">— Cat —</option>` +
+                ensureSlotCategories()
+                  .map(
+                    (c) =>
+                      `<option value="${esc(c.id)}" ${slotCat?.id === c.id ? "selected" : ""}>${esc(c.icon)} ${esc(c.name)}</option>`,
+                  )
+                  .join("");
+              return `<div class="tl-hr-row${isSel ? " is-sel" : ""}${isWorkFilled ? " is-work-filled" : isW ? " is-work" : slotCat ? " is-cat" : hasAssigned ? " is-assigned" : ""}${isNow ? " is-now" : ""}"${!isW && slotCat?.color ? ` style="--dp-cat-bg:${esc(slotCat.color)}"` : ""}>
                 <button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${isWorkFilled ? " is-work-filled" : isW ? " is-work" : hasAssigned ? " is-assigned" : ""}" onclick="A.slotToggle('${dKey}',${h})" aria-pressed="${isSel}">
                   <span>${isSel ? "✓ " : ""}${hhLabel(h)}</span>
-                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isWorkFilled ? `<small>🔴 Filled</small>` : isW ? `<small>🟡 Work</small>` : hasAssigned ? `<small>🟢 Assigned</small>` : ""}
+                  ${isNow ? `<em class="tl-now-tag">NOW</em>` : isWorkFilled ? `<small>🔴 Filled</small>` : isW ? `<small>🟡 Work</small>` : slotCat ? `<small>${esc(slotCat.icon)}</small>` : hasAssigned ? `<small>🟢 Assigned</small>` : ""}
                 </button>
                 <div class="tl-hr-body">
                   <div class="tl-hr-top">
-                    <input class="tl-hr-in" value="${esc(lbl)}" placeholder="${isW ? "Work session · assign tasks below" : "Free — tap hour to plan"}" onchange="A.psDay('${dKey}',${h},this.value)" aria-label="${hrl(h)} schedule">
-                    <button type="button" class="dp-wk-tog${isW ? " on" : ""}" title="${isW ? "Remove Work Session" : "Mark as Work Session"}" onclick="A.slotTogWork('${dKey}',${h})">💼</button>
+                    <input class="tl-hr-in" value="${esc(lbl)}" placeholder="${slotCat ? `${esc(slotCat.name)}…` : "Free — tap hour to plan"}" onchange="A.psDay('${dKey}',${h},this.value)" aria-label="${hrl(h)} schedule">
+                    <select class="dp-cat-sel${slotCat ? " has-cat" : ""}" onchange="A.slotSetCat('${dKey}',${h},this.value)" aria-label="Hour category ${hrl(h)}">${catOpts}</select>
                     <button type="button" class="s tl-add-btn" title="Select this slot to assign a task" onclick="A.slotPickSingle('${dKey}',${h})">＋</button>
                   </div>
                   ${taskCards ? `<div class="tl-hr-tasks">${taskCards}</div>` : ""}
@@ -6098,9 +6251,11 @@
                     <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',9,12)">9–12</button>
                     <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',13,17)">13–17</button>
                     <button type="button" class="s" onclick="A.slotSelPreset('${dKey}',18,21)">18–21</button>
+                    <button type="button" class="g-btn sm ${slotCatMgrOpen ? "pri" : ""}" onclick="A.slotCatMgr()">🏷 Categories</button>
                   </div>
                 </div>
               </div>
+              ${renderSlotCatMgr()}
               ${renderSlotActionBar(dKey)}
               ${unschedHtml}
               <div class="tl-hr-grid">${hourRows}</div>`;
@@ -7600,6 +7755,86 @@
         }
         return topStrip + tabsBar + bannerNotice + bodyHtml;
       };
+      const completeTaskById = (i, shouldRender = true) => {
+        const t = (S.tasks || []).find((x) => x.id == i);
+        if (!t) return false;
+        const pt = 10 + (t.ef || 0) * 5,
+          completedAt = Date.now(),
+          completedDate = td();
+        S.doneTasks = S.doneTasks || [];
+        S.doneTasks.push({
+          cid: id(),
+          task: { ...t },
+          completedAt,
+          completedDate,
+          points: pt,
+        });
+        if (S.doneTasks.length > 50) S.doneTasks.splice(0, S.doneTasks.length - 50);
+        S.pts += pt;
+        xp(pt);
+        S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
+        if (t.rp && t.rp != "none") {
+          const adv = (x) => {
+            const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
+            if (t.rp == "daily") d.setDate(d.getDate() + 1);
+            else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
+            else if (t.rp == "monthly") d.setMonth(d.getMonth() + 1);
+            else d.setDate(d.getDate() + Math.max(1, Math.min(3650, +t.rpi || 1)));
+            return td(d);
+          };
+          if (t.dl) t.dl = adv(t.dl);
+          t.pl = adv(t.pl);
+          collapsedTasks.add(i);
+        } else {
+          // Keep parentName on any remaining sub-tasks so their Planner/Timeline label stays "Main task - sub-task"
+          (S.tasks || []).forEach((x) => {
+            if (x.parentId === i) x.parentName = t.n;
+          });
+          S.tasks = S.tasks.filter((x) => x.id != i);
+          collapsedTasks.delete(i);
+        }
+        Object.values(S.plan || {}).forEach((p) => {
+          if (Array.isArray(p?.pri)) {
+            p.pri.forEach((item) => {
+              if (item && item.taskId === i) item.d = true;
+            });
+          }
+        });
+        if (shouldRender) {
+          save();
+          R();
+        }
+        return true;
+      };
+      const undoTaskById = (cid, shouldRender = true) => {
+        const x = (S.doneTasks || []).find((d) => d.cid == cid);
+        if (!x) return false;
+        const task = S.tasks.find((t) => t.id == x.task.id);
+        if (task) Object.assign(task, x.task);
+        else S.tasks.push({ ...x.task });
+        collapsedTasks.add(x.task.id);
+        S.doneTasks = S.doneTasks.filter((d) => d.cid != cid);
+        S.pts = Math.max(0, S.pts - x.points);
+        xp(-x.points);
+        const count = (S.tdn[x.completedDate] || 0) - 1;
+        if (count > 0) S.tdn[x.completedDate] = count;
+        else delete S.tdn[x.completedDate];
+        Object.values(S.plan || {}).forEach((p) => {
+          if (Array.isArray(p?.pri)) {
+            p.pri.forEach((item) => {
+              if (item && item.taskId === x.task.id) item.d = false;
+            });
+          }
+        });
+        tx = null;
+        if (shouldRender) {
+          taskPage = "overview";
+          taskSection = "tasks";
+          save();
+          R();
+        }
+        return true;
+      };
       // ---------- actions
       const A = {
         open: (k) =>
@@ -7919,10 +8154,133 @@
           slotSelHours.clear();
           R();
         },
+        slotCatMgr: () => {
+          slotCatMgrOpen = !slotCatMgrOpen;
+          if (!slotCatMgrOpen) {
+            editingSlotCatId = null;
+            editingTaskCategory = null;
+          }
+          R();
+        },
+        slotCatAdd: () => {
+          const name = (document.getElementById("sc_name")?.value || "").trim(),
+            icon = (document.getElementById("sc_ico")?.value || "").trim() || "🏷",
+            color = document.getElementById("sc_col")?.value || "#dbeafe",
+            isWork = !!document.getElementById("sc_work")?.checked,
+            cats = ensureSlotCategories();
+          if (!name) return;
+          if (cats.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+            return showNoticePop("Category exists", `“${name}” is already in your Hour Session categories.`);
+          cats.push({ id: id(), name, icon, color, isWork });
+          save();
+          R();
+        },
+        slotCatEdit: (cid) => {
+          editingSlotCatId = editingSlotCatId === cid ? null : cid;
+          R();
+        },
+        slotCatSave: (cid) => {
+          const cats = ensureSlotCategories(),
+            c = cats.find((x) => x.id === cid);
+          if (!c) return;
+          const name = (document.getElementById("sce_name_" + cid)?.value || "").trim(),
+            icon = (document.getElementById("sce_ico_" + cid)?.value || "").trim() || "🏷",
+            color = document.getElementById("sce_col_" + cid)?.value || c.color,
+            isWork = !!document.getElementById("sce_work_" + cid)?.checked;
+          if (!name) return;
+          if (cats.some((x) => x.id !== cid && x.name.toLowerCase() === name.toLowerCase()))
+            return showNoticePop("Category exists", `“${name}” already exists.`);
+          c.name = name;
+          c.icon = icon;
+          c.color = color;
+          c.isWork = isWork;
+          editingSlotCatId = null;
+          save();
+          R();
+        },
+        slotCatDel: (cid) => {
+          const cats = ensureSlotCategories();
+          if (cats.length <= 1)
+            return showNoticePop("Keep one category", "At least one hour session category is required.");
+          if (!sure("slotcat:" + cid)) return;
+          S.slotCategories = cats.filter((x) => x.id !== cid);
+          Object.values(S.plan || {}).forEach((p) => {
+            if (p?.slotCat) {
+              Object.keys(p.slotCat).forEach((h) => {
+                if (p.slotCat[h] === cid) delete p.slotCat[h];
+              });
+            }
+          });
+          if (editingSlotCatId === cid) editingSlotCatId = null;
+          save();
+          R();
+        },
+        slotTaskCatAdd: () => {
+          const name = (document.getElementById("dp_tcn")?.value || "").trim(),
+            categories = ensureTaskCategories();
+          if (!name) return;
+          if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+            return showNoticePop("Category exists", `“${name}” already exists.`);
+          const category = { id: id(), name };
+          categories.push(category);
+          selectedTaskCategory = category.id;
+          save();
+          R();
+        },
+        slotTaskCatRename: (i) => {
+          const name = (document.getElementById("dp_tcr_" + i)?.value || "").trim(),
+            categories = ensureTaskCategories(),
+            category = categories.find((item) => item.id === i);
+          if (!category || !name) return;
+          if (categories.some((item) => item.id !== i && item.name.toLowerCase() === name.toLowerCase()))
+            return showNoticePop("Category exists", `“${name}” already exists.`);
+          category.name = name;
+          editingTaskCategory = null;
+          save();
+          R();
+        },
+        slotSetCat: (d, h, catId) => {
+          const P = ensurePlanDay(d);
+          const cats = ensureSlotCategories();
+          if (!catId) {
+            delete P.slotCat[h];
+            delete P.work[h];
+          } else {
+            const c = cats.find((x) => x.id === catId);
+            P.slotCat[h] = catId;
+            if (c?.isWork) P.work[h] = true;
+            else delete P.work[h];
+          }
+          save();
+          R();
+        },
+        slotApplyCat: (d, catId) => {
+          if (!slotSelHours.size) return;
+          const P = ensurePlanDay(d);
+          const cats = ensureSlotCategories();
+          const c = catId ? cats.find((x) => x.id === catId) : null;
+          slotSelHours.forEach((h) => {
+            if (!c) {
+              delete P.slotCat[h];
+              delete P.work[h];
+            } else {
+              P.slotCat[h] = c.id;
+              if (c.isWork) P.work[h] = true;
+              else delete P.work[h];
+            }
+          });
+          save();
+          R();
+        },
         slotTogWork: (d, h) => {
           const P = ensurePlanDay(d);
-          if (P.work[h]) delete P.work[h];
-          else P.work[h] = true;
+          if (P.work[h]) {
+            delete P.work[h];
+            if (P.slotCat[h] === "work") delete P.slotCat[h];
+          } else {
+            P.work[h] = true;
+            P.slotCat[h] = "work";
+          }
           save();
           R();
         },
@@ -7930,8 +8288,13 @@
           if (!slotSelHours.size) return;
           const P = ensurePlanDay(d);
           slotSelHours.forEach((h) => {
-            if (makeWork) P.work[h] = true;
-            else delete P.work[h];
+            if (makeWork) {
+              P.work[h] = true;
+              P.slotCat[h] = "work";
+            } else {
+              delete P.work[h];
+              if (P.slotCat[h] === "work") delete P.slotCat[h];
+            }
           });
           save();
           R();
@@ -7976,16 +8339,19 @@
           slotSelHours.forEach((h) => {
             if (draftLbl) P.s[h] = draftLbl;
             const text = P.s[h] !== undefined ? P.s[h] : slotLabelFor(d, h);
-            const work = !!P.work[h];
+            const work = isWorkSlot(d, h);
+            const cat = slotCatFor(d, h);
+            const catId = P.slotCat?.[h] || cat?.id || "";
             S.calRep = (S.calRep || []).filter(
               (r) => !(r.h == +h && r.from <= d),
             );
-            if (slotRepMode !== "none" && (text || work)) {
+            if (slotRepMode !== "none" && (text || work || catId)) {
               const entry = {
                 id: id(),
                 h: +h,
                 t: text || "",
                 work,
+                catId,
                 rep: slotRepMode,
                 from: d,
               };
@@ -9295,6 +9661,7 @@
         mopenfood: (moneyId) => {
           const entry = (S.money || []).find((m) => m.id === moneyId);
           moneyTab = "ledger";
+          moneyListShown = true;
           if (entry) {
             ma0 = entry.d || td();
             expandedMoney.add(entry.id);
@@ -9532,6 +9899,10 @@
         },
         mshowall: () => {
           moneyShowAllTx = true;
+          R();
+        },
+        mlisttog: () => {
+          moneyListShown = !moneyListShown;
           R();
         },
         mpage: (p) => {
@@ -10601,43 +10972,7 @@
           if (!t) return;
           const card = document.querySelector(`[data-task="${i}"]`);
           const finish = () => {
-            const pt = 10 + t.ef * 5,
-              completedAt = Date.now(),
-              completedDate = td();
-            S.doneTasks = S.doneTasks || [];
-            S.doneTasks.push({
-              cid: id(),
-              task: { ...t },
-              completedAt,
-              completedDate,
-              points: pt,
-            });
-            if (S.doneTasks.length > 50) S.doneTasks.splice(0, S.doneTasks.length - 50);
-            S.pts += pt;
-            xp(pt);
-            S.tdn[completedDate] = (S.tdn[completedDate] || 0) + 1;
-            if (t.rp && t.rp != "none") {
-              const adv = (x) => {
-                const d = new Date((x && x > td() ? x : td()) + "T12:00:00");
-                if (t.rp == "daily") d.setDate(d.getDate() + 1);
-                else if (t.rp == "weekly") d.setDate(d.getDate() + 7);
-                else if (t.rp == "monthly") d.setMonth(d.getMonth() + 1);
-                else d.setDate(d.getDate() + Math.max(1, Math.min(3650, +t.rpi || 1)));
-                return td(d);
-              };
-              if (t.dl) t.dl = adv(t.dl);
-              t.pl = adv(t.pl);
-              collapsedTasks.add(i);
-            } else {
-              // Keep parentName on any remaining sub-tasks so their Planner/Timeline label stays "Main task - sub-task"
-              (S.tasks || []).forEach((x) => {
-                if (x.parentId === i) x.parentName = t.n;
-              });
-              S.tasks = S.tasks.filter((x) => x.id != i);
-              collapsedTasks.delete(i);
-            }
-            save();
-            R();
+            completeTaskById(i, true);
           };
           if (card) {
             card.classList.add("tq-collapsing");
@@ -10686,23 +11021,7 @@
           }, 70);
         },
         tundo: (i) => {
-          const x = (S.doneTasks || []).find((d) => d.cid == i);
-          if (!x) return;
-          const task = S.tasks.find((t) => t.id == x.task.id);
-          if (task) Object.assign(task, x.task);
-          else S.tasks.push({ ...x.task });
-          collapsedTasks.add(x.task.id);
-          S.doneTasks = S.doneTasks.filter((d) => d.cid != i);
-          S.pts = Math.max(0, S.pts - x.points);
-          xp(-x.points);
-          const count = (S.tdn[x.completedDate] || 0) - 1;
-          if (count > 0) S.tdn[x.completedDate] = count;
-          else delete S.tdn[x.completedDate];
-          tx = null;
-          taskPage = "overview";
-          taskSection = "tasks";
-          save();
-          R();
+          undoTaskById(i, true);
         },
         tdel: (i) => {
           if (sure(i)) {
@@ -10936,30 +11255,13 @@
           save();
         },
         pl: (k, i, f, x) => {
+          if (k === "pri" && f === "d") return WL_PLAN.priDone(cd, i, x);
           const P = (S.plan[cd] = S.plan[cd] || {});
           P[k] = P[k] || [{}, {}, {}, {}];
           P[k][i][f] = x;
           save();
         },
-        plPriPick: (i, val) => {
-          const P = (S.plan[cd] = S.plan[cd] || {});
-          P.pri = P.pri || [{}, {}, {}, {}];
-          if (!val) {
-            P.pri[i] = { t: "", taskId: "", d: false };
-          } else if (val.startsWith("__legacy__:")) {
-            P.pri[i] = { t: val.slice(11), taskId: "", d: !!P.pri[i]?.d };
-          } else {
-            const task = (S.tasks || []).find((t) => t.id === val);
-            if (!task) return;
-            P.pri[i] = {
-              t: taskDisplayTitle(task),
-              taskId: task.id,
-              d: !!P.pri[i]?.d,
-            };
-          }
-          save();
-          R();
-        },
+        plPriPick: (i, val) => WL_PLAN.priPick(cd, i, val),
         aptToggleForm: (forceOpen) => {
           aptFormOpen = forceOpen === true ? true : !aptFormOpen;
           R();
@@ -11606,6 +11908,8 @@
           const s = (S.plan[cd] || {}).s || {};
           let text = s[h];
           const w = isWorkSlot(cd, +h);
+          const cat = slotCatFor(cd, +h);
+          const catId = (S.plan[cd]?.slotCat && S.plan[cd].slotCat[h]) || cat?.id || "";
           if (text === undefined) {
             const r = repFor(+h);
             text = r ? r.t : "";
@@ -11614,12 +11918,13 @@
           S.calRep = (S.calRep || []).filter(
             (r) => !(r.h == +h && r.from <= cd),
           );
-          if (mode != "none" && (text || w)) {
+          if (mode != "none" && (text || w || catId)) {
             const entry = {
               id: id(),
               h: +h,
               t: text || "",
               work: w,
+              catId,
               rep: mode,
               from: cd,
             };
