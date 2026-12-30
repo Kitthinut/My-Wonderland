@@ -4789,9 +4789,16 @@
         moneyCatScope = "period",
         moneyEntriesShown = false,
         moneyBudgetEdit = false,
+        moneySearch = "",
+        moneyCatFilter = "",
+        moneyCatMgrOpen = false,
+        moneyAddMore = false,
+        moneyAddType = "out",
+        moneyShowAllTx = false,
         wishFilter = "waiting",
         shoppingSub = "pause",
         boughtRange = "m",
+        boughtListShown = false,
         wishFormOpen = null,
         wishWageOpen = false,
         wishGraphMode = "days",
@@ -4802,6 +4809,16 @@
         billFormOpen = null,
         billFormKind = "debt",
         billFormRepeat = "monthday";
+      const SHOP_CATS = [
+        "Clothes",
+        "Beauty & Care",
+        "Tech & Gadgets",
+        "Home & Living",
+        "Books & Study",
+        "Food & Treats",
+        "Hobbies & Gifts",
+        "General",
+      ];
       const mper = () => {
         const a = new Date(ma0 + "T12:00:00"),
           Y = a.getFullYear(),
@@ -4926,22 +4943,38 @@
             return `<span class="mq-pill soon">${paidToday ? "✓ Paid · " : ""}Next in ${diff}d · ${b.dueDate}</span>`;
           return `<span class="mq-pill ${paidToday ? "paid" : "soft"}">${paidToday ? "✓ Paid · " : ""}Next due ${b.dueDate}</span>`;
         },
+        moneyCatMeta = (name) => {
+          const n = String(name || "").toLowerCase();
+          if (/bill|rent|util|electric|water/.test(n)) return { e: "🧾", c: "#818cf8" };
+          if (/sub|stream|netflix|spotify/.test(n)) return { e: "📺", c: "#a78bfa" };
+          if (/food|drink|dining|coffee|meal|lunch|dinner/.test(n)) return { e: "🍴", c: "#f59e0b" };
+          if (/grocer|market|super/.test(n)) return { e: "🧺", c: "#34d399" };
+          if (/shop|cloth|fashion|buy|cart/.test(n)) return { e: "🛍", c: "#f472b6" };
+          if (/trans|bus|train|mrt|bts|grab|car|gas|fuel/.test(n)) return { e: "🚆", c: "#60a5fa" };
+          if (/travel|trip|flight|hotel/.test(n)) return { e: "✈️", c: "#38bdf8" };
+          if (/health|med|gym|fit|doc/.test(n)) return { e: "💊", c: "#10b981" };
+          if (/entertain|game|movie|fun/.test(n)) return { e: "🎬", c: "#fb923c" };
+          if (/gift|donat|love/.test(n)) return { e: "🎁", c: "#ec4899" };
+          if (/income|sal|pay|bonus|earn/.test(n)) return { e: "💰", c: "#22c55e" };
+          return { e: "🏷", c: "#94a3b8" };
+        },
         vLedger = () => {
           const P = mper(),
             cats = ensureMoneyCategories(),
             buds = (S.bud = S.bud || {}),
-            periodEntries = (S.money || [])
+            allMoney = S.money || [],
+            periodEntriesAll = allMoney
               .filter((x) => inMoneyPeriod(x.d, P))
               .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0)),
-            totIn = periodEntries
+            totInAll = periodEntriesAll
               .filter((x) => x.t === "in")
               .reduce((a, x) => a + (+x.a || 0), 0),
-            totOut = periodEntries
+            totOutAll = periodEntriesAll
               .filter((x) => x.t === "out")
               .reduce((a, x) => a + (+x.a || 0), 0),
-            net = totIn - totOut,
+            netAll = totInAll - totOutAll,
             spentByCat = {};
-          periodEntries.forEach((x) => {
+          periodEntriesAll.forEach((x) => {
             if (x.t !== "out") return;
             const c = ct(x);
             spentByCat[c] = (spentByCat[c] || 0) + (+x.a || 0);
@@ -4951,125 +4984,360 @@
               if (!monthly) return 0;
               return Math.round(monthly * P.sc);
             },
-            budgetedCats = cats.filter((c) => (+buds[c.name] || 0) > 0),
-            totalBudgeted = budgetedCats.reduce(
-              (s, c) => s + catLimit(c.name),
-              0,
-            ),
-            totalBudgetSpent = budgetedCats.reduce(
-              (s, c) => s + (spentByCat[c.name] || 0),
-              0,
-            ),
-            totalBudgetLeft = totalBudgeted - totalBudgetSpent,
+            q = moneySearch.trim().toLowerCase(),
+            activeCatFilter = cats.some((c) => c.name === moneyCatFilter)
+              ? moneyCatFilter
+              : "",
+            shownEntries = periodEntriesAll.filter((x) => {
+              if (activeCatFilter && ct(x) !== activeCatFilter) return false;
+              if (!q) return true;
+              const txt = `${x.title || ""} ${ct(x)} ${x.c || ""} ${x.foodName || ""} ${x.billName || ""}`.toLowerCase();
+              return txt.includes(q);
+            }),
             recentFoods = (S.food || [])
               .slice()
               .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0))
               .slice(0, 25),
             fridgeSelect = recentFoods.length
-              ? `<select id="mfood" class="mq-food-sel" aria-label="Link meal from Fridge" onchange="A.mfromfood(this.value)"><option value="">🍎 From Fridge…</option>${recentFoods.map((f) => `<option value="${f.id}">${esc(f.d.slice(5))} · ${esc(f.n)}${f.moneyId && (S.money || []).some((m) => m.id === f.moneyId) ? " ✓" : ""}</option>`).join("")}</select>`
-              : "",
-            header = `<div class="q-top mq-top"><div class="mq-top-head"><div class="mq-pnav"><button type="button" class="g-btn sm" onclick="A.mnav(-1)" aria-label="Previous period">◀</button><b>${P.t}</b><button type="button" class="g-btn sm" onclick="A.mnav(1)" aria-label="Next period">▶</button></div><div class="mq-rseg">${[
-              ["w", "W"],
-              ["m", "M"],
-              ["y", "Y"],
-            ]
-              .map(
-                ([k, n]) =>
-                  `<button type="button" class="${mr == k ? "on" : ""}" onclick="A.mrange('${k}')">${n}</button>`,
-              )
-              .join("")}</div></div><div class="mq-top-stats"><span>In <b class="in">+${fmtM(totIn)}</b></span><span>Out <b class="out">−${fmtM(totOut)}</b></span><span>Net <b class="${net >= 0 ? "in" : "out"}">${net >= 0 ? "+" : "−"}${fmtM(Math.abs(net))}</b></span></div><div class="g-bar lt" style="margin-top:5px"><i style="width:${Math.min(100, (totIn / Math.max(1, totIn + totOut)) * 100)}%;background:#3f9c72"></i></div></div>`;
+              ? `<select id="mfood" class="mq-food-sel" aria-label="Link meal from Fridge" onchange="A.mfromfood(this.value)"><option value="">🍎 From Fridge…</option>${recentFoods.map((f) => `<option value="${f.id}">${esc(f.d.slice(5))} · ${esc(f.n)}${f.moneyId && allMoney.some((m) => m.id === f.moneyId) ? " ✓" : ""}</option>`).join("")}</select>`
+              : "";
 
-          if (moneyPage === "category") {
-            const activeCat =
-                cats.find((c) => c.id === selectedMoneyCategory) || cats[0],
-              allCatEntries = (S.money || [])
-                .filter((x) => ct(x) === activeCat.name)
-                .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0)),
-              shown =
-                moneyCatScope === "all"
-                  ? allCatEntries
-                  : allCatEntries.filter((x) => inMoneyPeriod(x.d, P)),
-              catIn = shown
-                .filter((x) => x.t === "in")
-                .reduce((a, x) => a + (+x.a || 0), 0),
-              catOut = shown
-                .filter((x) => x.t === "out")
-                .reduce((a, x) => a + (+x.a || 0), 0),
-              catNet = catIn - catOut,
-              catBudMonth = Math.max(0, +buds[activeCat.name] || 0),
-              catBudPeriod = catLimit(activeCat.name),
-              catPeriodSpent = spentByCat[activeCat.name] || 0,
-              catLeft = catBudPeriod - catPeriodSpent;
-            return (
-              header +
-              `<div class="mq-cat-bar"><button class="s" onclick="A.mpage('overview')">← Post-its</button><b>${esc(activeCat.name)}</b><span>${shown.length} · ${catNet >= 0 ? "+" : "−"}${fmtM(Math.abs(catNet))}</span></div>` +
-              `<div class="card mq-bud-card"><div class="mq-bud-row-top"><span>Monthly budget</span><input type="number" min="0" step="any" value="${catBudMonth || ""}" placeholder="0 = no limit" onchange="A.mbud('${esc(activeCat.name)}',this.value)" style="max-width:120px;padding:3px 7px;font-size:12px"></div>${catBudPeriod > 0 ? `<div class="mq-bud-row" style="margin-top:6px"><div class="mq-bud-row-top"><small>${fmtM(catPeriodSpent)} / ${fmtM(catBudPeriod)} spent (${esc(P.t)})</small><b class="${catLeft >= 0 ? "ok" : "over"}">${catLeft >= 0 ? `Left ${fmtM(catLeft)}` : `Over ${fmtM(-catLeft)}`}</b></div><div class="mq-bud-bar"><i class="${catLeft < 0 ? "over" : catPeriodSpent / catBudPeriod > 0.8 ? "warn" : ""}" style="width:${Math.min(100, Math.round((catPeriodSpent / catBudPeriod) * 100))}%"></i></div></div>` : ""}</div>` +
-              `<div class="g-seg tq-tabs" style="margin:6px 0"><button class="${moneyCatScope === "period" ? "on" : ""}" onclick="A.mcatscope('period')">This ${mr === "y" ? "year" : mr === "m" ? "month" : "week"} (${allCatEntries.filter((x) => inMoneyPeriod(x.d, P)).length})</button><button class="${moneyCatScope === "all" ? "on" : ""}" onclick="A.mcatscope('all')">All time (${allCatEntries.length})</button></div><div class="q-form tq-add mq-add"><div class="q-form-row"><select id="mt" style="max-width:96px"><option value="out">Expense</option><option value="in" ${activeCat.name.toLowerCase() === "income" ? "selected" : ""}>Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Title (optional)">${fridgeSelect}</div><div class="mq-add-foot"><textarea id="mc" class="mq-note-inp" rows="1" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(32,this.scrollHeight))+'px'" placeholder="Note (receipt, details…)"></textarea><button class="g-btn gold sm" onclick="A.madd('${esc(activeCat.name)}')">＋ Add</button></div></div>` +
-              `<div class="mq-entries-bar"><span>Entries (${shown.length})</span><button type="button" class="g-btn sm ${moneyEntriesShown ? "" : "pri"}" onclick="A.mtoggleentries()">${moneyEntriesShown ? "🙈 Hide entries" : `👁 Show entries (${shown.length})`}</button></div>` +
-              (moneyEntriesShown
-                ? `<div class="gal tq-task-list mq-list">${shown.map(moneyEntryCard).join("")}</div>${shown.length ? "" : `<div class="g-empty"><b>♥</b>No entries in ${esc(activeCat.name)}${moneyCatScope === "period" ? " for this period" : ""}.</div>`}`
-                : "")
-            );
-          }
+          // Top bar: Search + Period Nav + Range + Category/Budget manager toggle
+          const topBar = `<div class="sb-top-bar">
+            <div class="sb-search-wrap">
+              <span>🔍</span>
+              <input id="sb-search" value="${esc(moneySearch)}" placeholder="Search transactions…" oninput="A.msearch(this.value)" aria-label="Search transactions">
+              ${moneySearch ? `<button type="button" class="sb-clr-x" onclick="A.msearch('')" aria-label="Clear search">✕</button>` : ""}
+            </div>
+            <div class="sb-top-r">
+              <div class="mq-pnav">
+                <button type="button" class="g-btn sm" onclick="A.mnav(-1)" aria-label="Previous period">◀</button>
+                <b>${esc(P.t)}</b>
+                <button type="button" class="g-btn sm" onclick="A.mnav(1)" aria-label="Next period">▶</button>
+              </div>
+              <div class="mq-rseg">${[["w", "W"], ["m", "M"], ["y", "Y"]].map(([k, n]) => `<button type="button" class="${mr == k ? "on" : ""}" onclick="A.mrange('${k}')">${n}</button>`).join("")}</div>
+              <button type="button" class="g-btn sm ${moneyCatMgrOpen ? "pri" : ""}" onclick="A.mcatmgr()" title="Manage categories & budgets">⚙ ${moneyCatMgrOpen ? "Hide" : "Cats"}</button>
+            </div>
+          </div>`;
 
-          const addCard = `<div class="q-form tq-add mq-add"><div class="q-form-row"><select id="mt" style="max-width:92px"><option value="out">Expense</option><option value="in">Income</option></select><input id="ma" type="number" min="0" step="any" placeholder="Amount"><select id="mcat">${cats.map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("")}</select><input id="md" type="date" value="${td()}"></div><div class="q-form-row"><input id="mtitle" placeholder="Title (optional)">${fridgeSelect}</div><div class="mq-add-foot"><textarea id="mc" class="mq-note-inp" rows="1" oninput="this.style.height='auto';this.style.height=Math.min(120,Math.max(32,this.scrollHeight))+'px'" placeholder="Note (receipt, details…)"></textarea><button class="g-btn pri sm" onclick="A.madd()">＋ Add</button></div></div>`;
+          // Circular Category Filter Rings (IMG_1180 style)
+          const ringCard = (name, label, icon, col, amt, frac, active) => {
+            const R = 17, C = 2 * Math.PI * R;
+            const pct = Math.max(0, Math.min(1, frac || 0));
+            const dash = (pct * C).toFixed(1);
+            const ringCol = frac > 1 ? "#e05a68" : frac >= 0.8 ? "#f59e0b" : col;
+            return `<button type="button" class="sb-ring-btn${active ? " on" : ""}" onclick="A.mfiltercat('${esc(name)}')" title="${esc(label)}${amt ? `: ฿${fmtM(amt)}` : ""}">
+              <span class="sb-ring-wrap">
+                <svg viewBox="0 0 42 42" class="sb-ring-svg">
+                  <circle cx="21" cy="21" r="${R}" fill="none" class="sb-ring-bg" stroke-width="3"/>
+                  ${pct > 0 ? `<circle cx="21" cy="21" r="${R}" fill="none" stroke="${ringCol}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${dash} ${C.toFixed(1)}" transform="rotate(-90 21 21)"/>` : ""}
+                </svg>
+                <span class="sb-ring-ico" style="--rc:${col}">${icon}</span>
+              </span>
+              <span class="sb-ring-lbl">${esc(label)}</span>
+              <small class="sb-ring-amt">${amt > 0 ? `฿${amt >= 1000 ? (amt / 1000).toFixed(1) + "k" : fmtM(amt)}` : "—"}</small>
+            </button>`;
+          };
+          const ringsHtml = `<div class="sb-rings">
+            ${ringCard("", "All", "💳", "#34d399", totOutAll, totInAll > 0 ? Math.min(1, totOutAll / totInAll) : totOutAll > 0 ? 1 : 0, !activeCatFilter)}
+            ${cats
+              .map((c) => {
+                const sp = spentByCat[c.name] || 0;
+                const lim = catLimit(c.name);
+                const meta = moneyCatMeta(c.name);
+                const frac = lim > 0 ? sp / lim : totOutAll > 0 ? sp / totOutAll : 0;
+                return ringCard(c.name, c.name, meta.e, meta.c, sp, frac, activeCatFilter === c.name);
+              })
+              .join("")}
+          </div>`;
 
-          const budgetCard =
-            `<div class="card mq-bud-card"><div class="mq-bud-head"><b>🎯 Category budgets</b>` +
-            (budgetedCats.length
-              ? `<span class="mq-bud-tot ${totalBudgetLeft < 0 ? "over" : ""}">${totalBudgetLeft >= 0 ? `Left ${fmtM(totalBudgetLeft)}` : `Over ${fmtM(-totalBudgetLeft)}`}</span>`
-              : "") +
-            `<button type="button" class="g-btn sm" onclick="A.mbudedit()">${moneyBudgetEdit ? "✓ Done" : "✎ Set budgets"}</button></div>` +
-            (moneyBudgetEdit
-              ? `<small class="g-sub" style="display:block;margin-top:4px">Monthly limit per category (0 = no budget). Scales to Week / Year automatically.</small><div class="mq-bud-edit-grid">${cats
-                  .map(
-                    (c) =>
-                      `<label class="mq-bud-edit-item"><span>${esc(c.name)}</span><input type="number" min="0" step="any" value="${+buds[c.name] || ""}" placeholder="0 = off" onchange="A.mbud('${esc(c.name)}',this.value)"></label>`,
-                  )
-                  .join("")}</div>`
-              : budgetedCats.length
-                ? `<div class="mq-bud-list">${budgetedCats
-                    .map((c) => {
-                      const lim = catLimit(c.name),
-                        sp = spentByCat[c.name] || 0,
-                        left = lim - sp,
-                        pct = Math.min(100, Math.round((sp / Math.max(1, lim)) * 100));
-                      return `<div class="mq-bud-row"><div class="mq-bud-row-top"><span>${esc(c.name)}</span><small>${fmtM(sp)} / ${fmtM(lim)} · <b class="${left >= 0 ? "ok" : "over"}">${left >= 0 ? `${fmtM(left)} left` : `Over ${fmtM(-left)}`}</b></small></div><div class="mq-bud-bar"><i class="${left < 0 ? "over" : pct >= 80 ? "warn" : ""}" style="width:${pct}%"></i></div></div>`;
-                    })
-                    .join("")}</div>`
-                : `<div class="g-sub" style="margin-top:4px">No category limits set yet. Tap <b>✎ Set budgets</b> to track how much is left in each category.</div>`) +
-            `</div>`;
-
-          const stickies = `<div class="mq-postit-wrap"><div class="bd-sec-head"><span>📌 Category post-its</span><span>${periodEntries.length} in ${esc(P.t)}</span></div><div class="mq-sticky-grid">${cats
-            .map((category, index) => {
-              const items = periodEntries.filter(
-                  (x) => ct(x) === category.name,
-                ),
-                cIn = items
-                  .filter((x) => x.t === "in")
-                  .reduce((a, x) => a + (+x.a || 0), 0),
-                cOut = items
-                  .filter((x) => x.t === "out")
-                  .reduce((a, x) => a + (+x.a || 0), 0),
-                cNet = cIn - cOut,
-                lim = catLimit(category.name),
-                leftTxt =
-                  lim > 0
-                    ? ` · ${lim - cOut >= 0 ? `${fmtM(lim - cOut)} left` : `over ${fmtM(cOut - lim)}`}`
-                    : "",
-                statLine =
-                  (items.length
-                    ? `${items.length} · ${cNet >= 0 ? "+" : "−"}${fmtM(Math.abs(cNet))}`
-                    : "—") + leftTxt;
-              return `<article class="tq-sticky mq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><div class="mq-sticky-top"><button type="button" class="mq-sticky-title" onclick="A.mcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${statLine}</small></button><span class="mq-sticky-acts"><button type="button" onclick="A.mcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button type="button" onclick="A.mcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "mcat:" + category.id ? "?" : "×"}</button></span></div><button type="button" class="mq-sticky-body" onclick="A.mcatopen('${category.id}')">${items.length ? `<ul>${items.slice(0, 3).map((x) => `<li><span>${esc((x.title || firstLine(x.c) || x.d.slice(5)).slice(0, 20))}</span><b>${x.t === "in" ? "+" : "−"}${fmtM(x.a)}</b></li>`).join("")}${items.length > 3 ? `<li class="mq-more">+${items.length - 3} more</li>` : ""}</ul>` : "<p>Empty</p>"}</button>${editingMoneyCategory === category.id ? `<div class="tq-cat-rename"><input id="mcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.mcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
-            })
-            .join("")}</div><div class="mq-add-cat"><input id="mcn" placeholder="New post-it…" onkeydown="event.key=='Enter'&&A.mcatadd()"><button class="g-btn sm gold" onclick="A.mcatadd()">＋ Post-it</button></div></div>`;
-
-          const entriesToggle = `<div class="mq-entries-bar"><span>Entries · ${esc(P.t)} (${periodEntries.length})</span><button type="button" class="g-btn sm ${moneyEntriesShown ? "" : "pri"}" onclick="A.mtoggleentries()">${moneyEntriesShown ? "🙈 Hide entries" : `👁 Show entries (${periodEntries.length})`}</button></div>`;
-          const recentList = moneyEntriesShown
-            ? `<div class="gal tq-task-list mq-list">${periodEntries.map(moneyEntryCard).join("")}</div>${periodEntries.length ? "" : '<div class="g-empty"><b>♥</b>No entries in this period yet.</div>'}`
+          // Hideable Categories & Budgets Manager Drawer
+          const catMgrHtml = moneyCatMgrOpen
+            ? `<div class="sb-mgr-card">
+                <div class="sb-mgr-head">
+                  <b>⚙ Categories &amp; Monthly Budgets</b>
+                  <div class="sb-mgr-add">
+                    <input id="mcn" placeholder="New category…" onkeydown="if(event.key==='Enter'){event.preventDefault();A.mcatadd();}">
+                    <button type="button" class="g-btn sm gold" onclick="A.mcatadd()">＋ Add</button>
+                  </div>
+                </div>
+                <div class="sb-mgr-grid">${cats
+                  .map((c) => {
+                    const meta = moneyCatMeta(c.name);
+                    const bud = +buds[c.name] || "";
+                    const isEdit = editingMoneyCategory === c.id;
+                    return `<div class="sb-mgr-row${isEdit ? " is-edit" : ""}">
+                      ${
+                        isEdit
+                          ? `<input id="mcr${c.id}" value="${esc(c.name)}" aria-label="Category name" onkeydown="if(event.key==='Enter'){event.preventDefault();A.mcatrename('${c.id}');}">
+                             <button type="button" class="g-btn sm pri" onclick="A.mcatrename('${c.id}')">Save</button>
+                             <button type="button" class="g-btn sm" onclick="A.mcatedit('${c.id}')">Cancel</button>`
+                          : `<span class="sb-mgr-name">${meta.e} ${esc(c.name)}</span>
+                             <input class="sb-mgr-bud" type="number" min="0" step="any" value="${bud}" placeholder="Budget" title="Monthly budget (0 = off)" onchange="A.mbud('${esc(c.name)}',this.value)">
+                             <button type="button" class="s" onclick="A.mcatedit('${c.id}')" aria-label="Rename">✎</button>
+                             <button type="button" class="s" onclick="A.mcatdel('${c.id}')" aria-label="Delete">${dc === "mcat:" + c.id ? "?" : "✕"}</button>`
+                      }
+                    </div>`;
+                  })
+                  .join("")}</div>
+              </div>`
             : "";
-          return header + addCard + budgetCard + stickies + entriesToggle + recentList;
+
+          // Ultra-fast Compact Quick-Log Strip
+          const defaultCat = activeCatFilter || (moneyAddType === "in" && cats.some((c) => c.name === "Income") ? "Income" : cats[0]?.name || "Other");
+          const quickAddHtml = `<div class="sb-quick-add">
+            <div class="sb-qa-main">
+              <button type="button" class="sb-type-btn ${moneyAddType === "in" ? "in" : "out"}" onclick="A.mtogtype()" title="Switch Expense / Income">${moneyAddType === "in" ? "+ In" : "− Out"}</button>
+              <input type="hidden" id="mt" value="${moneyAddType}">
+              <input id="ma" type="number" min="0" step="any" placeholder="฿ Amount" class="sb-qa-amt" onkeydown="if(event.key==='Enter'){event.preventDefault();A.madd();}">
+              <select id="mcat" class="sb-qa-cat" aria-label="Category">${cats.map((c) => `<option value="${esc(c.name)}" ${c.name === defaultCat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+              <input id="mtitle" placeholder="What was it for?" class="sb-qa-title" onkeydown="if(event.key==='Enter'){event.preventDefault();A.madd();}">
+              <button type="button" class="g-btn sm" onclick="A.maddmore()" title="Date, note & Fridge meal">${moneyAddMore ? "Less ▴" : "More ▾"}</button>
+              <button type="button" class="g-btn sm pri" onclick="A.madd()">＋ Log</button>
+            </div>
+            ${
+              moneyAddMore
+                ? `<div class="sb-qa-extra">
+                    <input id="md" type="date" value="${td()}" aria-label="Date">
+                    ${fridgeSelect}
+                    <textarea id="mc" rows="1" placeholder="Optional note / receipt details…"></textarea>
+                  </div>`
+                : ""
+            }
+          </div>`;
+
+          // Cash Flow Hero + Paired Bars + Categories Donut (IMG_1180 + IMG_1181)
+          const cashFlowBuckets = [];
+          const anchorDt = new Date(ma0 + "T12:00:00");
+          if (mr === "w") {
+            wk(ma0).forEach((dk) => {
+              const dt = new Date(dk + "T12:00:00");
+              const dayItems = allMoney.filter((x) => x.d === dk && (!activeCatFilter || ct(x) === activeCatFilter));
+              cashFlowBuckets.push({
+                lbl: dt.toLocaleString("en", { weekday: "short" }),
+                sub: dk.slice(8),
+                inAmt: dayItems.filter((x) => x.t === "in").reduce((s, x) => s + (+x.a || 0), 0),
+                outAmt: dayItems.filter((x) => x.t === "out").reduce((s, x) => s + (+x.a || 0), 0),
+                cur: dk === td(),
+              });
+            });
+          } else if (mr === "y") {
+            const Y = anchorDt.getFullYear();
+            const curYm = td().slice(0, 7);
+            MS.forEach((lbl, m) => {
+              const pfx = `${Y}-${pad(m + 1)}`;
+              const mItems = allMoney.filter((x) => x.d && x.d.startsWith(pfx) && (!activeCatFilter || ct(x) === activeCatFilter));
+              cashFlowBuckets.push({
+                lbl,
+                sub: "",
+                inAmt: mItems.filter((x) => x.t === "in").reduce((s, x) => s + (+x.a || 0), 0),
+                outAmt: mItems.filter((x) => x.t === "out").reduce((s, x) => s + (+x.a || 0), 0),
+                cur: pfx === curYm,
+              });
+            });
+          } else {
+            // 6 months ending at anchor month
+            const curYm = td().slice(0, 7);
+            for (let i = -5; i <= 0; i++) {
+              const dt = new Date(anchorDt.getFullYear(), anchorDt.getMonth() + i, 1);
+              const pfx = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}`;
+              const mItems = allMoney.filter((x) => x.d && x.d.startsWith(pfx) && (!activeCatFilter || ct(x) === activeCatFilter));
+              cashFlowBuckets.push({
+                lbl: MS[dt.getMonth()],
+                sub: String(dt.getFullYear()).slice(2),
+                inAmt: mItems.filter((x) => x.t === "in").reduce((s, x) => s + (+x.a || 0), 0),
+                outAmt: mItems.filter((x) => x.t === "out").reduce((s, x) => s + (+x.a || 0), 0),
+                cur: pfx === `${anchorDt.getFullYear()}-${pad(anchorDt.getMonth() + 1)}` || pfx === curYm,
+              });
+            }
+          }
+          const maxBarV = Math.max(1, ...cashFlowBuckets.map((b) => Math.max(b.inAmt, b.outAmt)));
+          const barW = cashFlowBuckets.length > 8 ? 22 : 42;
+          const svgW = Math.max(240, cashFlowBuckets.length * barW + 28);
+          const cashFlowSvg = `<svg viewBox="0 0 ${svgW} 102" class="sb-flow-svg" role="img" aria-label="Cash flow bars">
+            ${[0, 0.5, 1]
+              .map((r) => {
+                const y = 12 + (1 - r) * 62;
+                const val = maxBarV * r;
+                const txt = val >= 1000 ? (val / 1000).toFixed(1) + "k" : Math.round(val);
+                return `<line x1="24" y1="${y.toFixed(1)}" x2="${svgW - 4}" y2="${y.toFixed(1)}" class="sb-chart-grid" stroke-width="1"/><text x="20" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="7.5" class="sb-chart-lbl">${txt}</text>`;
+              })
+              .join("")}
+            ${cashFlowBuckets
+              .map((b, i) => {
+                const slotW = (svgW - 28) / cashFlowBuckets.length;
+                const x = 24 + i * slotW;
+                const bw = Math.max(4, Math.min(11, slotW * 0.28));
+                const hIn = (b.inAmt / maxBarV) * 62;
+                const hOut = (b.outAmt / maxBarV) * 62;
+                return `<rect x="${(x + slotW / 2 - bw - 1).toFixed(1)}" y="${(74 - hIn).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, hIn).toFixed(1)}" rx="2" fill="#22c55e"><title>${b.lbl}: +฿${fmtM(b.inAmt)}</title></rect>
+                  <rect x="${(x + slotW / 2 + 1).toFixed(1)}" y="${(74 - hOut).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, hOut).toFixed(1)}" rx="2" fill="#f87171"><title>${b.lbl}: −฿${fmtM(b.outAmt)}</title></rect>
+                  <text x="${(x + slotW / 2).toFixed(1)}" y="88" text-anchor="middle" font-size="8" font-weight="${b.cur ? "800" : "600"}" class="sb-chart-lbl${b.cur ? " is-cur" : ""}">${b.lbl}</text>
+                  ${b.sub ? `<text x="${(x + slotW / 2).toFixed(1)}" y="97" text-anchor="middle" font-size="7" class="sb-chart-sub">${b.sub}</text>` : ""}`;
+              })
+              .join("")}
+          </svg>`;
+
+          // Categories Donut (IMG_1181)
+          const donutEntries = Object.entries(spentByCat)
+            .filter(([, amt]) => amt > 0)
+            .map(([k, v]) => ({ k, v }))
+            .sort((a, b) => b.v - a.v);
+          const DONUT_COLS = ["#34d399", "#818cf8", "#f472b6", "#fbbf24", "#60a5fa", "#fb923c", "#a78bfa", "#2dd4bf"];
+          const DR = 36, DC = 2 * Math.PI * DR;
+          let dAcc = 0;
+          const donutSvg = totOutAll > 0
+            ? `<svg viewBox="0 0 100 100" class="sb-donut-svg" role="img" aria-label="Expenses by category">
+                <circle cx="50" cy="50" r="${DR}" fill="none" class="sb-donut-track" stroke-width="14"/>
+                ${donutEntries
+                  .map((c, i) => {
+                    const frac = c.v / totOutAll;
+                    const len = frac * DC;
+                    const col = moneyCatMeta(c.k).c || DONUT_COLS[i % DONUT_COLS.length];
+                    const seg = `<circle cx="50" cy="50" r="${DR}" fill="none" stroke="${col}" stroke-width="14" stroke-dasharray="${len.toFixed(2)} ${DC.toFixed(2)}" stroke-dashoffset="${(-dAcc).toFixed(2)}" transform="rotate(-90 50 50)"><title>${esc(c.k)}: ฿${fmtM(c.v)} (${Math.round(frac * 100)}%)</title></circle>`;
+                    dAcc += len;
+                    return seg;
+                  })
+                  .join("")}
+                <text x="50" y="47" text-anchor="middle" font-size="8.5" class="sb-chart-sub">Expenses</text>
+                <text x="50" y="59" text-anchor="middle" font-size="10.5" font-weight="800" class="sb-donut-val">฿${totOutAll >= 1000 ? (totOutAll / 1000).toFixed(1) + "k" : Math.round(totOutAll)}</text>
+              </svg>`
+            : `<div class="sb-donut-empty">No expenses yet</div>`;
+
+          const activeBillsList = ensureBills().filter((b) => !b.settled);
+          const schedSum = activeBillsList.reduce(
+            (s, b) => s + (b.kind === "debt" || b.total > 0 ? Math.max(0, b.remaining || b.amount) : b.amount || 0),
+            0,
+          );
+
+          const overviewCard = `<div class="sb-overview">
+            <div class="sb-cash-head">
+              <div>
+                <div class="sb-net-val ${netAll >= 0 ? "in" : "out"}">${netAll >= 0 ? "" : "−"}฿${fmtM(Math.abs(netAll))}</div>
+                <small class="g-sub">Cash Flow · ${esc(P.t)}${activeCatFilter ? ` · Filter: ${esc(activeCatFilter)}` : ""}</small>
+              </div>
+              <div class="sb-in-out-pills">
+                <span class="sb-pill in"><b>+</b>฿${fmtM(totInAll)}</span>
+                <span class="sb-pill out"><b>−</b>฿${fmtM(totOutAll)}</span>
+              </div>
+            </div>
+            <div class="sb-charts-grid">
+              <div class="sb-chart-box">
+                <div class="sb-box-lbl"><span>📊 Cash Flow</span><small>${mr === "w" ? "7 days" : mr === "y" ? "12 months" : "6 months"}</small></div>
+                ${cashFlowSvg}
+              </div>
+              <div class="sb-chart-box">
+                <div class="sb-box-lbl"><span>🍩 Categories</span><small>${donutEntries.length} active</small></div>
+                <div class="sb-donut-row">
+                  ${donutSvg}
+                  <div class="sb-cat-leg">${donutEntries.length
+                    ? donutEntries
+                        .slice(0, 5)
+                        .map((c) => {
+                          const meta = moneyCatMeta(c.k);
+                          const pct = Math.round((c.v / totOutAll) * 100);
+                          return `<button type="button" class="sb-leg-item${activeCatFilter === c.k ? " on" : ""}" onclick="A.mfiltercat('${esc(c.k)}')">
+                            <i style="background:${meta.c}"></i>
+                            <span>${esc(c.k)}</span>
+                            <em>${pct}%</em>
+                            <b>฿${fmtM(c.v)}</b>
+                          </button>`;
+                        })
+                        .join("")
+                    : `<small class="g-sub">Log expenses to see breakdown</small>`}</div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+
+          // Compact Budgets progress strip (shown when any category has a budget set)
+          const budgetedCats = cats.filter((c) => (+buds[c.name] || 0) > 0);
+          const budgetsHtml = budgetedCats.length
+            ? `<div class="sb-budgets-card">
+                <div class="sb-box-lbl"><span>🎯 Category Budgets</span><button type="button" class="s" onclick="A.mcatmgr()">Edit</button></div>
+                <div class="sb-bud-grid">${budgetedCats
+                  .map((c) => {
+                    const lim = catLimit(c.name);
+                    const sp = spentByCat[c.name] || 0;
+                    const left = lim - sp;
+                    const pct = Math.min(100, Math.round((sp / Math.max(1, lim)) * 100));
+                    const meta = moneyCatMeta(c.name);
+                    return `<button type="button" class="sb-bud-item" onclick="A.mfiltercat('${esc(c.name)}')">
+                      <div class="sb-bud-top"><span>${meta.e} ${esc(c.name)}</span><b class="${left < 0 ? "over" : "ok"}">${left >= 0 ? `฿${fmtM(left)} left` : `Over ฿${fmtM(-left)}`}</b></div>
+                      <div class="mq-bud-bar"><i class="${left < 0 ? "over" : pct >= 80 ? "warn" : ""}" style="width:${pct}%"></i></div>
+                    </button>`;
+                  })
+                  .join("")}</div>
+              </div>`
+            : "";
+
+          // Scheduled Bills Banner (like IMG_1180's Scheduled card)
+          const scheduledBar = activeBillsList.length
+            ? `<button type="button" class="sb-sched-card" onclick="A.mtab('bills')">
+                <span class="sb-sched-ico">🗓</span>
+                <div class="sb-sched-mid"><b>Scheduled Bills &amp; Settles</b><small>${activeBillsList.length} pending</small></div>
+                <b class="sb-sched-amt">−฿${fmtM(schedSum)}</b>
+              </button>`
+            : "";
+
+          // Chronological Date-Grouped Feed (Today, Yesterday, Date)
+          const todayStr = td();
+          const yestStr = pShift(todayStr, -1);
+          const fmtDayHead = (dk) => {
+            if (dk === todayStr) return "Today";
+            if (dk === yestStr) return "Yesterday";
+            const dt = new Date(dk + "T12:00:00");
+            return Number.isNaN(dt.getTime())
+              ? dk
+              : dt.toLocaleString("en", { month: "short", day: "numeric" });
+          };
+          const maxVisible = moneyShowAllTx ? shownEntries.length : 25;
+          const slicedEntries = shownEntries.slice(0, maxVisible);
+          const groups = new Map();
+          slicedEntries.forEach((x) => {
+            const dk = x.d || todayStr;
+            if (!groups.has(dk)) groups.set(dk, []);
+            groups.get(dk).push(x);
+          });
+          const feedHtml = slicedEntries.length
+            ? `<div class="sb-feed">
+                ${activeCatFilter || moneySearch ? `<div class="sb-filter-bar"><span>Showing ${shownEntries.length} ${activeCatFilter ? `in <b>${esc(activeCatFilter)}</b>` : "matching"}</span><button type="button" class="s" onclick="A.mclearfilters()">Show all</button></div>` : ""}
+                ${[...groups.entries()]
+                  .map(([dk, dayItems]) => {
+                    const dayNet = dayItems.reduce((s, x) => s + (x.t === "in" ? +x.a || 0 : -(+x.a || 0)), 0);
+                    return `<div class="sb-day-grp">
+                      <div class="sb-day-head"><span>${esc(fmtDayHead(dk))}</span><b class="${dayNet >= 0 ? "in" : "out"}">${dayNet >= 0 ? "+" : "−"}฿${fmtM(Math.abs(dayNet))}</b></div>
+                      <div class="sb-day-list">${dayItems
+                        .map((x) => {
+                          const open = expandedMoney.has(x.id);
+                          if (open) return moneyEntryCard(x);
+                          const isIn = x.t === "in";
+                          const catName = ct(x);
+                          const meta = moneyCatMeta(catName);
+                          const noteText = String(x.c || "").trim();
+                          const headline = String(x.title || "").trim() || firstLine(noteText) || catName;
+                          const sub = [catName, noteText && noteText !== headline ? firstLine(noteText).slice(0, 36) : "", x.foodId ? "🍎" : "", x.billName ? "🌿" : ""]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return `<div class="sb-tx-row" onclick="if(!event.target.closest('button'))A.mtoggle('${x.id}')">
+                            <span class="sb-tx-ico" style="--tc:${isIn ? "#22c55e" : meta.c}">${meta.e}</span>
+                            <div class="sb-tx-mid">
+                              <b>${esc(headline)}</b>
+                              <small>${esc(sub)}</small>
+                            </div>
+                            <strong class="sb-tx-amt ${isIn ? "in" : "out"}">${isIn ? "+" : "−"}฿${fmtM(x.a)}</strong>
+                            <button type="button" class="sb-tx-del" onclick="A.mdel('${x.id}')" aria-label="Delete">${dc === "m:" + x.id ? "?" : "🗑"}</button>
+                          </div>`;
+                        })
+                        .join("")}</div>
+                    </div>`;
+                  })
+                  .join("")}
+                ${shownEntries.length > maxVisible ? `<button type="button" class="g-btn sm" style="width:100%" onclick="A.mshowall()">Show all ${shownEntries.length} transactions</button>` : ""}
+              </div>`
+            : `<div class="g-empty"><b>💳</b>No transactions match this view. Use the quick-log bar above to add one!</div>`;
+
+          return topBar + ringsHtml + catMgrHtml + quickAddHtml + overviewCard + budgetsHtml + scheduledBar + feedHtml;
         },
         vBills = () => {
           const bills = ensureBills(),
@@ -5413,7 +5681,7 @@
           showForm
             ? `<div class="q-form">` +
               `<div class="q-form-title">🛒 Pause before you buy</div>` +
-              `<div class="q-form-row"><input id="wc_n" placeholder="What do you want to buy?" style="flex:2"><input id="wc_p" type="number" min="1" step="any" placeholder="Price (฿)" oninput="A.wcpreview()" style="flex:1;min-width:95px"></div>` +
+              `<div class="q-form-row"><input id="wc_n" placeholder="What do you want to buy?" style="flex:2"><input id="wc_p" type="number" min="1" step="any" placeholder="Price (฿)" oninput="A.wcpreview()" style="flex:1;min-width:90px"><select id="wc_cat" aria-label="Shopping category" style="flex:1;min-width:115px">${SHOP_CATS.map((c) => `<option value="${esc(c)}" ${c === "General" ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>` +
               `<div id="wc_live" class="wc-live">Enter a price &amp; rate Need / Want — your <b>Should I buy?</b> score calculates automatically (at ${netDaily}฿/day spare).</div>` +
               `<div class="wc-sliders">` +
               `<label class="wc-sl-row"><span>Need ↔ Want</span><input id="wc_nw" type="range" min="0" max="100" value="60" oninput="A.wcpreview()"><b id="wc_nw_v">Want 60</b></label>` +
@@ -5443,11 +5711,14 @@
                       ? "is-skipped"
                       : item.status === "bought"
                         ? "is-bought"
-                        : st.cls;
+                        : st.cls,
+                  itemCat = item.cat || "General",
+                  isLogged = item.logged || (item.moneyId && (S.money || []).some((m) => m.id === item.moneyId));
                 return (
                   `<div class="wc-card ${statusCls}">` +
                   `<div class="wc-head"><b>${esc(item.name)}</b><span class="wc-price">฿${fmtM(item.price)}</span><button type="button" class="q-ico del" onclick="A.wcdel('${item.id}')" aria-label="Delete item">${dc === "wc:" + item.id ? "?" : "🗑"}</button></div>` +
-                  `<div class="wc-verdict">${item.status === "skipped" ? `🚫 Skipped! Saved ฿${fmtM(item.price)} (+${st.netDays.toFixed(1)} spare days kept)` : item.status === "bought" ? "🛍 Bought" : st.verdict}</div>` +
+                  `<div class="wc-cat-row"><small>Category</small><select class="wc-cat-sel" aria-label="Shopping category" onchange="A.wccat('${item.id}',this.value)">${SHOP_CATS.map((c) => `<option value="${esc(c)}" ${c === itemCat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>` +
+                  `<div class="wc-verdict">${item.status === "skipped" ? `🚫 Skipped! Saved ฿${fmtM(item.price)} (+${st.netDays.toFixed(1)} spare days kept)` : item.status === "bought" ? `🛍 Bought${item.statusDate ? ` · ${esc(item.statusDate)}` : ""}` : st.verdict}</div>` +
                   `<div class="wc-work">` +
                   `<div>🕒 <b>${st.grossDays.toFixed(1)}</b> full workdays (${st.grossHrs.toFixed(1)} hrs @ ${st.w.daily}฿/day)</div>` +
                   `<div>🔥 Real cost: <strong>${st.netDays.toFixed(1)} days</strong> of leftover pay (${st.netDaily}฿/day after ${st.w.food}฿ food &amp; ${st.w.transport}฿ transport) · ≈ <b>${st.meals}</b> meals (฿50)</div>` +
@@ -5467,14 +5738,15 @@
                       `</div>`
                     : "") +
                   `<div class="wc-acts">` +
-                  (item.status !== "skipped"
-                    ? `<button type="button" class="g-btn sm pri" onclick="A.wcstatus('${item.id}','skipped')">🚫 Skip &amp; Save</button>`
-                    : `<button type="button" class="g-btn sm" onclick="A.wcstatus('${item.id}','waiting')">⏳ Back to Pause</button>`) +
-                  (item.status !== "bought"
-                    ? `<button type="button" class="g-btn sm" onclick="A.wcstatus('${item.id}','bought')">🛍 Bought</button>`
-                    : item.logged || (item.moneyId && (S.money || []).some((m) => m.id === item.moneyId))
-                      ? `<small class="g-sub">✓ Added to Shopping</small>`
-                      : `<button type="button" class="g-btn sm gold" onclick="A.wclog('${item.id}')">💸 Log Shopping</button>`) +
+                  (item.status === "bought"
+                    ? `<span class="wc-bought-pill">🛍 Bought</span>` +
+                      (isLogged
+                        ? `<small class="g-sub">✓ Added to Safe Box &amp; Bought</small>`
+                        : `<button type="button" class="g-btn sm gold" onclick="A.wclog('${item.id}')">💸 Log Shopping</button>`)
+                    : (item.status !== "skipped"
+                        ? `<button type="button" class="g-btn sm pri" onclick="A.wcstatus('${item.id}','skipped')">🚫 Skip &amp; Save</button>`
+                        : `<button type="button" class="g-btn sm" onclick="A.wcstatus('${item.id}','waiting')">⏳ Back to Pause</button>`) +
+                      `<button type="button" class="g-btn sm" onclick="A.wcstatus('${item.id}','bought')">🛍 Bought</button>`) +
                   `</div></div>`
                 );
               })
@@ -5496,34 +5768,17 @@
           if (boughtRange === "y") return d.startsWith(`${y}-`);
           return d.startsWith(`${y}-${pad(mo + 1)}-`);
         };
-        const moneyIdsUsed = new Set();
-        const items = [];
-        // Expenses from ledger in period
-        (S.money || [])
-          .filter((m) => m.t === "out" && inRange(m.d))
-          .forEach((m) => {
-            moneyIdsUsed.add(m.id);
-            items.push({
-              name: m.title || firstLine(m.c) || ct(m),
-              cat: ct(m),
-              amt: Math.max(0, +m.a || 0),
-              d: m.d,
-              src: "ledger",
-            });
-          });
-        // Bought items from Pause Cart not yet logged in ledger
-        ensureWishCart()
-          .filter((x) => x.status === "bought" && !moneyIdsUsed.has(x.moneyId) && inRange(x.statusDate || x.created))
-          .forEach((x) => {
-            items.push({
-              name: x.name,
-              cat: "Shopping",
-              amt: Math.max(0, +x.price || 0),
-              d: x.statusDate || x.created || td(),
-              src: "cart",
-            });
-          });
-        items.sort((a, b) => (b.d || "").localeCompare(a.d || ""));
+        const items = ensureWishCart()
+          .filter((x) => x.status === "bought" && inRange(x.statusDate || x.created))
+          .map((x) => ({
+            id: x.id,
+            name: x.name,
+            cat: x.cat || "General",
+            amt: Math.max(0, +x.price || 0),
+            d: x.statusDate || x.created || td(),
+            why: x.why || "",
+          }))
+          .sort((a, b) => (b.d || "").localeCompare(a.d || ""));
         const totalSpent = items.reduce((s, x) => s + x.amt, 0);
         const catMap = new Map();
         items.forEach((x) => catMap.set(x.cat, (catMap.get(x.cat) || 0) + x.amt));
@@ -5544,10 +5799,10 @@
                   return out;
                 })
                 .join("")}
-              <text x="50" y="49" text-anchor="middle" font-size="9" fill="#7c6d84">Total</text>
-              <text x="50" y="59" text-anchor="middle" font-size="10" font-weight="800" fill="#2f2438">฿${totalSpent >= 1000 ? (totalSpent / 1000).toFixed(1) + "k" : Math.round(totalSpent)}</text>
+              <text x="50" y="49" text-anchor="middle" font-size="9" class="shop-pie-lbl">Shopping</text>
+              <text x="50" y="59" text-anchor="middle" font-size="10" font-weight="800" class="shop-pie-val">฿${totalSpent >= 1000 ? (totalSpent / 1000).toFixed(1) + "k" : Math.round(totalSpent)}</text>
             </svg>`
-          : `<div class="shop-pie-empty">No purchases in this period</div>`;
+          : `<div class="shop-pie-empty">No Pause Cart purchases yet</div>`;
         const legend = cats
           .map((c, i) => {
             const pct = totalSpent > 0 ? ((c.v / totalSpent) * 100).toFixed(1) : "0.0";
@@ -5555,17 +5810,22 @@
           })
           .join("");
         const rangeLbl = boughtRange === "w" ? "This week" : boughtRange === "y" ? `${y}` : new Date(y, mo, 1).toLocaleString("en", { month: "long", year: "numeric" });
-        const boughtList = items.length
-          ? `<div class="shop-bought-list">${items
-              .slice(0, 40)
-              .map(
-                (it) =>
-                  `<div class="shop-b-row"><div><b>${esc(it.name)}</b><small>${esc(it.cat)} · ${esc(it.d)}${it.src === "cart" ? " · Pause Cart" : ""}</small></div><strong>−฿${fmtM(it.amt)}</strong></div>`,
-              )
-              .join("")}</div>`
-          : `<div class="g-empty"><b>🛍</b>Nothing bought for ${esc(rangeLbl)} yet.</div>`;
-        return `<div class="q-top mq-top"><div class="mq-top-head"><b style="font-family:inherit;color:var(--k)">🛍 Bought Overview</b><div class="mq-rseg"><button type="button" class="${boughtRange === "w" ? "on" : ""}" onclick="A.shopBRange('w')">Weekly</button><button type="button" class="${boughtRange === "m" ? "on" : ""}" onclick="A.shopBRange('m')">Monthly</button><button type="button" class="${boughtRange === "y" ? "on" : ""}" onclick="A.shopBRange('y')">Yearly</button></div></div><small class="g-sub">${esc(rangeLbl)} · ${items.length} purchase${items.length === 1 ? "" : "s"}</small></div>` +
-          `<div class="shop-bought-hero"><div class="shop-pie-wrap">${pieSvg}</div><div class="shop-hero-side"><div class="shop-spent-box"><span>Total spent (${esc(boughtRange === "w" ? "Week" : boughtRange === "y" ? "Year" : "Month")})</span><b>฿${fmtM(totalSpent)}</b><small>${cats.length} categor${cats.length === 1 ? "y" : "ies"}</small></div>${legend ? `<div class="shop-leg">${legend}</div>` : ""}</div></div>` +
+        const listToggleBar = items.length
+          ? `<div class="shop-list-bar"><button type="button" class="g-btn sm" onclick="A.shopBList()">${boughtListShown ? "Hide list ▴" : `View full list (${items.length}) ▾`}</button></div>`
+          : "";
+        const boughtList = boughtListShown
+          ? (items.length
+              ? `<div class="shop-bought-list">${items
+                  .map(
+                    (it) =>
+                      `<div class="shop-b-row"><div><b>${esc(it.name)}</b><small>${esc(it.cat)} · ${esc(it.d)}${it.why ? ` · ${esc(it.why)}` : ""}</small></div><strong>−฿${fmtM(it.amt)}</strong></div>`,
+                  )
+                  .join("")}</div>`
+              : `<div class="g-empty"><b>🛍</b>No Pause Cart items bought in ${esc(rangeLbl)} yet.</div>`)
+          : (!items.length ? `<div class="g-empty"><b>🛍</b>Mark an item as <b>🛍 Bought</b> in Pause Cart to summarize your shopping here.</div>` : "");
+        return `<div class="q-top mq-top"><div class="mq-top-head"><b style="font-family:inherit;color:var(--k)">🛍 Bought Overview</b><div class="mq-rseg"><button type="button" class="${boughtRange === "w" ? "on" : ""}" onclick="A.shopBRange('w')">Weekly</button><button type="button" class="${boughtRange === "m" ? "on" : ""}" onclick="A.shopBRange('m')">Monthly</button><button type="button" class="${boughtRange === "y" ? "on" : ""}" onclick="A.shopBRange('y')">Yearly</button></div></div><small class="g-sub">${esc(rangeLbl)} · ${items.length} Pause Cart purchase${items.length === 1 ? "" : "s"}</small></div>` +
+          `<div class="shop-bought-hero"><div class="shop-pie-wrap">${pieSvg}</div><div class="shop-hero-side"><div class="shop-spent-box"><span>Shopping spent (${esc(boughtRange === "w" ? "Week" : boughtRange === "y" ? "Year" : "Month")})</span><b>฿${fmtM(totalSpent)}</b><small>${cats.length} categor${cats.length === 1 ? "y" : "ies"}</small></div>${legend ? `<div class="shop-leg">${legend}</div>` : ""}</div></div>` +
+          listToggleBar +
           boughtList;
       };
       const vShopping = () => {
@@ -5930,13 +6190,66 @@
             : "";
           const rewards = (S.rewards || []),
             claimedRewards = (S.claimedRewards || []).slice(-50).reverse();
+          const CAT_COLS = ["#f472b6", "#818cf8", "#34d399", "#fbbf24", "#60a5fa", "#fb923c", "#a78bfa", "#2dd4bf"];
+          const catStats = categories.map((category, index) => {
+            const tasks = categoryTasks(category);
+            return { category, tasks, count: tasks.length, col: CAT_COLS[index % CAT_COLS.length] };
+          });
+          const catTotalTasks = all.length;
+          const CR = 36, CC = 2 * Math.PI * CR;
+          let cAcc = 0;
+          const catPieSvg = catTotalTasks > 0
+            ? `<svg viewBox="0 0 100 100" class="shop-pie-svg" role="img" aria-label="Tasks by category chart">
+                <circle cx="50" cy="50" r="${CR}" fill="none" stroke="rgba(168,144,232,0.16)" stroke-width="18"/>
+                ${catStats
+                  .filter((c) => c.count > 0)
+                  .map((c) => {
+                    const frac = c.count / catTotalTasks;
+                    const len = frac * CC;
+                    const out = `<circle cx="50" cy="50" r="${CR}" fill="none" stroke="${c.col}" stroke-width="18" stroke-dasharray="${len.toFixed(2)} ${CC.toFixed(2)}" stroke-dashoffset="${(-cAcc).toFixed(2)}" transform="rotate(-90 50 50)"><title>${esc(c.category.name)}: ${c.count} (${(frac * 100).toFixed(1)}%)</title></circle>`;
+                    cAcc += len;
+                    return out;
+                  })
+                  .join("")}
+                <text x="50" y="49" text-anchor="middle" font-size="9" class="shop-pie-lbl">Tasks</text>
+                <text x="50" y="59" text-anchor="middle" font-size="11" font-weight="800" class="shop-pie-val">${catTotalTasks}</text>
+              </svg>`
+            : `<div class="shop-pie-empty">No active tasks yet</div>`;
+          const catHero = `<div class="shop-bought-hero tq-cat-hero">
+            <div class="shop-pie-wrap">${catPieSvg}</div>
+            <div class="shop-hero-side">
+              <div class="shop-spent-box"><span>Category Overview</span><b>${catTotalTasks} Task${catTotalTasks === 1 ? "" : "s"}</b><small>${categories.length} categor${categories.length === 1 ? "y" : "ies"}</small></div>
+              <div class="shop-leg">${catStats
+                .map((c) => {
+                  const pct = catTotalTasks > 0 ? ((c.count / catTotalTasks) * 100).toFixed(0) : "0";
+                  return `<button type="button" class="shop-leg-row tq-cat-leg-btn" onclick="A.tcatopen('${c.category.id}')"><i style="background:${c.col}"></i><span>${esc(c.category.name)}</span><b>${pct}%</b><small>${c.count}</small></button>`;
+                })
+                .join("")}</div>
+            </div>
+          </div>`;
           const overview = `<div class="tq-priority-board"><div class="row" style="margin:0"><h4>Importance at a glance</h4><small style="color:#71636a">Tap a box to view tasks</small></div><div class="tq-priority-grid">${importanceBands.map((band) => {
             const cnt = all.filter(band.match).length;
             const on = selectedTaskLevel === band.key;
             return `<button type="button" class="tq-priority-note${on ? " on" : ""}" onclick="A.tlevel('${band.key}')" aria-pressed="${on}"><small>${band.label}</small><b>${cnt}</b><span>active task${cnt === 1 ? "" : "s"}</span></button>`;
-          }).join("")}</div>${levelPanelHtml}</div><div class="tq-category-board"><div class="tq-category-heading"><h4>Category notebooks</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div><div class="tq-sticky-grid">${categories.map((category, index) => {
-            const tasks = categoryTasks(category);
-            return `<article class="tq-sticky" style="--sticky:${["#fff0a8", "#ffd9df", "#d9eff5", "#dff0d4", "#e7dcf8"][index % 5]}"><button class="tq-sticky-open" onclick="A.tcatopen('${category.id}')"><b>${esc(category.name)}</b><small>${tasks.length} task${tasks.length === 1 ? "" : "s"}</small>${tasks.length ? `<ul>${tasks.map((task) => `<li>${task.parentId ? "↳ " : ""}${esc(taskDisplayTitle(task))}</li>`).join("")}</ul>` : "<p>Nothing on this page yet.</p>"}</button><div class="tq-sticky-actions"><button class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button><button class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button></div>${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}"><button class="g-btn sm" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}</article>`;
+          }).join("")}</div>${levelPanelHtml}</div><div class="tq-category-board"><div class="tq-category-heading"><h4>Categories</h4><span>${all.length} active task${all.length === 1 ? "" : "s"} across ${categories.length} categor${categories.length === 1 ? "y" : "ies"}</span></div>${catHero}<div class="tq-cat-box-grid">${catStats.map(({ category, tasks, count, col }) => {
+            const pct = catTotalTasks > 0 ? Math.round((count / catTotalTasks) * 100) : 0;
+            return `<div class="tq-cat-box" style="--catc:${col}">
+              <div class="tq-cat-box-top">
+                <button type="button" class="tq-cat-box-head" onclick="A.tcatopen('${category.id}')">
+                  <i class="tq-cat-dot" style="background:${col}"></i>
+                  <div class="tq-cat-title-wrap"><b>${esc(category.name)}</b><small>${count} task${count === 1 ? "" : "s"} · ${pct}%</small></div>
+                </button>
+                <div class="tq-cat-box-acts">
+                  <button type="button" class="q-ico" onclick="A.tcatedit('${category.id}')" aria-label="Rename ${esc(category.name)}">✎</button>
+                  <button type="button" class="q-ico del" onclick="A.tcatdel('${category.id}')" aria-label="Delete ${esc(category.name)}">${dc === "category:" + category.id ? "?" : "×"}</button>
+                </div>
+              </div>
+              <div class="tq-cat-bar"><i style="width:${pct}%;background:${col}"></i></div>
+              <button type="button" class="tq-cat-box-body" onclick="A.tcatopen('${category.id}')">
+                ${tasks.length ? `<ul>${tasks.slice(0, 4).map((task) => `<li>${task.parentId ? "↳ " : ""}${esc(taskDisplayTitle(task))}</li>`).join("")}${tasks.length > 4 ? `<li class="more">+${tasks.length - 4} more…</li>` : ""}</ul>` : `<p class="empty">No active tasks — tap to add</p>`}
+              </button>
+              ${editingTaskCategory === category.id ? `<div class="tq-cat-rename"><input id="tcr${category.id}" aria-label="New category name" value="${esc(category.name)}" onkeydown="if(event.key==='Enter'){event.preventDefault();A.tcatrename('${category.id}');}"><button type="button" class="g-btn sm pri" onclick="A.tcatrename('${category.id}')">Save</button></div>` : ""}
+            </div>`;
           }).join("")}</div><div class="tq-add-category"><input id=tcn placeholder="New category name" onkeydown="event.key=='Enter'&&A.tcatadd()"><button class="g-btn gold" onclick="A.tcatadd()">＋ Add category</button></div></div>`;
           const activeCatTasks = categoryTasks(activeCategory);
           const activeCatIds = new Set(activeCatTasks.map((t) => t.id));
@@ -9157,6 +9470,68 @@
         },
         shopBRange: (r) => {
           boughtRange = ["w", "m", "y"].includes(r) ? r : "m";
+          boughtListShown = false;
+          R();
+        },
+        shopBList: () => {
+          boughtListShown = !boughtListShown;
+          R();
+        },
+        msearch: (val) => {
+          moneySearch = String(val || "");
+          R();
+          const el = document.getElementById("sb-search");
+          if (el) {
+            el.focus();
+            el.setSelectionRange(el.value.length, el.value.length);
+          }
+        },
+        mfiltercat: (name) => {
+          moneyCatFilter = moneyCatFilter === name ? "" : name;
+          moneyShowAllTx = false;
+          R();
+        },
+        mclearfilters: () => {
+          moneyCatFilter = "";
+          moneySearch = "";
+          R();
+        },
+        mcatmgr: () => {
+          moneyCatMgrOpen = !moneyCatMgrOpen;
+          if (!moneyCatMgrOpen) editingMoneyCategory = null;
+          R();
+        },
+        maddmore: () => {
+          const prevAmt = document.getElementById("ma")?.value || "",
+            prevTitle = document.getElementById("mtitle")?.value || "",
+            prevCat = document.getElementById("mcat")?.value || "";
+          moneyAddMore = !moneyAddMore;
+          R();
+          const maEl = document.getElementById("ma"),
+            mtEl = document.getElementById("mtitle"),
+            mcEl = document.getElementById("mcat");
+          if (maEl && prevAmt) maEl.value = prevAmt;
+          if (mtEl && prevTitle) mtEl.value = prevTitle;
+          if (mcEl && prevCat && [...mcEl.options].some((o) => o.value === prevCat)) mcEl.value = prevCat;
+        },
+        mtogtype: () => {
+          const prevAmt = document.getElementById("ma")?.value || "",
+            prevTitle = document.getElementById("mtitle")?.value || "",
+            prevDate = document.getElementById("md")?.value || "",
+            prevNote = document.getElementById("mc")?.value || "";
+          moneyAddType = moneyAddType === "out" ? "in" : "out";
+          R();
+          const maEl = document.getElementById("ma"),
+            mtEl = document.getElementById("mtitle"),
+            mdEl = document.getElementById("md"),
+            mcEl = document.getElementById("mc");
+          if (maEl && prevAmt) maEl.value = prevAmt;
+          if (mtEl && prevTitle) mtEl.value = prevTitle;
+          if (mdEl && prevDate) mdEl.value = prevDate;
+          if (mcEl && prevNote) mcEl.value = prevNote;
+        },
+        mshowall: () => {
+          moneyShowAllTx = true;
           R();
         },
         mpage: (p) => {
@@ -9165,6 +9540,7 @@
         },
         mrange: (k) => {
           mr = k;
+          moneyShowAllTx = false;
           R();
         },
         mcatscope: (s) => {
@@ -9178,11 +9554,11 @@
           R();
         },
         mcatadd: () => {
-          const name = v("mcn").trim(),
+          const name = (document.getElementById("mcn")?.value || "").trim(),
             cats = ensureMoneyCategories();
           if (!name) return;
           if (cats.some((c) => c.name.toLowerCase() === name.toLowerCase()))
-            return alert("A post-it category with that name already exists.");
+            return showNoticePop("Category exists", `“${name}” already exists.`);
           const category = { id: id(), name };
           cats.push(category);
           selectedMoneyCategory = category.id;
@@ -9195,7 +9571,7 @@
           R();
         },
         mcatrename: (catId) => {
-          const name = v("mcr" + catId).trim(),
+          const name = (document.getElementById("mcr" + catId)?.value || "").trim(),
             cats = ensureMoneyCategories(),
             category = cats.find((c) => c.id === catId);
           if (!category || !name) return;
@@ -9204,9 +9580,14 @@
               (c) => c.id !== catId && c.name.toLowerCase() === name.toLowerCase(),
             )
           )
-            return alert("A post-it category with that name already exists.");
+            return showNoticePop("Category exists", `“${name}” already exists.`);
           const oldName = category.name;
           category.name = name;
+          if (S.bud && oldName in S.bud && oldName !== name) {
+            S.bud[name] = S.bud[oldName];
+            delete S.bud[oldName];
+          }
+          if (moneyCatFilter === oldName) moneyCatFilter = name;
           (S.money || []).forEach((x) => {
             if (x.cat === oldName) x.cat = name;
           });
@@ -9220,11 +9601,13 @@
         mcatdel: (catId) => {
           const cats = ensureMoneyCategories();
           if (cats.length <= 1)
-            return alert("Keep at least one category post-it.");
+            return showNoticePop("Keep one category", "At least one category is required.");
           if (!sure("mcat:" + catId)) return;
           const removed = cats.find((c) => c.id === catId),
             fallback = cats.find((c) => c.id !== catId);
           if (removed && fallback) {
+            if (S.bud && removed.name in S.bud) delete S.bud[removed.name];
+            if (moneyCatFilter === removed.name) moneyCatFilter = "";
             (S.money || []).forEach((x) => {
               if (x.cat === removed.name) x.cat = fallback.name;
             });
@@ -9252,6 +9635,7 @@
         mfromfood: (foodId) => {
           const meal = (S.food || []).find((f) => f.id === foodId);
           if (!meal) return;
+          moneyAddType = "out";
           const tEl = document.getElementById("mt"),
             cEl = document.getElementById("mcat"),
             titleEl = document.getElementById("mtitle"),
@@ -9271,8 +9655,8 @@
             noteEl.value = `🍎 ${meal.mt}${meal.k ? ` · ${meal.k} kcal` : ""}`;
         },
         madd: (presetCat) => {
-          const a = Math.abs(+v("ma") || 0);
-          if (!a) return alert("Enter an amount first.");
+          const a = Math.abs(+(document.getElementById("ma")?.value || 0));
+          if (!a) return showNoticePop("Enter amount", "Type an amount first before logging.");
           const catEl = document.getElementById("mcat"),
             catName = presetCat || (catEl ? catEl.value : "Other"),
             title = (document.getElementById("mtitle")?.value || "").trim(),
@@ -9280,12 +9664,12 @@
             meal = foodId ? (S.food || []).find((f) => f.id === foodId) : null,
             entry = {
               id: id(),
-              t: v("mt"),
+              t: (document.getElementById("mt")?.value || moneyAddType) === "in" ? "in" : "out",
               a,
               cat: catName,
               title: title || meal?.n || "",
-              c: v("mc"),
-              d: v("md") || td(),
+              c: document.getElementById("mc")?.value || "",
+              d: document.getElementById("md")?.value || td(),
             };
           if (meal) {
             entry.foodId = meal.id;
@@ -9450,6 +9834,13 @@
           save();
           R();
         },
+        wccat: (wid, val) => {
+          const item = ensureWishCart().find((x) => x.id === wid);
+          if (!item) return;
+          item.cat = val || "General";
+          save();
+          R();
+        },
         wctotask: (wid) => {
           const item = ensureWishCart().find((x) => x.id === wid);
           if (!item) return;
@@ -9465,7 +9856,7 @@
             rep: "none",
           });
           save();
-          alert(`Added "${item.name}" to Tasks!`);
+          showNoticePop("Added to Tasks", `“${item.name}” has been added to your Desk tasks.`);
         },
         wcadd: () => {
           const name = ($("#wc_n")?.value || "").trim(),
@@ -9485,6 +9876,7 @@
           const needWant = +($("#wc_nw")?.value || 60),
             need = +($("#wc_need")?.value || 4),
             want = +($("#wc_want")?.value || 6),
+            cat = ($("#wc_cat")?.value || "General").trim() || "General",
             why = ($("#wc_why")?.value || "").trim(),
             use = ($("#wc_use")?.value || "").trim(),
             dispose = ($("#wc_dispose")?.value || "").trim(),
@@ -9493,6 +9885,7 @@
             id: id(),
             name,
             price,
+            cat,
             needWant,
             need,
             want,
