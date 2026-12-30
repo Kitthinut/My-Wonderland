@@ -11843,3 +11843,113 @@ button.tq-priority-note.on {
   color: #e2e8f0;
 }
 
+/* ---------- Compact Side-by-Side Phone Detox Grid ---------- */
+.gal.dx-gal {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+@media (min-width: 680px) {
+  .gal.dx-gal {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.dx-card {
+  padding: 8px 9px;
+  gap: 5px;
+  border-radius: 12px;
+  border-top-width: 4px;
+  min-width: 0;
+  justify-content: space-between;
+}
+.dx-card.wide {
+  grid-column: 1 / -1;
+}
+.dx-card-img {
+  width: 100%;
+  height: 62px;
+  border-radius: 9px;
+  object-fit: cover;
+  display: block;
+}
+.dx-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dx-card-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.dx-card-min {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #d9801f;
+  background: rgba(217, 128, 31, 0.12);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.dx-tags {
+  gap: 3px;
+}
+.dx-tags em {
+  font-size: 9.5px;
+  padding: 1px 6px;
+}
+.dx-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #7c6d84;
+}
+.dx-cnt {
+  font-weight: 700;
+  color: var(--ok);
+}
+.dx-last {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dx-card-acts {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.dx-done-btn {
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+  min-height: 26px !important;
+  border-radius: 8px !important;
+}
+.dx-ico-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.dx-ico-grp .s {
+  padding: 3px 6px !important;
+  font-size: 11px !important;
+  min-height: 26px !important;
+}
+[data-theme="dark"] .dx-card-title {
+  color: #ffffff;
+}
+[data-theme="dark"] .dx-card-min {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+[data-theme="dark"] .dx-card-meta {
+  color: #b7c4df;
+}
+

@@ -591,9 +591,16 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
     });
   const dcard = (x) => {
     const ed = de == x.id,
-      ago2 = -dd(x.l);
+      ago2 = -dd(x.l),
+      lastShort = x.l ? (ago2 === 0 ? "Today" : `${ago2}d ago`) : "Not yet",
+      lastTitle = x.l ? `Last done ${ago2 ? ago2 + " days ago" : "today"} (${fdate(x.l)})` : "Never done yet";
     return (
-      `<div class="tc ${ed ? "wide" : ""}" style="border-top-color:var(--r)">${x.img ? `<img src="${esc(x.img)}" alt="" style="width:100%;height:110px;border-radius:12px;object-fit:cover">` : ""}<b>${esc(x.n)}</b><div class=tags>${x.tg.map((t) => `<em style="background:${tcol(t)}33;color:${tcol(t)}">${esc(t)}</em>`).join("")}</div><small style="color:#d9801f">${x.m} minutes</small><small style="color:var(--ok)">Have done ${x.c} time${x.c == 1 ? "" : "s"}</small><small><i>${x.l ? `Last done ${ago2 ? ago2 + " days ago" : "today"} (${fdate(x.l)})` : "Never done yet"}</i></small><div class=row><button onclick="DX.done('${x.id}')">Done</button><span><button class=s onclick="DX.ed('${x.id}')" aria-label="Edit">${ed ? "✔" : "✎"}</button><button class=s onclick="DX.del('${x.id}')" aria-label="Delete">${dc == x.id ? "Delete?" : "✕"}</button></span></div>` +
+      `<div class="tc dx-card ${ed ? "wide" : ""}" style="border-top-color:var(--r)">` +
+      `${x.img ? `<img class="dx-card-img" src="${esc(x.img)}" alt="">` : ""}` +
+      `<div class="dx-card-top"><b class="dx-card-title">${esc(x.n)}</b><span class="dx-card-min">${x.m}m</span></div>` +
+      (x.tg.length ? `<div class="tags dx-tags">${x.tg.map((t) => `<em style="background:${tcol(t)}26;color:${tcol(t)}">${esc(t)}</em>`).join("")}</div>` : "") +
+      `<div class="dx-card-meta" title="${esc(lastTitle)}"><span class="dx-cnt">✓ ${x.c}×</span><span class="dx-last">${esc(lastShort)}</span></div>` +
+      `<div class="row dx-card-acts"><button type="button" class="dx-done-btn" onclick="DX.done('${x.id}')">✓ Done</button><span class="dx-ico-grp"><button type="button" class="s" onclick="DX.ed('${x.id}')" aria-label="Edit">${ed ? "✔" : "✎"}</button><button type="button" class="s" onclick="DX.del('${x.id}')" aria-label="Delete">${dc == x.id ? "?" : "✕"}</button></span></div>` +
       (ed
         ? `<div class=ed><label class=fl>Name<input value="${esc(x.n)}" onchange="DX.set('${x.id}','n',this.value)"></label><label class=fl>Tags (comma separated)<input value="${esc(x.tg.join(", "))}" onchange="DX.set('${x.id}','tg',this.value)"></label><div class=row><label class=fl style="flex:1">Minutes<input type=number value="${x.m}" onchange="DX.set('${x.id}','m',this.value)"></label><label class=fl style="flex:1">Times done<input type=number value="${x.c}" onchange="DX.set('${x.id}','c',this.value)"></label></div><label class=fl>Image link (optional)<input value="${esc(x.img)}" onchange="DX.set('${x.id}','img',this.value)"></label></div>`
         : "") +
@@ -712,7 +719,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
         : "") +
       `<div class=row style="flex-wrap:wrap;gap:6px"><h4 style="margin:10px 0 0">🧹 Phone detox activities</h4><span style="display:flex;gap:6px;margin-top:8px"><button type="button" class="s" onclick="DX.trkTog()">${dtTrackOpen ? "🙈 Hide tracker" : "📊 Show tracker"}</button><button onclick="DX.add()">＋ New</button></span></div>` +
       (dtTrackOpen ? vDetTracker() : "") +
-      `<div class=gal>${S.det.map(dcard).join("")}</div>` +
+      `<div class="gal dx-gal">${S.det.map(dcard).join("")}</div>` +
       (S.det.length ? "" : "<p>Tap ＋ New to add an activity.</p>")
     );
   };
