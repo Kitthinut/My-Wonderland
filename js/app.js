@@ -2097,7 +2097,10 @@
           xpInLvl = totalXP % 500;
         quests.forEach((q) => {
           const n = stKeys(q.doneDates, upto).filter((d) => q.doneDates[d]).length;
-          if (gymByAttr[q.attr] != null) gymByAttr[q.attr] += n;
+          const qas = Array.isArray(q.attrs) && q.attrs.length ? q.attrs : [q.attr];
+          qas.forEach((a) => {
+            if (gymByAttr[a] != null) gymByAttr[a] += n;
+          });
         });
         const mk = (k, v, why) => {
           const [short, icon, color] = ST_META[k];
@@ -2212,7 +2215,10 @@
         quests.forEach((q) => {
           const n = Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d] && daySet.has(d)).length;
           gymTotal += n;
-          if (gymByAttr[q.attr] != null) gymByAttr[q.attr] += n;
+          const qas = Array.isArray(q.attrs) && q.attrs.length ? q.attrs : [q.attr];
+          qas.forEach((a) => {
+            if (gymByAttr[a] != null) gymByAttr[a] += n;
+          });
         });
         const focusN = days.reduce((a, d) => a + (+(S.focus || {})[d] || 0), 0);
         const booksN = (S.lg?.books || []).filter((b) => b.s === 1 && daySet.has(b.d)).length;
@@ -2290,7 +2296,12 @@
             Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]).map((d) => ({ d, q })),
           ),
           byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
-        done.forEach(({ q }) => byAttr[q.attr] != null && byAttr[q.attr]++);
+        done.forEach(({ q }) => {
+          const qas = Array.isArray(q.attrs) && q.attrs.length ? q.attrs : [q.attr];
+          qas.forEach((a) => {
+            if (byAttr[a] != null) byAttr[a]++;
+          });
+        });
         const tasks = (S.doneTasks || []).length,
           focus = Object.values(S.focus || {}).reduce((a, b) => a + (+b || 0), 0),
           books = (S.lg?.books || []).filter((b) => b.s === 1).length,

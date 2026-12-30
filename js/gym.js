@@ -300,6 +300,36 @@
 .mv .x { border: 0; background: transparent; color: #b3a5e0; font-size: 15px; cursor: pointer; padding: 0 3px; border-radius: 6px; }
 .mv .x:hover { color: #3a2f7a; background: #efe9ff; }
 .mv .x.rm:hover { color: #b82952; background: #ffe6ee; }
+.mv .x.mv-ord, .mv-head-bar .x.mv-ord, .mv-draft-row .x.mv-ord { font-size: 12px; font-weight: 800; padding: 1px 4px; color: #7d68b8; }
+.mv .x:disabled, .mv-head-bar .x:disabled, .mv-draft-row .x:disabled { opacity: 0.25; cursor: default; pointer-events: none; }
+.mm-attr-field { flex: 1 1 100%; min-width: 100%; }
+.mm-attr-pick { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.mm-attr-opt {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1.5px solid #dfd5f6;
+  background: #fff;
+  color: #4a3f52;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.mm-attr-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.mm-attr-opt.on {
+  background: color-mix(in srgb, var(--ac, #8f6fe0) 18%, #fff);
+  border-color: var(--ac, #8f6fe0);
+  color: #2f2344;
+}
+.mm-attr-opt small { font-weight: 600; opacity: 0.78; }
+[data-theme="dark"] .mm-attr-opt { background: rgba(27, 36, 54, 0.9); border-color: #36476a; color: #e2e8f0; }
+[data-theme="dark"] .mm-attr-opt.on { background: color-mix(in srgb, var(--ac, #8f6fe0) 32%, #1b2436); border-color: var(--ac, #8f6fe0); color: #ffffff; }
+[data-theme="dark"] .mv .x.mv-ord, [data-theme="dark"] .mv-head-bar .x.mv-ord, [data-theme="dark"] .mv-draft-row .x.mv-ord { color: #b7c4df; }
 .mv-add { display: flex; gap: 6px; }
 .g-more { background: #f6f1ff; border: 1.5px solid var(--g-line); border-radius: 12px; padding: 8px 10px; margin-top: 10px; }
 .g-more summary { cursor: pointer; font-weight: 700; font-size: 13px; color: #3a2f7a; }
@@ -611,22 +641,12 @@
     DIS: { suit: "♣", color: "#4b8bb3", name: "Discipline" },
   };
   const attrStyle = (a) => ATTR_STYLE[a] || ATTR_STYLE.STR;
-
-  // Starter exercise lists, used by the New Quest form and the Presets chips.
-  const TEMPLATES = {
-    Push: ["Bench press · 4×8", "Incline dumbbell press · 3×10", "Tricep pushdown · 3×12"],
-    Pull: ["Lat pulldown · 4×10", "Seated cable row · 3×10", "Bicep curls · 3×12"],
-    Legs: ["Barbell squat · 4×8", "Romanian deadlift · 3×10", "Walking lunges · 3×12"],
-    Cardio: ["Warm-up brisk walk · 5 min", "Main set · 20 min", "Cool-down stretch · 3 min"],
-    Mobility: ["Cat-cow · 2×10", "Hip flexor stretch · 2×45s", "Thoracic rotation · 2×10"],
-    Reading: ["Focused reading · 20 pages", "Write 1 key takeaway · 1 note"],
-    Meditation: ["Box breathing (4-4-4-4) · 5 min"],
+  const questAttrs = (q) => {
+    const raw = Array.isArray(q?.attrs) && q.attrs.length
+      ? q.attrs.filter((a) => ATTR_STYLE[a])
+      : [ATTR_STYLE[q?.attr] ? q.attr : "STR"];
+    return [...new Set(raw.length ? raw : ["STR"])];
   };
-  const tplMoves = (type) =>
-    (TEMPLATES[type] || []).map((str) => {
-      const [name, sets] = str.split("·").map((s) => s.trim());
-      return { id: id(), name, sets: sets || "3×10" };
-    });
 
   const seedGym = () => {
     if (!S.gym) {
@@ -692,7 +712,8 @@
       q.skippedDates = q.skippedDates || {};
       q.moveLog = q.moveLog || {};
       q.progressDates = q.progressDates || {};
-      q.attr = ATTR_STYLE[q.attr] ? q.attr : "STR";
+      q.attrs = questAttrs(q);
+      q.attr = q.attrs[0];
       q.target = Math.max(1, +q.target || 1);
       q.unit = q.unit || "session";
       q.freq = q.freq || "Daily";
@@ -849,7 +870,7 @@
     quests.forEach((q) => {
       const hid = `h_gym_q_${q.id}`;
       activeHabitIds.add(hid);
-      const label = `${attrStyle(q.attr).suit} ${q.title}`.trim();
+      const label = `${questAttrs(q).map((a) => attrStyle(a).suit).join("")} ${q.title}`.trim();
       let h = S.habits.find((x) => x.id === hid);
       if (!h) {
         h = { id: hid, n: label };
@@ -998,7 +1019,7 @@
       dated(q.doneDates).filter((d) => q.doneDates[d]).map((d) => ({ d, q })),
     );
     const skips = qs.reduce((a, q) => a + dated(q.skippedDates).length, 0);
-    const byAttr = (a) => completions.filter((x) => x.q.attr === a).length;
+    const byAttr = (a) => completions.filter((x) => questAttrs(x.q).includes(a)).length;
     const strDone = byAttr("STR"), focDone = byAttr("FOC"), wisDone = byAttr("WIS"),
       conDone = byAttr("CON"), disDone = byAttr("DIS");
     const gymDays = new Set(completions.map((x) => x.d)).size;
@@ -1131,7 +1152,9 @@
     const byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
     qs.forEach((q) => {
       const n = Object.keys(q.doneDates || {}).filter((d) => q.doneDates[d]).length;
-      if (byAttr[q.attr] != null) byAttr[q.attr] += n;
+      questAttrs(q).forEach((a) => {
+        if (byAttr[a] != null) byAttr[a] += n;
+      });
     });
     return {
       tasks: (S.doneTasks || []).length,
@@ -1502,7 +1525,9 @@
     const byAttr = { STR: 0, WIS: 0, FOC: 0, CON: 0, DIS: 0 };
     qs.forEach((q) => {
       const c = Object.values(q.doneDates || {}).filter(Boolean).length;
-      if (byAttr[q.attr] != null) byAttr[q.attr] += c;
+      questAttrs(q).forEach((a) => {
+        if (byAttr[a] != null) byAttr[a] += c;
+      });
     });
     const maxAttr = Math.max(1, ...Object.values(byAttr));
     const pred = predict66(st);
@@ -2227,7 +2252,7 @@
     const diff = q ? q.diff : "Medium";
     const target = q ? q.target : 1;
     const unit = q ? q.unit : "session";
-    const attr = q ? (q.attr || "STR") : "STR";
+    const attrs = q ? questAttrs(q) : ["STR"];
     const xpVal = q ? (q.xp || 100) : 100;
     const dur = q?.session?.duration || "25 min";
     const opts = (arr, cur, label = (x) => x) =>
@@ -2237,19 +2262,21 @@
       ? ""
       : (() => {
           const headGroups = wmDraftHeads
-            .map((h) => {
+            .map((h, hi) => {
               const items = wmDraftMoves.filter((m) => m.headId === h.id);
               return `<div class="mv-head-group is-draft">
                 <div class="mv-head-bar">
                   <b>${esc(h.name)}</b>
                   <small>${items.length} task${items.length === 1 ? "" : "s"}</small>
+                  <button type="button" class="x mv-ord" ${hi ? "" : "disabled"} title="Move sub-head up" onclick="WM.draftMoveHead('${h.id}',-1)">↑</button>
+                  <button type="button" class="x mv-ord" ${hi < wmDraftHeads.length - 1 ? "" : "disabled"} title="Move sub-head down" onclick="WM.draftMoveHead('${h.id}',1)">↓</button>
                   <button type="button" class="x rm" title="Remove sub-head" onclick="WM.draftDelHead('${h.id}')">✕</button>
                 </div>
                 ${items.length ? renderMoveColsHead() : ""}
                 ${items
                   .map(
-                    (m) =>
-                      `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></div>`,
+                    (m, mi) =>
+                      `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><span class="mv-draft-acts"><button type="button" class="x mv-ord" ${mi ? "" : "disabled"} title="Move up" onclick="WM.draftMoveMove('${m.id}',-1)">↑</button><button type="button" class="x mv-ord" ${mi < items.length - 1 ? "" : "disabled"} title="Move down" onclick="WM.draftMoveMove('${m.id}',1)">↓</button><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></span></div>`,
                   )
                   .join("")}
                 <div class="mv-add-grid">
@@ -2266,8 +2293,8 @@
           const looseHtml = loose.length
             ? `<div class="mv-head-group is-draft">${wmDraftHeads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.length}</small></div>` : ""}${renderMoveColsHead()}${loose
                 .map(
-                  (m) =>
-                    `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></div>`,
+                  (m, mi) =>
+                    `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><span class="mv-draft-acts"><button type="button" class="x mv-ord" ${mi ? "" : "disabled"} title="Move up" onclick="WM.draftMoveMove('${m.id}',-1)">↑</button><button type="button" class="x mv-ord" ${mi < loose.length - 1 ? "" : "disabled"} title="Move down" onclick="WM.draftMoveMove('${m.id}',1)">↓</button><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></span></div>`,
                 )
                 .join("")}</div>`
             : "";
@@ -2312,9 +2339,18 @@
           <label>Difficulty
             <select id="${pfx}-diff">${opts(["Easy", "Medium", "Hard"], diff)}</select>
           </label>
-          <label>Attribute
-            <select id="${pfx}-attr">${opts(Object.keys(ATTR_STYLE), attr, (a) => `${ATTR_STYLE[a].suit} ${a} · ${ATTR_STYLE[a].name}`)}</select>
-          </label>
+          <div class="mm-attr-field">
+            <span style="display:block;font-size:11px;font-weight:700;color:var(--g-soft)">Attributes (tap to select one or more)</span>
+            <div class="mm-attr-pick" id="${pfx}-attrs" role="group" aria-label="Attributes">
+              ${Object.keys(ATTR_STYLE)
+                .map((a) => {
+                  const stA = ATTR_STYLE[a];
+                  const on = attrs.includes(a);
+                  return `<label class="mm-attr-opt${on ? " on" : ""}" style="--ac:${stA.color}"><input type="checkbox" value="${a}" ${on ? "checked" : ""} onchange="this.closest('.mm-attr-opt').classList.toggle('on',this.checked)"><span>${stA.suit} ${a} <small>${stA.name}</small></span></label>`;
+                })
+                .join("")}
+            </div>
+          </div>
         </div>
         <div class="q-form-row">
           <label>Target
@@ -2330,20 +2366,91 @@
             <input id="${pfx}-xp" type="number" min="10" max="5000" step="10" value="${xpVal}">
           </label>
         </div>
-        ${isEdit ? "" : `
-        <div class="q-form-row">
-          <label>Starter exercises
-            <select id="${pfx}-tpl">
-              <option value="">Use custom sub-heads below / quest itself</option>
-              ${Object.keys(TEMPLATES).map((t) => `<option value="${t}">${t}</option>`).join("")}
-            </select>
-          </label>
-        </div>${draftSection}`}
+        ${isEdit ? "" : draftSection}
         <div class="q-form-acts">
           <button type="button" class="g-btn sm" onclick="WM.${isEdit ? "cancelEdit()" : "toggleAdd()"}">Cancel</button>
           <button type="button" class="g-btn sm pri" onclick="WM.${isEdit ? `saveEdit('${q.id}')` : "addQuest()"}">${isEdit ? "Save changes" : "Add quest"}</button>
         </div>
       </div>`;
+  };
+
+  let wmStatScope = "w";
+  let wmStatOff = 0;
+  const vMoveMeStats = () => {
+    const qs = S.gym?.quests || [];
+    const span = tvSumSpan(wmStatScope, wmStatOff);
+    const daySet = new Set(span.days);
+    let periodDone = 0;
+    let periodXP = 0;
+    const activeDaySet = new Set();
+    qs.forEach((q) => {
+      Object.keys(q.doneDates || {}).forEach((dk) => {
+        if (q.doneDates[dk] && daySet.has(dk)) {
+          periodDone++;
+          periodXP += +q.xp || 0;
+          activeDaySet.add(dk);
+        }
+      });
+    });
+    const bestStreak = Math.max(0, ...qs.map((q) => streakOf(q)));
+    const trendPts = span.buckets.map((b) => ({
+      lbl: b.lbl,
+      v: b.dates.reduce(
+        (sum, dk) => sum + qs.filter((q) => q.doneDates?.[dk]).length,
+        0,
+      ),
+    }));
+    const questBars = qs
+      .map((q) => {
+        const cnt = Object.keys(q.doneDates || {}).filter(
+          (dk) => q.doneDates[dk] && daySet.has(dk),
+        ).length;
+        const col = attrStyle(questAttrs(q)[0]).color;
+        return { label: q.title, v: cnt, text: `${cnt}×`, color: col };
+      })
+      .filter((x) => x.v > 0)
+      .sort((a, b) => b.v - a.v)
+      .slice(0, 6);
+    if (!questBars.length && qs.length) {
+      qs.slice(0, 5).forEach((q) => {
+        questBars.push({
+          label: q.title,
+          v: 0,
+          text: "0×",
+          color: attrStyle(questAttrs(q)[0]).color,
+        });
+      });
+    }
+    return `<div class="wm-stats-wrap">
+      <div class="wm-st-bar">
+        <div class="hb-seg-mini">
+          <button type="button" class="${wmStatScope === "w" ? "on" : ""}" onclick="WM.statScope('w')">Weekly</button>
+          <button type="button" class="${wmStatScope === "m" ? "on" : ""}" onclick="WM.statScope('m')">Monthly</button>
+          <button type="button" class="${wmStatScope === "y" ? "on" : ""}" onclick="WM.statScope('y')">Yearly</button>
+        </div>
+        <div class="hb-nav">
+          <button type="button" class="hb-nav-btn" onclick="WM.statNav(-1)" aria-label="Previous period">◀</button>
+          <b>${esc(span.title)}</b>
+          <button type="button" class="hb-nav-btn" onclick="WM.statNav(1)" ${wmStatOff >= 0 ? "disabled" : ""} aria-label="Next period">▶</button>
+        </div>
+      </div>
+      <div class="wm-kpi-row">
+        <div class="wm-kpi"><b>${periodDone}</b><span>Quests done</span></div>
+        <div class="wm-kpi"><b>+${periodXP}</b><span>Quest XP</span></div>
+        <div class="wm-kpi"><b>${activeDaySet.size}d</b><span>Active days</span></div>
+        <div class="wm-kpi"><b>🔥 ${bestStreak}d</b><span>Best streak</span></div>
+      </div>
+      <div class="wm-chart-2col">
+        <div class="card gtv-card wm-st-card">
+          <div class="gtv-head"><b>📈 Move me Trend</b><small>${periodDone} done</small></div>
+          ${tvMiniLineChart(trendPts, "#7c5cd6", " quests")}
+        </div>
+        <div class="card gtv-card wm-st-card">
+          <div class="gtv-head"><b>🏆 Quest Breakdown</b><small>${qs.length} quests</small></div>
+          ${tvMiniBarChart(questBars, "Add a Move me quest to track it.")}
+        </div>
+      </div>
+    </div>`;
   };
 
   const vWalkList = () => {
@@ -2391,9 +2498,11 @@
                 const isDone = !!q.doneDates?.[d];
                 const curVal = questCur(q, d);
                 const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
-                const st = attrStyle(q.attr);
+                const qAttrs = questAttrs(q);
+                const st = attrStyle(qAttrs[0]);
                 const wk = weekInfo(q, d);
                 const moves = q.session?.moves || [];
+                const movesDone = moves.filter((m) => moveDone(q, m.id, d)).length;
                 const sliderStep = q.target <= 10 ? 0.5 : 1;
                 return `
                 <div class="q-card ${isDone ? "done" : ""} ${q.skippedDates?.[d] ? "skipped" : ""}" data-suit="${st.suit}" style="--qc:${st.color}" tabindex="0" role="button"
@@ -2401,8 +2510,8 @@
                   <button class="q-chk" onclick="event.stopPropagation();WM.toggle('${q.id}')"
                           aria-label="${isDone ? "Undo" : "Complete"} ${esc(q.title)}">✓</button>
                   <div class="q-main">
-                    <div class="q-title"><span class="q-suit" aria-hidden="true">${st.suit}</span><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span>${wk.daily ? "" : `<span class="q-wk ${wk.hit ? "hit" : ""}">${wk.n}/${wk.need} wk</span>`}</div>
-                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${esc(q.attr)}</span><span>+${q.xp} XP</span></div>
+                    <div class="q-title"><span class="q-suit" aria-hidden="true">${qAttrs.map((a) => attrStyle(a).suit).join("")}</span><span class="t">${esc(q.title)}</span><span class="q-fire">🔥${streakOf(q, d)}</span>${wk.daily ? "" : `<span class="q-wk ${wk.hit ? "hit" : ""}">${wk.n}/${wk.need} wk</span>`}</div>
+                    <div class="q-meta"><span>↻ ${esc(q.freq)}</span><span>${esc(q.diff)}</span><span>${esc(qAttrs.join(" · "))}</span><span>+${q.xp} XP</span>${moves.length ? `<span>📋 ${movesDone}/${moves.length} sub</span>` : ""}</div>
                     ${
                       q.target > 1
                         ? `<div class="mm-slider-row" onclick="event.stopPropagation()">
@@ -2416,30 +2525,6 @@
                     }
                     <div class="g-bar" style="margin-top:4px"><i id="mm-bar-${q.id}" style="width:${pct}%"></i></div>
                     ${renderWmTimerCard(q.id, true)}
-                    ${
-                      moves.length || (q.session?.heads || []).length
-                        ? (() => {
-                            const heads = q.session?.heads || [];
-                            const renderItem = (m) => {
-                              const md = moveDone(q, m.id, d);
-                              const timed = parseTimedMove(m.sets);
-                              const isActiveTm = wmTimer && wmTimer.qid === q.id && wmTimer.mid === m.id;
-                              return `<div class="mm-subitem ${md ? "done" : ""}${isActiveTm ? " is-tm-active" : ""}" role="checkbox" aria-checked="${md}" tabindex="0" onclick="WM.moveTick('${q.id}','${m.id}')" onkeydown="(event.key==' '||event.key=='Enter')&&(event.preventDefault(),WM.moveTick('${q.id}','${m.id}'))"><span class="mm-subbox">${md ? "✓" : ""}</span><span class="mm-subname">${esc(m.name)}</span><small class="mm-subsets">${esc(m.sets)}</small>${timed && !md ? `<button type="button" class="wm-tm-trig" title="Open timer for ${esc(m.name)}" onclick="event.stopPropagation();WM.timerOpen('${q.id}','${m.id}')">⏱</button>` : ""}</div>`;
-                            };
-                            const headIds = new Set(heads.map((h) => h.id));
-                            const headBlocks = heads.map((h) => {
-                              const hm = moves.filter((m) => m.headId === h.id);
-                              const hd = hm.filter((m) => moveDone(q, m.id, d)).length;
-                              return `<div class="mm-subhead"><span>${esc(h.name)}</span><small>${hd}/${hm.length}</small></div>${hm.map(renderItem).join("")}`;
-                            }).join("");
-                            const loose = moves.filter((m) => !m.headId || !headIds.has(m.headId));
-                            const looseBlock = loose.length
-                              ? `${heads.length ? `<div class="mm-subhead"><span>General</span><small>${loose.filter((m) => moveDone(q, m.id, d)).length}/${loose.length}</small></div>` : ""}${loose.map(renderItem).join("")}`
-                              : "";
-                            return `<div class="mm-sublist" onclick="event.stopPropagation()">${headBlocks}${looseBlock}</div>`;
-                          })()
-                        : ""
-                    }
                   </div>
                   <div class="q-acts" onclick="event.stopPropagation()">
                     <button class="q-ico" title="Edit quest" aria-label="Edit ${esc(q.title)}" onclick="WM.startEdit('${q.id}')">✎</button>
@@ -2452,13 +2537,8 @@
           : `<div class="g-empty">${emptyMsg}</div>`
       }
       <details class="g-more wl-fold-drawer" style="margin-top:10px">
-        <summary>📈 Workout &amp; challenge progress</summary>
-        <div class="row" style="margin:6px 0 8px;flex-wrap:wrap">
-          <small>Day <b>${dayNum}</b> / ${total} · <b>${dones.length}/${qs.length}</b> done today · <b>+${xpToday} XP</b></small>
-          <button type="button" class="g-btn sm" style="margin-left:auto" onclick="A.open('gymtv')">Full workout charts</button>
-          <button type="button" class="g-btn sm" onclick="A.open('stats')">Your Stats</button>
-        </div>
-        ${vGymTvSummary()}
+        <summary>📊 Move me Quest Stats</summary>
+        ${vMoveMeStats()}
       </details>
     `;
   };
@@ -2472,7 +2552,8 @@
     const curVal = questCur(q, d);
     const pct = Math.min(100, Math.round((curVal / Math.max(1, q.target)) * 100));
     const allTicked = moves.length > 0 && mDone === moves.length;
-    const st = attrStyle(q.attr);
+    const qAttrs = questAttrs(q);
+    const st = attrStyle(qAttrs[0]);
     const wk = weekInfo(q, d);
     const sliderStep = q.target <= 10 ? 0.5 : 1;
 
@@ -2488,13 +2569,13 @@
       ${editingQuestId === q.id ? renderQuestForm(q) : ""}
 
       <div class="ws-banner">
-        <h3>${st.suit} ${esc(sess.name || q.title)}</h3>
+        <h3>${qAttrs.map((a) => attrStyle(a).suit).join("")} ${esc(sess.name || q.title)}</h3>
         <div class="ws-pills">
           <span>⏱ ${esc(sess.duration)}</span>
           <span>🎯 ${curVal}/${q.target} ${esc(q.unit)}</span>
           <span>🔥 ${streakOf(q, d)}d</span>
           ${wk.daily ? "" : `<span>🗓 ${wk.n}/${wk.need} this week</span>`}
-          <span>${esc(q.attr)} · +${q.xp} XP</span>
+          <span>${esc(qAttrs.join(" · "))} · +${q.xp} XP</span>
         </div>
         ${
           q.target > 1
@@ -2533,7 +2614,7 @@
         ${(() => {
           const heads = sess.heads || [];
           const headIds = new Set(heads.map((h) => h.id));
-          const renderMoveRow = (m) => {
+          const renderMoveRow = (m, idxInGroup, groupLen) => {
             const isDoneM = moveDone(q, m.id, d);
             if (editingMoveId === m.id) {
               const headOpts =
@@ -2566,12 +2647,14 @@
               <span class="nm">${esc(m.name)}</span>
               <span class="st">${esc(m.sets || "—")}</span>
               ${timed && !isDoneM ? `<button type="button" class="x wm-tm-trig" title="Start timer" aria-label="Open timer for ${esc(m.name)}" onclick="event.stopPropagation();WM.timerOpen('${q.id}','${m.id}')">⏱</button>` : ""}
+              <button type="button" class="x mv-ord" ${idxInGroup > 0 ? "" : "disabled"} title="Move up" aria-label="Move ${esc(m.name)} up" onclick="event.stopPropagation();WM.moveMove('${q.id}','${m.id}',-1)">↑</button>
+              <button type="button" class="x mv-ord" ${idxInGroup < groupLen - 1 ? "" : "disabled"} title="Move down" aria-label="Move ${esc(m.name)} down" onclick="event.stopPropagation();WM.moveMove('${q.id}','${m.id}',1)">↓</button>
               <button type="button" class="x" title="Edit" aria-label="Edit ${esc(m.name)}" onclick="event.stopPropagation();WM.editMove('${q.id}','${m.id}')">✎</button>
               <button type="button" class="x rm" title="Remove" aria-label="Remove ${esc(m.name)}" onclick="event.stopPropagation();WM.delMove('${q.id}','${m.id}')">✕</button>
             </div>`;
           };
           const headGroupsHtml = heads
-            .map((h) => {
+            .map((h, hi) => {
               const items = moves.filter((m) => m.headId === h.id);
               const doneCnt = items.filter((m) => moveDone(q, m.id, d)).length;
               const isRenaming = editingHeadId === h.id;
@@ -2584,12 +2667,14 @@
                          <button type="button" class="g-btn sm" onclick="WM.startEditHead(null)">✕</button>`
                       : `<b>${esc(h.name)}</b>
                          <small>${doneCnt}/${items.length}</small>
+                         <button type="button" class="x mv-ord" ${hi ? "" : "disabled"} title="Move sub-head up" onclick="WM.moveHead('${q.id}','${h.id}',-1)">↑</button>
+                         <button type="button" class="x mv-ord" ${hi < heads.length - 1 ? "" : "disabled"} title="Move sub-head down" onclick="WM.moveHead('${q.id}','${h.id}',1)">↓</button>
                          <button type="button" class="x" title="Rename sub-head" onclick="WM.startEditHead('${h.id}')">✎</button>
                          <button type="button" class="x rm" title="Delete sub-head" onclick="WM.delHead('${q.id}','${h.id}')">✕</button>`
                   }
                 </div>
                 ${items.length ? renderMoveColsHead() : ""}
-                ${items.map(renderMoveRow).join("") || `<small class="mv-empty-hint">Add a sub-task below for ${esc(h.name)}.</small>`}
+                ${items.map((m, mi) => renderMoveRow(m, mi, items.length)).join("") || `<small class="mv-empty-hint">Add a sub-task below for ${esc(h.name)}.</small>`}
                 <div class="mv-add-grid">
                   <input id="wm-mv-name-${h.id}" placeholder="Add sub-task (e.g. Push up)" onkeydown="if(event.key==='Enter')WM.addMoveInHead('${q.id}','${h.id}')">
                   <input id="wm-mv-sets-${h.id}" placeholder="Reps / time (e.g. 2×10 times)" onkeydown="if(event.key==='Enter')WM.addMoveInHead('${q.id}','${h.id}')">
@@ -2603,7 +2688,7 @@
             ? `<div class="${heads.length ? "mv-head-group" : ""}">
                 ${heads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.filter((m) => moveDone(q, m.id, d)).length}/${loose.length}</small></div>` : ""}
                 ${renderMoveColsHead()}
-                ${loose.map(renderMoveRow).join("")}
+                ${loose.map((m, mi) => renderMoveRow(m, mi, loose.length)).join("")}
               </div>`
             : !heads.length
               ? `<div class="g-empty"><b>♣</b>No exercises yet. Tap <b>＋ Sub-head</b> or add a sub-task below.</div>`
@@ -2627,10 +2712,7 @@
       </div>
 
       <details class="g-more">
-        <summary>⚡ Presets, recent sessions &amp; delete</summary>
-        <div class="g-chips">
-          ${Object.keys(TEMPLATES).map((t) => `<button class="g-btn sm" onclick="WM.quickPreset('${t}')">${t}</button>`).join("")}
-        </div>
+        <summary>📜 Recent sessions &amp; delete</summary>
         <div class="g-chips"><button class="g-btn danger" onclick="WM.delQuest('${q.id}')">🗑 Delete quest</button></div>
         ${(S.gym.recentLogs || [])
           .filter((r) => r.qid === q.id)
@@ -2658,16 +2740,20 @@
 
   const readQuestForm = (pfx) => {
     const val = (k) => document.getElementById(`${pfx}-${k}`)?.value;
+    const picked = [...document.querySelectorAll(`#${pfx}-attrs input:checked`)]
+      .map((el) => el.value)
+      .filter((a) => ATTR_STYLE[a]);
+    const attrs = picked.length ? [...new Set(picked)] : ["STR"];
     return {
       title: (val("title") || "").trim(),
       freq: val("freq") || "Daily",
       diff: val("diff") || "Medium",
-      attr: ATTR_STYLE[val("attr")] ? val("attr") : "STR",
+      attrs,
+      attr: attrs[0],
       target: Math.max(1, parseInt(val("target"), 10) || 1),
       unit: (val("unit") || "").trim() || "session",
       duration: (val("dur") || "").trim() || "25 min",
       xp: Math.max(10, parseInt(val("xp"), 10) || 100),
-      tpl: val("tpl") || "",
     };
   };
   const flagBad = (pfx) => {
@@ -2711,7 +2797,7 @@
       if (!vals.title) return flagBad("wm-ed");
       const oldTitle = q.title;
       Object.assign(q, {
-        title: vals.title, freq: vals.freq, diff: vals.diff, attr: vals.attr,
+        title: vals.title, freq: vals.freq, diff: vals.diff, attrs: vals.attrs, attr: vals.attr,
         target: vals.target, unit: vals.unit, xp: vals.xp,
       });
       q.session = q.session || { name: vals.title, duration: vals.duration, heads: [], moves: [] };
@@ -2925,6 +3011,36 @@
       if (editingHeadId === hid) editingHeadId = null;
       syncAll();
     },
+    moveHead: (qid, hid, dir) => {
+      const q = findQ(qid);
+      const heads = q?.session?.heads;
+      if (!heads) return;
+      const idx = heads.findIndex((h) => h.id === hid);
+      const nxt = idx + (dir < 0 ? -1 : 1);
+      if (idx < 0 || nxt < 0 || nxt >= heads.length) return;
+      [heads[idx], heads[nxt]] = [heads[nxt], heads[idx]];
+      syncAll();
+    },
+    moveMove: (qid, mid, dir) => {
+      const q = findQ(qid);
+      const moves = q?.session?.moves;
+      if (!moves) return;
+      const m = moves.find((x) => x.id === mid);
+      if (!m) return;
+      const headIds = new Set((q.session.heads || []).map((h) => h.id));
+      const groupKey = m.headId && headIds.has(m.headId) ? m.headId : "";
+      const groupIndices = [];
+      moves.forEach((x, idx) => {
+        const k = x.headId && headIds.has(x.headId) ? x.headId : "";
+        if (k === groupKey) groupIndices.push(idx);
+      });
+      const pos = groupIndices.indexOf(moves.indexOf(m));
+      const targetPos = pos + (dir < 0 ? -1 : 1);
+      if (pos < 0 || targetPos < 0 || targetPos >= groupIndices.length) return;
+      const a = groupIndices[pos], b = groupIndices[targetPos];
+      [moves[a], moves[b]] = [moves[b], moves[a]];
+      syncAll();
+    },
     delMove: (qid, mid) => {
       const q = findQ(qid);
       if (!q?.session?.moves) return;
@@ -3051,6 +3167,30 @@
       wmDraftMoves = wmDraftMoves.filter((m) => m.id !== mid);
       R();
     },
+    draftMoveHead: (hid, dir) => {
+      const idx = wmDraftHeads.findIndex((h) => h.id === hid);
+      const nxt = idx + (dir < 0 ? -1 : 1);
+      if (idx < 0 || nxt < 0 || nxt >= wmDraftHeads.length) return;
+      [wmDraftHeads[idx], wmDraftHeads[nxt]] = [wmDraftHeads[nxt], wmDraftHeads[idx]];
+      R();
+    },
+    draftMoveMove: (mid, dir) => {
+      const m = wmDraftMoves.find((x) => x.id === mid);
+      if (!m) return;
+      const headIds = new Set(wmDraftHeads.map((h) => h.id));
+      const groupKey = m.headId && headIds.has(m.headId) ? m.headId : "";
+      const groupIndices = [];
+      wmDraftMoves.forEach((x, idx) => {
+        const k = x.headId && headIds.has(x.headId) ? x.headId : "";
+        if (k === groupKey) groupIndices.push(idx);
+      });
+      const pos = groupIndices.indexOf(wmDraftMoves.indexOf(m));
+      const targetPos = pos + (dir < 0 ? -1 : 1);
+      if (pos < 0 || targetPos < 0 || targetPos >= groupIndices.length) return;
+      const a = groupIndices[pos], b = groupIndices[targetPos];
+      [wmDraftMoves[a], wmDraftMoves[b]] = [wmDraftMoves[b], wmDraftMoves[a]];
+      R();
+    },
     addQuest: () => {
       const vals = readQuestForm("wm-nw");
       if (!vals.title) return flagBad("wm-nw");
@@ -3062,12 +3202,10 @@
             if (m.headId) out.headId = m.headId;
             return out;
           })
-        : vals.tpl && TEMPLATES[vals.tpl]
-          ? tplMoves(vals.tpl)
-          : [{ id: id(), name: vals.title, sets: `${vals.target} ${vals.unit}` }];
+        : [];
       S.gym.quests.unshift({
         id: id(), title: vals.title, freq: vals.freq, diff: vals.diff,
-        target: vals.target, unit: vals.unit, attr: vals.attr, xp: vals.xp,
+        target: vals.target, unit: vals.unit, attrs: vals.attrs, attr: vals.attr, xp: vals.xp,
         doneDates: {}, skippedDates: {}, moveLog: {}, progressDates: {},
         session: { name: vals.title, duration: vals.duration, heads, moves },
       });
@@ -3078,16 +3216,14 @@
       wmTab = "todo";
       syncAll();
     },
-    quickPreset: (type) => {
-      const q = findQ(activeQuestId);
-      if (!q || !TEMPLATES[type]) return;
-      if ((q.session?.moves || []).length && !confirm(`Replace the current exercises with the ${type} preset?`)) return;
-      q.session = q.session || { name: q.title, duration: "30 min", heads: [], moves: [] };
-      q.session.name = `${type} Session`;
-      q.session.heads = [];
-      q.session.moves = tplMoves(type);
-      q.moveLog = {};
-      syncAll();
+    statScope: (s) => {
+      wmStatScope = s;
+      wmStatOff = 0;
+      R();
+    },
+    statNav: (d) => {
+      wmStatOff = Math.min(0, wmStatOff + d);
+      R();
     },
   };
 
