@@ -5512,8 +5512,10 @@
                 keepList = [];
               const fmtUnit = (n, unit) =>
                 unit === "kcal" ? `${Math.round(n)} kcal` : `${Math.round(n)}${unit}`;
+              const LINE_KEYS = ["k", "p", "c", "f", "s", "na", "po", "ch"];
               const lineRows = lines
-                .map((m) => {
+                .map((m, idx) => {
+                  const mKey = LINE_KEYS[idx] || "k";
                   const r = m.val / Math.max(1, m.goal);
                   const [stTxt, stCol, isOk] = m.status(r);
                   if (isOk) {
@@ -5551,9 +5553,9 @@
                   const endR = m.segs[m.segs.length - 1][2] || "High";
                   const midSeg = m.segs.find((s) => s[2] === "Balanced" || s[2] === "Good");
                   const midLbl = midSeg && midSeg[2] !== endL && midSeg[2] !== endR ? midSeg[2] : "";
-                  return `<div class="fd-line-row">
+                  return `<div class="fd-line-row" role="button" tabindex="0" onclick="A.finfo('${mKey}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.finfo('${mKey}')}" aria-label="${esc(m.label)}: tap to see food sources">
                     <div class="fd-line-top">
-                      <b>${m.label}</b>
+                      <b>${m.label}<i class="fd-info-dot" aria-hidden="true">ⓘ</i></b>
                       <small>${m.val} / ${m.isCap ? "max " : ""}${m.goal}${m.unit === "kcal" ? "" : m.unit}</small>
                       <span class="fd-st-badge" style="color:${stCol};background:${stCol}1a;border-color:${stCol}55">${stTxt}</span>
                     </div>
@@ -9497,6 +9499,207 @@
         fpie: (m) => {
           foodPieMode = m === "meals" ? "meals" : "macros";
           R();
+        },
+        finfo: (key) => {
+          const INFO = {
+            k: {
+              title: "🔥 Calories",
+              role: "Total daily energy from carbs, protein, and fats.",
+              sources: [
+                "Rice, noodles, bread, pasta, potatoes, oats",
+                "Meat, chicken, fish, eggs, tofu, beans",
+                "Cooking oils, nuts, seeds, avocado, dairy",
+                "Sweetened drinks, pastries, desserts",
+              ],
+              thai: [
+                "ข้าวผัด",
+                "ผัดไทย",
+                "ข้าวมันไก่",
+                "ข้าวเหนียวหมูปิ้ง",
+                "ผัดซีอิ๊ว",
+              ],
+              tip: "For lighter calories, pick clear soups (แกงจืด, ก๋วยเตี๋ยวน้ำใส) and steamed or grilled dishes over deep-fried ones.",
+            },
+            p: {
+              title: "🍗 Protein",
+              role: "Builds and repairs muscle, supports recovery, and keeps you full longer.",
+              sources: [
+                "Chicken breast, turkey, lean pork, lean beef",
+                "Eggs & egg whites",
+                "Fish, salmon, tuna, shrimp, squid",
+                "Tofu, tempeh, edamame, beans, lentils",
+                "Greek yogurt, milk, soy milk, protein powder",
+              ],
+              thai: [
+                "ไก่ย่าง",
+                "หมูปิ้ง",
+                "ปลาเผา / ปลานึ่งซีอิ๊ว",
+                "แกงจืดเต้าหู้หมูสับ",
+                "ไข่ต้ม / น้ำเต้าหู้",
+              ],
+              tip: "Spread protein evenly across meals (~20–35g each) to support steady muscle building and recovery.",
+            },
+            c: {
+              title: "🍚 Carbs",
+              role: "Primary fuel for workouts, brain focus, and everyday energy.",
+              sources: [
+                "Rice, bread, toast, oats, cereal",
+                "Noodles, pasta, wraps, tortillas",
+                "Potatoes, sweet potatoes, corn, taro",
+                "Fruits (banana, mango, apple, berries)",
+                "Beans, lentils, chickpeas",
+              ],
+              thai: [
+                "ข้าวสวย / ข้าวเหนียว",
+                "เส้นเล็ก / เส้นใหญ่ (ก๋วยเตี๋ยวน้ำใส)",
+                "วุ้นเส้น",
+                "ผัดซีอิ๊ว / ข้าวต้ม",
+                "ขนมครก / ข้าวเหนียวมะม่วง",
+              ],
+              tip: "Choose ข้าวกล้อง, ข้าวไรซ์เบอร์รี่, or sweet potato for longer-lasting energy instead of sweet drinks.",
+            },
+            f: {
+              title: "🥑 Fats",
+              role: "Supports hormone balance, vitamin absorption, and brain & joint health.",
+              sources: [
+                "Avocado, olive oil, canola oil, sesame oil",
+                "Nuts (almonds, cashews, walnuts, peanuts)",
+                "Seeds (chia, flax, sunflower, sesame)",
+                "Fatty fish (salmon, mackerel, sardines)",
+                "Egg yolks, cheese, butter, coconut milk",
+              ],
+              thai: [
+                "แกงมัสมั่น / อาหารใส่กะทิ",
+                "ถั่วลิสงคั่วในผัดไทย",
+                "คอหมูย่าง / หมูกรอบ",
+                "ผัดผักใส่น้ำมัน",
+                "กล้วยทอด / ปอเปี๊ยะทอด",
+              ],
+              tip: "Lean toward unsaturated fats from fish, nuts, and avocado, and keep deep-fried dishes and heavy coconut cream moderate.",
+            },
+            s: {
+              title: "🍬 Sugar",
+              isCap: true,
+              role: "Fast energy — best kept under your daily limit to avoid energy crashes.",
+              sources: [
+                "Soda, iced teas, sweetened coffee & energy drinks",
+                "Cookies, cakes, pastries, candy, ice cream",
+                "Flavored yogurt, sweetened milk & boxed juices",
+                "Sweet sauces, ketchup, honey, syrups",
+              ],
+              thai: [
+                "ชาเย็น / โอเลี้ยง",
+                "ชามะนาว / นมเย็น",
+                "ข้าวเหนียวมะม่วง",
+                "บัวลอย / ลอดช่อง",
+                "ทองหยิบ / ฝอยทอง / โรตีนมข้น",
+              ],
+              tip: "Ask for less sweet (หวานน้อย / 0–25%) at drink stalls and grab fresh whole fruit (guava, papaya, dragon fruit) for sweet cravings.",
+            },
+            na: {
+              title: "🧂 Sodium",
+              isCap: true,
+              role: "Supports hydration and nerve signals, though excess causes bloating and high blood pressure.",
+              sources: [
+                "Table salt, soy sauce, fish sauce, oyster sauce",
+                "Instant noodles, canned soups & frozen meals",
+                "Chips, crackers, salted nuts & fast food",
+                "Processed meats (sausage, ham, bacon, meatballs)",
+              ],
+              thai: [
+                "น้ำปลา / ซอสหอยนางรม / ซีอิ๊วขาว",
+                "ไข่เค็ม",
+                "บะหมี่กึ่งสำเร็จรูป (มาม่า)",
+                "น้ำซุปก๋วยเตี๋ยว",
+                "หมูยอ / ลูกชิ้น",
+              ],
+              tip: "Leave some noodle or soup broth in the bowl and skip adding extra fish sauce at the table to cut sodium easily.",
+            },
+            po: {
+              title: "🍌 Potassium",
+              role: "Balances sodium, helps prevent muscle cramps, and supports heart & nerve health.",
+              sources: [
+                "Bananas, oranges, avocado, kiwi, melon",
+                "Potatoes, sweet potatoes, pumpkin, squash",
+                "Spinach, leafy greens, tomatoes, mushrooms",
+                "Beans, lentils, yogurt, salmon, coconut water",
+              ],
+              thai: [
+                "กล้วยน้ำว้า / กล้วยหอม",
+                "น้ำมะพร้าวสด (ไม่ใส่น้ำตาล)",
+                "ผักบุ้ง / คะน้า",
+                "ฟักทอง / ข้าวโพดต้ม",
+                "มะละกอ / มะม่วง / แตงโม",
+              ],
+              tip: "Pairing potassium-rich foods like bananas or coconut water with higher-sodium Thai meals helps balance electrolytes.",
+            },
+            ch: {
+              title: "🥚 Cholesterol",
+              isCap: true,
+              role: "Needed in small amounts for cells and hormones — keep within your limit, especially with saturated fat.",
+              sources: [
+                "Egg yolks & rich bakery items",
+                "Shellfish (shrimp, squid, crab, lobster)",
+                "Organ meats (liver, kidney, heart)",
+                "Fatty cuts of meat, pork belly, butter, cream, cheese",
+              ],
+              thai: [
+                "ไข่เจียว / ไข่ดาว",
+                "กุ้ง / ปลาหมึก (เช่น ผัดไทย, ข้าวผัดทะเล)",
+                "ต้มเลือดหมู / เครื่องในหมู",
+                "หมูกรอบ / หนังไก่",
+                "ข้าวผัดปู",
+              ],
+              tip: "Mix 1 whole egg with extra egg whites and alternate shrimp/organ dishes with skinless chicken, fish, or tofu.",
+            },
+          };
+          const item = INFO[key];
+          if (!item) return;
+          const G = {
+            k: 2000,
+            p: 100,
+            c: 250,
+            f: 65,
+            s: 30,
+            na: 2300,
+            po: 3500,
+            ch: 300,
+            ...(S.goals || {}),
+          };
+          const unit = key === "k" ? " kcal" : key === "na" || key === "po" || key === "ch" ? "mg" : "g";
+          const todayVal = Math.round(
+            (S.food || [])
+              .filter((x) => x.d == fd)
+              .reduce((a, x) => a + (+x[key] || 0), 0),
+          );
+          const goalVal = Math.max(1, +G[key] || 1);
+          openQuickPop(
+            `<div class="guide-pop fd-info-pop" role="dialog" aria-modal="true" aria-label="${esc(item.title)} food sources">
+              <div class="guide-pop-head">
+                <div>
+                  <span class="guide-pop-greet">${item.isCap ? "Limit guide" : "Food source guide"}</span>
+                  <div class="fd-info-today">Today: <b>${todayVal}${unit}</b> / ${item.isCap ? "max " : ""}${goalVal}${unit}</div>
+                </div>
+                <button type="button" class="guide-pop-x" onclick="A.closeQuickPop()" aria-label="Close">✕</button>
+              </div>
+              <div class="guide-pop-card fd-info-card">
+                <h2 class="guide-pop-title">${item.title}</h2>
+                <p class="guide-pop-detail">${esc(item.role)}</p>
+                <div class="fd-info-sec">
+                  <b>Common sources</b>
+                  <ul>${item.sources.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                </div>
+                <div class="fd-info-sec is-thai">
+                  <b>🇹🇭 Thai food examples</b>
+                  <ul>${item.thai.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                </div>
+                <div class="fd-info-tip">💡 ${esc(item.tip)}</div>
+              </div>
+              <div class="guide-pop-foot">
+                <button type="button" class="g-btn sm pri" onclick="A.closeQuickPop()">Got it</button>
+              </div>
+            </div>`,
+          );
         },
         hgchart: (t) => {
           habitChartType = t === "line" ? "line" : "bar";
