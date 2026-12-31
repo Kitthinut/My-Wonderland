@@ -5231,23 +5231,7 @@
                 </div>`;
               })
               .join("");
-            return `<div class="fg-wrap">
-              <div class="fg-head">
-                <b>📊 Nutrition Trends</b>
-                <div class="hb-seg-mini">
-                  <button type="button" class="${foodGraphRange === "w" ? "on" : ""}" onclick="A.fgRange('w')">Weekly</button>
-                  <button type="button" class="${foodGraphRange === "m" ? "on" : ""}" onclick="A.fgRange('m')">Monthly</button>
-                  <button type="button" class="${foodGraphRange === "y" ? "on" : ""}" onclick="A.fgRange('y')">Yearly</button>
-                </div>
-              </div>
-              <div class="fg-nav">
-                <button type="button" class="hb-nav-btn" onclick="A.fgNav(-1)" aria-label="Previous period">◀</button>
-                <b>${esc(fp.title)}</b>
-                <button type="button" class="hb-nav-btn" onclick="A.fgNav(1)" aria-label="Next period">▶</button>
-              </div>
-              <div class="jt-legend" style="margin:0 0 6px"><span><i style="background:#3ea46c"></i>On goal / In cap</span><span><i style="background:#e5b832"></i>Near</span><span><i style="background:#e05a68"></i>Low / Over</span><span><i class="dash" style="border-color:#7c6d84"></i>Goal</span></div>
-              <div class="fg-grid">${graphs}</div>
-            </div>${(() => {
+            const summaryHtml = (() => {
               const totK = sm("k"),
                 totP = sm("p"),
                 totC = sm("c"),
@@ -5523,11 +5507,37 @@
                 },
               ];
               let goodCnt = 0;
+              const needMore = [],
+                overList = [],
+                keepList = [];
+              const fmtUnit = (n, unit) =>
+                unit === "kcal" ? `${Math.round(n)} kcal` : `${Math.round(n)}${unit}`;
               const lineRows = lines
                 .map((m) => {
                   const r = m.val / Math.max(1, m.goal);
                   const [stTxt, stCol, isOk] = m.status(r);
-                  if (isOk) goodCnt++;
+                  if (isOk) {
+                    goodCnt++;
+                    keepList.push({
+                      label: m.label,
+                      note: m.isCap
+                        ? `${fmtUnit(m.val, m.unit)} / max ${fmtUnit(m.goal, m.unit)}`
+                        : `${fmtUnit(m.val, m.unit)} (${Math.round(r * 100)}%)`,
+                    });
+                  } else if (m.isCap || r > 1) {
+                    const overAmt = Math.max(1, Math.round(m.val - m.goal));
+                    overList.push({
+                      label: m.label,
+                      note: `+${fmtUnit(overAmt, m.unit)} over`,
+                      severe: stCol === BAD,
+                    });
+                  } else {
+                    const leftAmt = Math.max(1, Math.round(m.goal - m.val));
+                    needMore.push({
+                      label: m.label,
+                      note: `+${fmtUnit(leftAmt, m.unit)} more`,
+                    });
+                  }
                   const pctPos = Math.max(0, Math.min(100, (r / m.scale) * 100));
                   let prev = 0;
                   const segsHtml = m.segs
@@ -5564,7 +5574,34 @@
                     ? { txt: `${goodCnt}/8 Balanced · Keep tuning`, col: MID }
                     : { txt: `${goodCnt}/8 On track · Needs adjust`, col: BAD };
 
-              return `<div class="fd-sum-wrap">
+              const renderInsList = (items, emptyTxt) =>
+                items.length
+                  ? items
+                      .map(
+                        (it) =>
+                          `<div class="fd-ins-item"><span>${it.label}</span><b>${it.note}</b></div>`,
+                      )
+                      .join("")
+                  : `<div class="fd-ins-empty">${emptyTxt}</div>`;
+
+              const insightsHtml = L.length
+                ? `<div class="fd-insights">
+                    <div class="fd-ins-card is-need">
+                      <div class="fd-ins-h"><span>📈 Still needed</span><small>${needMore.length}</small></div>
+                      ${renderInsList(needMore, "Nothing short — targets covered")}
+                    </div>
+                    <div class="fd-ins-card is-over">
+                      <div class="fd-ins-h"><span>⚠️ Overload · watch next</span><small>${overList.length}</small></div>
+                      ${renderInsList(overList, "No overload today")}
+                    </div>
+                    <div class="fd-ins-card is-keep">
+                      <div class="fd-ins-h"><span>✅ Good to keep</span><small>${keepList.length}</small></div>
+                      ${renderInsList(keepList, "Nothing in target zone yet")}
+                    </div>
+                  </div>`
+                : "";
+
+              return `<div class="fd-sum-wrap fd-sum-top">
                 <div class="fd-sum-head">
                   <div>
                     <b>🥗 Daily Summary</b>
@@ -5583,9 +5620,26 @@
                   <span>Balance Check</span>
                   <b style="color:${verdict.col};background:${verdict.col}1a;border-color:${verdict.col}55">${verdict.txt}</b>
                 </div>
-                ${L.length ? `<div class="fd-lines">${lineRows}</div>` : `<div class="fd-pie-empty" style="text-align:center;padding:8px 0">Add a meal for ${esc(fd)} to see where each nutrient sits on the line.</div>`}
+                ${L.length ? `<div class="fd-lines">${lineRows}</div>${insightsHtml}` : `<div class="fd-pie-empty" style="text-align:center;padding:8px 0">Add a meal for ${esc(fd)} to see where each nutrient sits on the line.</div>`}
               </div>`;
-            })()}`;
+            })();
+            return `${summaryHtml}<div class="fg-wrap">
+              <div class="fg-head">
+                <b>📊 Nutrition Trends</b>
+                <div class="hb-seg-mini">
+                  <button type="button" class="${foodGraphRange === "w" ? "on" : ""}" onclick="A.fgRange('w')">Weekly</button>
+                  <button type="button" class="${foodGraphRange === "m" ? "on" : ""}" onclick="A.fgRange('m')">Monthly</button>
+                  <button type="button" class="${foodGraphRange === "y" ? "on" : ""}" onclick="A.fgRange('y')">Yearly</button>
+                </div>
+              </div>
+              <div class="fg-nav">
+                <button type="button" class="hb-nav-btn" onclick="A.fgNav(-1)" aria-label="Previous period">◀</button>
+                <b>${esc(fp.title)}</b>
+                <button type="button" class="hb-nav-btn" onclick="A.fgNav(1)" aria-label="Next period">▶</button>
+              </div>
+              <div class="jt-legend" style="margin:0 0 6px"><span><i style="background:#3ea46c"></i>On goal / In cap</span><span><i style="background:#e5b832"></i>Near</span><span><i style="background:#e05a68"></i>Low / Over</span><span><i class="dash" style="border-color:#7c6d84"></i>Goal</span></div>
+              <div class="fg-grid">${graphs}</div>
+            </div>`;
           })()
         );
       };
