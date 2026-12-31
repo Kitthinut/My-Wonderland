@@ -8051,6 +8051,111 @@ button.tq-priority-note.on {
 [data-theme="dark"] .mm-subsets {
   color: #cdb6ff;
 }
+.mv-head-note-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1px dashed #c8b6ea;
+  background: transparent;
+  color: #6d58a3;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.mv-head-note-add:hover {
+  background: #f2ebff;
+  border-color: #9e82dc;
+  color: #3a2f7a;
+}
+.mv-head-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px dashed #d3c3ef;
+  background: #f4eeff;
+  color: #463869;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.mv-head-note:hover {
+  border-color: #a98de3;
+  background: #ede4ff;
+}
+.mv-head-note-ico {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.mv-head-note-txt {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mv-head-note-ed {
+  margin: 0 0 6px;
+  padding: 7px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1.5px solid #bfa8eb;
+}
+.mv-head-note-ed textarea {
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 8px;
+  border: 1px solid #d7c9ef;
+  background: #faf7ff;
+  color: var(--k);
+  resize: vertical;
+  min-height: 48px;
+}
+.mv-head-note-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 5px;
+}
+[data-theme="dark"] .mv-head-note-add {
+  border-color: rgba(200, 180, 240, 0.34);
+  color: #cdb6ff;
+}
+[data-theme="dark"] .mv-head-note-add:hover {
+  background: rgba(160, 130, 220, 0.18);
+  border-color: rgba(200, 180, 240, 0.55);
+  color: #f4ecf8;
+}
+[data-theme="dark"] .mv-head-note {
+  background: rgba(160, 130, 220, 0.14);
+  border-color: rgba(200, 180, 240, 0.32);
+  color: #f0e8ff;
+}
+[data-theme="dark"] .mv-head-note:hover {
+  background: rgba(160, 130, 220, 0.22);
+}
+[data-theme="dark"] .mv-head-note-ed {
+  background: rgba(22, 14, 34, 0.94);
+  border-color: rgba(200, 180, 240, 0.4);
+}
+[data-theme="dark"] .mv-head-note-ed textarea {
+  background: rgba(14, 10, 22, 0.9);
+  border-color: rgba(200, 180, 240, 0.28);
+  color: #f4ecf8;
+}
 
 /* ===== Walk Machine Exercise Timer (v51) ===== */
 .wm-timer-card {
@@ -10456,7 +10561,7 @@ button.tq-priority-note.on {
 }
 [data-theme="dark"] .lv i,
 [data-theme="dark"] .g-bar i {
-  background: linear-gradient(90deg, #c6bdf9, #f7b7d2, #ebd393) !important;
+  background: linear-gradient(90deg, #f5bfd2, #f1dda8, #cbc3f5, #b4dfc6) !important;
 }
 [data-theme="dark"] .tq-summary b,
 [data-theme="dark"] .wl-energy-pct,

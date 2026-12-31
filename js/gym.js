@@ -373,7 +373,7 @@
 .g-seg button.on { background: #fff; color: var(--g-ink); box-shadow: 0 1px 3px rgba(120,80,95,.12), inset 0 -2px 0 var(--suit-heart); }
 .g-btn { border-width: 1px; border-radius: 10px; }
 .g-btn.block { font-family: inherit; }
-.g-bar i { background: linear-gradient(90deg, var(--suit-heart), var(--suit-diamond), var(--suit-spade), var(--suit-club)); }
+.g-bar i { background: linear-gradient(90deg, #f3c4d3, #f3dfb3, #cec6f0, #b8dec8); }
 .g-bar i::after { display: none; }
 .g-empty { border: 1px solid var(--g-line); background: #fffaf6; }
 .g-h { font-family: inherit; text-transform: none; letter-spacing: 0; color: var(--g-soft); }
@@ -1970,9 +1970,11 @@
   let editingQuestId = null; // quest ID currently being edited (list or detail)
   let addingHeadFor = null; // quest ID or "draft" when adding a sub-head inline
   let editingHeadId = null; // sub-head ID being renamed inline
+  let editingHeadNoteId = null; // sub-head ID (or "__general" / "draft:<id>" / "draft:__general") whose note is being edited
   let editingMoveId = null; // move ID being edited inline
-  let wmDraftHeads = []; // [{ id, name }]
+  let wmDraftHeads = []; // [{ id, name, note }]
   let wmDraftMoves = []; // [{ id, headId, name, sets }]
+  let wmDraftGeneralNote = "";
   let wmTimer = null; // { qid, mid, headName, name, totalSets, curSet, durSecs, remSecs, running, endAt, finished, msg, iv }
   const wmTimerDismissed = new Set(); // quest IDs where user explicitly closed the auto-shown timer
   let wmAudioCtx = null;
@@ -2264,6 +2266,9 @@
           const headGroups = wmDraftHeads
             .map((h, hi) => {
               const items = wmDraftMoves.filter((m) => m.headId === h.id);
+              const noteKey = `draft:${h.id}`;
+              const isEditingNote = editingHeadNoteId === noteKey;
+              const noteText = (h.note || "").trim();
               return `<div class="mv-head-group is-draft">
                 <div class="mv-head-bar">
                   <b>${esc(h.name)}</b>
@@ -2272,6 +2277,20 @@
                   <button type="button" class="x mv-ord" ${hi < wmDraftHeads.length - 1 ? "" : "disabled"} title="Move sub-head down" onclick="WM.draftMoveHead('${h.id}',1)">↓</button>
                   <button type="button" class="x rm" title="Remove sub-head" onclick="WM.draftDelHead('${h.id}')">✕</button>
                 </div>
+                ${
+                  isEditingNote
+                    ? `<div class="mv-head-note-ed">
+                        <textarea id="wm-dhn-in-${h.id}" rows="2" placeholder="Add a note for ${esc(h.name)}… (form cues, tempo, reminders)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();WM.draftSaveHeadNote('${h.id}');}">${esc(h.note || "")}</textarea>
+                        <div class="mv-head-note-acts">
+                          ${noteText ? `<button type="button" class="g-btn sm danger" onclick="WM.draftClearHeadNote('${h.id}')">Clear</button>` : ""}
+                          <button type="button" class="g-btn sm" onclick="WM.draftToggleHeadNote(null)">Cancel</button>
+                          <button type="button" class="g-btn sm pri" onclick="WM.draftSaveHeadNote('${h.id}')">Save note</button>
+                        </div>
+                      </div>`
+                    : noteText
+                      ? `<button type="button" class="mv-head-note" title="Tap to edit note" onclick="WM.draftToggleHeadNote('${h.id}')"><span class="mv-head-note-ico" aria-hidden="true">📝</span><span class="mv-head-note-txt">${esc(noteText)}</span></button>`
+                      : `<button type="button" class="mv-head-note-add" onclick="WM.draftToggleHeadNote('${h.id}')">＋ Add note</button>`
+                }
                 ${items.length ? renderMoveColsHead() : ""}
                 ${items
                   .map(
@@ -2290,8 +2309,27 @@
           const loose = wmDraftMoves.filter(
             (m) => !m.headId || !wmDraftHeads.some((h) => h.id === m.headId),
           );
+          const dGenNote = (wmDraftGeneralNote || "").trim();
+          const dGenEditing = editingHeadNoteId === "draft:__general";
           const looseHtml = loose.length
-            ? `<div class="mv-head-group is-draft">${wmDraftHeads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.length}</small></div>` : ""}${renderMoveColsHead()}${loose
+            ? `<div class="mv-head-group is-draft">${
+                wmDraftHeads.length
+                  ? `<div class="mv-head-bar"><b>General</b><small>${loose.length}</small></div>${
+                      dGenEditing
+                        ? `<div class="mv-head-note-ed">
+                            <textarea id="wm-dhn-in-__general" rows="2" placeholder="Add a note for General…" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();WM.draftSaveHeadNote('__general');}">${esc(wmDraftGeneralNote || "")}</textarea>
+                            <div class="mv-head-note-acts">
+                              ${dGenNote ? `<button type="button" class="g-btn sm danger" onclick="WM.draftClearHeadNote('__general')">Clear</button>` : ""}
+                              <button type="button" class="g-btn sm" onclick="WM.draftToggleHeadNote(null)">Cancel</button>
+                              <button type="button" class="g-btn sm pri" onclick="WM.draftSaveHeadNote('__general')">Save note</button>
+                            </div>
+                          </div>`
+                        : dGenNote
+                          ? `<button type="button" class="mv-head-note" title="Tap to edit note" onclick="WM.draftToggleHeadNote('__general')"><span class="mv-head-note-ico" aria-hidden="true">📝</span><span class="mv-head-note-txt">${esc(dGenNote)}</span></button>`
+                          : `<button type="button" class="mv-head-note-add" onclick="WM.draftToggleHeadNote('__general')">＋ Add note</button>`
+                    }`
+                  : ""
+              }${renderMoveColsHead()}${loose
                 .map(
                   (m, mi) =>
                     `<div class="mv-draft-row"><span class="nm">${esc(m.name)}</span><span class="st">${esc(m.sets || "—")}</span><span class="mv-draft-acts"><button type="button" class="x mv-ord" ${mi ? "" : "disabled"} title="Move up" onclick="WM.draftMoveMove('${m.id}',-1)">↑</button><button type="button" class="x mv-ord" ${mi < loose.length - 1 ? "" : "disabled"} title="Move down" onclick="WM.draftMoveMove('${m.id}',1)">↓</button><button type="button" class="x rm" onclick="WM.draftDelMove('${m.id}')" aria-label="Remove">✕</button></span></div>`,
@@ -2658,6 +2696,8 @@
               const items = moves.filter((m) => m.headId === h.id);
               const doneCnt = items.filter((m) => moveDone(q, m.id, d)).length;
               const isRenaming = editingHeadId === h.id;
+              const isEditingNote = editingHeadNoteId === h.id;
+              const noteText = (h.note || "").trim();
               return `<div class="mv-head-group">
                 <div class="mv-head-bar">
                   ${
@@ -2673,6 +2713,20 @@
                          <button type="button" class="x rm" title="Delete sub-head" onclick="WM.delHead('${q.id}','${h.id}')">✕</button>`
                   }
                 </div>
+                ${
+                  isEditingNote
+                    ? `<div class="mv-head-note-ed">
+                        <textarea id="wm-hn-in-${h.id}" rows="2" placeholder="Add a note for ${esc(h.name)}… (form cues, tempo, reminders)" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();WM.saveHeadNote('${q.id}','${h.id}');}">${esc(h.note || "")}</textarea>
+                        <div class="mv-head-note-acts">
+                          ${noteText ? `<button type="button" class="g-btn sm danger" onclick="WM.clearHeadNote('${q.id}','${h.id}')">Clear</button>` : ""}
+                          <button type="button" class="g-btn sm" onclick="WM.toggleHeadNote(null)">Cancel</button>
+                          <button type="button" class="g-btn sm pri" onclick="WM.saveHeadNote('${q.id}','${h.id}')">Save note</button>
+                        </div>
+                      </div>`
+                    : noteText
+                      ? `<button type="button" class="mv-head-note" title="Tap to edit note" onclick="WM.toggleHeadNote('${h.id}')"><span class="mv-head-note-ico" aria-hidden="true">📝</span><span class="mv-head-note-txt">${esc(noteText)}</span></button>`
+                      : `<button type="button" class="mv-head-note-add" onclick="WM.toggleHeadNote('${h.id}')">＋ Add note</button>`
+                }
                 ${items.length ? renderMoveColsHead() : ""}
                 ${items.map((m, mi) => renderMoveRow(m, mi, items.length)).join("") || `<small class="mv-empty-hint">Add a sub-task below for ${esc(h.name)}.</small>`}
                 <div class="mv-add-grid">
@@ -2684,9 +2738,27 @@
             })
             .join("");
           const loose = moves.filter((m) => !m.headId || !headIds.has(m.headId));
+          const genNote = (sess.generalNote || "").trim();
+          const genEditing = editingHeadNoteId === "__general";
           const looseHtml = loose.length
             ? `<div class="${heads.length ? "mv-head-group" : ""}">
                 ${heads.length ? `<div class="mv-head-bar"><b>General</b><small>${loose.filter((m) => moveDone(q, m.id, d)).length}/${loose.length}</small></div>` : ""}
+                ${
+                  heads.length && genEditing
+                    ? `<div class="mv-head-note-ed">
+                        <textarea id="wm-hn-in-__general" rows="2" placeholder="Add a note for General…" onkeydown="if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();WM.saveHeadNote('${q.id}','__general');}">${esc(sess.generalNote || "")}</textarea>
+                        <div class="mv-head-note-acts">
+                          ${genNote ? `<button type="button" class="g-btn sm danger" onclick="WM.clearHeadNote('${q.id}','__general')">Clear</button>` : ""}
+                          <button type="button" class="g-btn sm" onclick="WM.toggleHeadNote(null)">Cancel</button>
+                          <button type="button" class="g-btn sm pri" onclick="WM.saveHeadNote('${q.id}','__general')">Save note</button>
+                        </div>
+                      </div>`
+                    : heads.length && genNote
+                      ? `<button type="button" class="mv-head-note" title="Tap to edit note" onclick="WM.toggleHeadNote('__general')"><span class="mv-head-note-ico" aria-hidden="true">📝</span><span class="mv-head-note-txt">${esc(genNote)}</span></button>`
+                      : heads.length
+                        ? `<button type="button" class="mv-head-note-add" onclick="WM.toggleHeadNote('__general')">＋ Add note</button>`
+                        : ""
+                }
                 ${renderMoveColsHead()}
                 ${loose.map((m, mi) => renderMoveRow(m, mi, loose.length)).join("")}
               </div>`
@@ -2766,6 +2838,9 @@
     open: (qid) => {
       activeQuestId = qid;
       editingQuestId = null;
+      editingHeadId = null;
+      editingHeadNoteId = null;
+      editingMoveId = null;
       if (qid) wmTimerDismissed.delete(qid);
       R();
     },
@@ -2773,8 +2848,10 @@
       wmAdding = !wmAdding;
       if (wmAdding) {
         editingQuestId = null;
+        editingHeadNoteId = null;
         wmDraftHeads = [];
         wmDraftMoves = [];
+        wmDraftGeneralNote = "";
         addingHeadFor = null;
       }
       R();
@@ -2983,6 +3060,7 @@
     },
     startEditHead: (hid) => {
       editingHeadId = hid || null;
+      if (editingHeadId) editingHeadNoteId = null;
       R();
       if (editingHeadId) focusEl("wm-eh-in");
     },
@@ -2993,6 +3071,41 @@
       if (!h || !val) return;
       h.name = val;
       editingHeadId = null;
+      syncAll();
+    },
+    toggleHeadNote: (hid) => {
+      editingHeadNoteId = hid && editingHeadNoteId !== hid ? hid : null;
+      if (editingHeadNoteId) editingHeadId = null;
+      R();
+      if (editingHeadNoteId) focusEl(`wm-hn-in-${editingHeadNoteId}`);
+    },
+    saveHeadNote: (qid, hid) => {
+      const q = findQ(qid);
+      if (!q) return;
+      q.session = q.session || { name: q.title, duration: "25 min", heads: [], moves: [] };
+      const val = (document.getElementById(`wm-hn-in-${hid}`)?.value || "").trim();
+      if (hid === "__general") {
+        if (val) q.session.generalNote = val;
+        else delete q.session.generalNote;
+      } else {
+        const h = (q.session.heads || []).find((x) => x.id === hid);
+        if (!h) return;
+        if (val) h.note = val;
+        else delete h.note;
+      }
+      editingHeadNoteId = null;
+      syncAll();
+    },
+    clearHeadNote: (qid, hid) => {
+      const q = findQ(qid);
+      if (!q?.session) return;
+      if (hid === "__general") {
+        delete q.session.generalNote;
+      } else {
+        const h = (q.session.heads || []).find((x) => x.id === hid);
+        if (h) delete h.note;
+      }
+      editingHeadNoteId = null;
       syncAll();
     },
     delHead: (qid, hid) => {
@@ -3009,6 +3122,7 @@
       q.session.heads = q.session.heads.filter((x) => x.id !== hid);
       children.forEach((m) => delete m.headId);
       if (editingHeadId === hid) editingHeadId = null;
+      if (editingHeadNoteId === hid) editingHeadNoteId = null;
       syncAll();
     },
     moveHead: (qid, hid, dir) => {
@@ -3147,6 +3261,36 @@
       wmDraftMoves = wmDraftMoves.map((m) =>
         m.headId === hid ? { ...m, headId: "" } : m,
       );
+      if (editingHeadNoteId === `draft:${hid}`) editingHeadNoteId = null;
+      R();
+    },
+    draftToggleHeadNote: (hid) => {
+      const key = hid ? `draft:${hid}` : null;
+      editingHeadNoteId = key && editingHeadNoteId !== key ? key : null;
+      R();
+      if (editingHeadNoteId) focusEl(`wm-dhn-in-${hid}`);
+    },
+    draftSaveHeadNote: (hid) => {
+      const val = (document.getElementById(`wm-dhn-in-${hid}`)?.value || "").trim();
+      if (hid === "__general") {
+        wmDraftGeneralNote = val;
+      } else {
+        const h = wmDraftHeads.find((x) => x.id === hid);
+        if (!h) return;
+        if (val) h.note = val;
+        else delete h.note;
+      }
+      editingHeadNoteId = null;
+      R();
+    },
+    draftClearHeadNote: (hid) => {
+      if (hid === "__general") {
+        wmDraftGeneralNote = "";
+      } else {
+        const h = wmDraftHeads.find((x) => x.id === hid);
+        if (h) delete h.note;
+      }
+      editingHeadNoteId = null;
       R();
     },
     draftAddMove: (hid) => {
@@ -3203,15 +3347,19 @@
             return out;
           })
         : [];
+      const session = { name: vals.title, duration: vals.duration, heads, moves };
+      if (wmDraftGeneralNote.trim()) session.generalNote = wmDraftGeneralNote.trim();
       S.gym.quests.unshift({
         id: id(), title: vals.title, freq: vals.freq, diff: vals.diff,
         target: vals.target, unit: vals.unit, attrs: vals.attrs, attr: vals.attr, xp: vals.xp,
         doneDates: {}, skippedDates: {}, moveLog: {}, progressDates: {},
-        session: { name: vals.title, duration: vals.duration, heads, moves },
+        session,
       });
       wmDraftHeads = [];
       wmDraftMoves = [];
+      wmDraftGeneralNote = "";
       addingHeadFor = null;
+      editingHeadNoteId = null;
       wmAdding = false;
       wmTab = "todo";
       syncAll();
