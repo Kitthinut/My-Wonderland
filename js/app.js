@@ -67,7 +67,7 @@
         dailyBriefs: {},
         rereadNotes: [],
         bud: {},
-        goals: { k: 2000, p: 100, c: 250, f: 65, w: 8 },
+        goals: { k: 2000, p: 100, c: 250, f: 65, s: 30, na: 2300, po: 3500, ch: 300, bw: 0, ht: 0, mgoal: "muscle", w: 8 },
         tv: [],
         radio: [],
         pos: {},
@@ -959,6 +959,14 @@
             Number(st.xp || 0) > 0 ||
             (st.tasks || []).length > 0 ||
             (st.habits || []).length > 0 ||
+            (st.food || []).length > 0 ||
+            (st.favs || []).length > 0 ||
+            (st.money || []).length > 0 ||
+            (st.gym?.quests || []).length > 0 ||
+            (st.books?.j || []).length > 0 ||
+            (st.books?.m || []).length > 0 ||
+            Object.keys(st.water || {}).length > 0 ||
+            Object.keys(st.mj || {}).length > 0 ||
             arranged > 0
           );
         },
@@ -987,6 +995,7 @@
             ...D,
             ...raw,
             prof: { ...D.prof, ...objOrEmpty(raw.prof) },
+            goals: { ...D.goals, ...objOrEmpty(raw.goals) },
             pos: objOrEmpty(raw.pos),
             size: objOrEmpty(raw.size),
             labelPos: objOrEmpty(raw.labelPos),
@@ -3615,6 +3624,7 @@
         habitTableOpen = false,
         foodGraphRange = "w",
         foodGraphAnchor = td(),
+        foodPieMode = "macros",
         jrnTrackRange = "w",
         jrnTrackAnchor = td(),
         dc = null,
@@ -4726,19 +4736,69 @@
         S.favs.push({ ...r, id: id() });
       };
       const vFood = () => {
-        const G = S.goals,
+        const G = {
+            k: 2000,
+            p: 100,
+            c: 250,
+            f: 65,
+            s: 30,
+            na: 2300,
+            po: 3500,
+            ch: 300,
+            bw: 0,
+            ht: 0,
+            mgoal: "muscle",
+            w: 8,
+            ...(S.goals || {}),
+          },
           L = S.food
             .filter((x) => x.d == fd)
             .sort((a, b) => ((a.tm || "") < (b.tm || "") ? -1 : 1)),
           sm = (k, Z = L) =>
             Math.round(Z.reduce((a, x) => a + (+x[k] || 0), 0)),
-          mc = (l, k, c, u) =>
-            `<div class=mc><b style="color:${c}">${l}</b><div class=mv>${sm(k)}<small>${u}</small></div><div class=bar><i style="width:${Math.min(100, (sm(k) / G[k]) * 100)}%;background:${c}"></i></div><small>/ ${G[k]}${u}</small></div>`,
+          mc = (l, k, c, u, isCap = false) => {
+            const val = sm(k),
+              gVal = Math.max(1, +G[k] || 1),
+              over = isCap && val > gVal,
+              barCol = over ? "#d95b6c" : c,
+              pctW = Math.min(100, (val / gVal) * 100);
+            return `<div class="mc${isCap ? " is-cap" : ""}${over ? " is-over" : ""}"><b style="color:${barCol}">${l}</b><div class=mv>${val}<small>${u}</small></div><div class=bar><i style="width:${pctW}%;background:${barCol}"></i></div><small>${isCap ? "max " : "/ "}${gVal}${u}</small></div>`;
+          },
           [y, m] = fd.split("-").map(Number),
           f = new Date(y, m - 1, 1).getDay(),
           n = new Date(y, m, 0).getDate(),
           h = new Date().getHours(),
-          gs = h < 10 ? 0 : h < 15 ? 1 : h < 21 ? 2 : 3;
+          gs = h < 10 ? 0 : h < 15 ? 1 : h < 21 ? 2 : 3,
+          pVal = sm("p"),
+          sVal = sm("s"),
+          naVal = sm("na"),
+          poVal = sm("po"),
+          chVal = sm("ch"),
+          pLeft = Math.max(0, Math.round((+G.p || 0) - pVal)),
+          sOver = Math.round(sVal - (+G.s || 30)),
+          poLeft = Math.max(0, Math.round((+G.po || 3500) - poVal)),
+          naOver = Math.round(naVal - (+G.na || 2300)),
+          chOver = Math.round(chVal - (+G.ch || 300)),
+          muscleTips = [];
+        muscleTips.push(
+          pLeft > 0
+            ? `Protein: <b>${pLeft}g left</b>`
+            : `Protein: <b>✔ hit</b>`,
+        );
+        muscleTips.push(
+          sOver > 0
+            ? `<span class="mt-warn">Sugar: <b>+${sOver}g over</b></span>`
+            : `Sugar: <b>${Math.max(0, Math.round((+G.s || 30) - sVal))}g left</b>`,
+        );
+        muscleTips.push(
+          poLeft > 0
+            ? `Potassium: <b>${poLeft}mg left</b>`
+            : `Potassium: <b>✔ hit</b>`,
+        );
+        if (naOver > 0)
+          muscleTips.push(`<span class="mt-warn">Sodium: <b>+${naOver}mg over</b></span>`);
+        if (chOver > 0)
+          muscleTips.push(`<span class="mt-warn">Cholesterol: <b>+${chOver}mg over</b></span>`);
         let g = "<i></i>".repeat(f);
         for (let d = 1; d <= n; d++) {
           const k = `${y}-${pad(m)}-${pad(d)}`,
@@ -4756,7 +4816,9 @@
                 `<a class="${d == fd ? "on" : ""}" onclick="fd='${d}';R()"><small>${new Date(d + "T12:00:00").toLocaleString("en", { weekday: "short" })}</small><b>${+d.slice(8)}</b></a>`,
             )
             .join("")}</div>
-<div class=mgrid>${mc("Calories", "k", "#a8203a", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>${(() => {
+<div class=mgrid>${mc("Calories", "k", "#a8203a", "")}${mc("Carbs", "c", "#7b5ea7", "g")}${mc("Protein", "p", "#e8833a", "g")}${mc("Fats", "f", "#d9a93b", "g")}</div>
+<div class="mgrid mgrid-sub">${mc("Sugar", "s", "#c95d82", "g", true)}${mc("Sodium", "na", "#5b7fa6", "mg", true)}${mc("Potassium", "po", "#4d9a6f", "mg")}${mc("Cholest.", "ch", "#9a7456", "mg", true)}</div>
+<div class="fl-muscle-bar"><span>💪</span><div>${muscleTips.join(" · ")}</div></div>${(() => {
             const W = S.water[fd] || 0,
               gw = Math.max(1, G.w || 8),
               maxLines = Math.max(gw, W),
@@ -4808,7 +4870,7 @@
                 ${W > 0 ? `<button type="button" class="g-btn sm" onclick="A.wset(0)" aria-label="Reset water">Reset</button>` : ""}
               </div>
             </div>`;
-          })()}<details><summary>✎ Daily goals</summary><div class=row><label>Calories<input id=gk type=number value="${G.k}"></label><label>Protein g<input id=gp type=number value="${G.p}"></label></div><div class=row><label>Carbs g<input id=gc type=number value="${G.c}"></label><label>Fats g<input id=gf type=number value="${G.f}"></label></div><div class=row><label>Water (glasses)<input id=gw type=number value="${G.w || 8}"></label></div><button style="width:100%" onclick="A.goal()">Save goals</button></details>` +
+          })()}<details><summary>✎ Daily goals &amp; muscle targets</summary><div class="fl-auto-row"><label>Body wt (kg)<input id=gbw type=number min=0 step="0.5" placeholder="e.g. 65" value="${G.bw || ""}"></label><label>Height (cm)<input id=ght type=number min=0 step="0.5" placeholder="e.g. 170" value="${G.ht || ""}"></label><label class="fl-auto-goal">Goal<select id=ggoal><option value="muscle" ${(G.mgoal || "muscle") === "muscle" ? "selected" : ""}>Build muscle</option><option value="recomp" ${G.mgoal === "recomp" ? "selected" : ""}>Recomp</option><option value="cut" ${G.mgoal === "cut" ? "selected" : ""}>Cut (keep muscle)</option><option value="maintain" ${G.mgoal === "maintain" ? "selected" : ""}>Maintain</option></select></label><button type="button" class="g-btn sm pri fl-auto-btn" onclick="A.goalAuto()">Auto-set</button></div><div id="fl-goal-msg" class="fl-goal-msg" hidden></div><div class=row><label>Calories<input id=gk type=number value="${G.k}"></label><label>Protein g<input id=gp type=number value="${G.p}"></label></div><div class=row><label>Carbs g<input id=gc type=number value="${G.c}"></label><label>Fats g<input id=gf type=number value="${G.f}"></label></div><div class=row><label>Sugar max g<input id=gs type=number value="${G.s}"></label><label>Sodium max mg<input id=gna type=number value="${G.na}"></label></div><div class=row><label>Potassium mg<input id=gpo type=number value="${G.po}"></label><label>Cholesterol max mg<input id=gch type=number value="${G.ch}"></label></div><div class=row><label>Water (glasses)<input id=gw type=number value="${G.w || 8}"></label></div><button style="width:100%" onclick="A.goal()">Save goals</button></details>` +
           (MT.map((t, i) => {
             const M = L.filter((x) => mi(x) == i);
             return M.length
@@ -4822,7 +4884,7 @@
                       pctOf = (val, goal) =>
                         goal > 0 ? Math.round(((+val || 0) / goal) * 100) : 0;
                     return `<div class="fl-item ${isOpen ? "is-open" : ""}">
-                      <div class="meal fl-head" onclick="if(!event.target.closest('button,input,select,textarea'))A.fopen('${x.id}')">${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1;min-width:0"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${x.note ? `<div class="fl-note-prev">${esc(x.note)}</div>` : ""}${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span><button class=s onclick="A.fopen('${x.id}')" aria-label="${isOpen ? "Close" : "View"} ${esc(x.n)}" title="${isOpen ? "Close" : "View details"}">${isOpen ? "▾" : "👁"}</button><button class=s onclick="A.fedit('${x.id}')" aria-label="Edit ${esc(x.n)}" title="Edit entry">✎</button>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal" title="Save to my meals">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">${dc === "f:" + x.id ? "?" : "✕"}</button></div>
+                      <div class="meal fl-head" onclick="if(!event.target.closest('button,input,select,textarea'))A.fopen('${x.id}')">${x.img ? `<img src="${x.img}" alt="">` : `<span class=em>${MI[i]}</span>`}<span style="flex:1;min-width:0"><b>${esc(x.n)}</b><br><small>${x.tm || ""} · ${x.k} kcal · C${x.c} P${x.p} F${x.f}${+x.s ? ` · S${x.s}g` : ""}${+x.na ? ` · Na${x.na}mg` : ""}${+x.po ? ` · K${x.po}mg` : ""}${+x.ch ? ` · Ch${x.ch}mg` : ""}${linked ? ` · <button type="button" class="fl-exp-badge" onclick="A.mopenfood('${linked.id}')" title="Open in Safe box">💸 −${fmtM(linked.a)}</button>` : ""}</small>${x.note ? `<div class="fl-note-prev">${esc(x.note)}</div>` : ""}${linkingFoodId === x.id && !linked ? `<div class="row fl-link-row"><input id="flcost_${x.id}" type="number" min="0.01" step="any" placeholder="Cost" value="${x.cost || ""}"><select id="flcat_${x.id}">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select><button type="button" class="g-btn sm pri" onclick="A.flinkadd('${x.id}')">＋ Expense</button></div>` : ""}</span><button class=s onclick="A.fopen('${x.id}')" aria-label="${isOpen ? "Close" : "View"} ${esc(x.n)}" title="${isOpen ? "Close" : "View details"}">${isOpen ? "▾" : "👁"}</button><button class=s onclick="A.fedit('${x.id}')" aria-label="Edit ${esc(x.n)}" title="Edit entry">✎</button>${!linked ? `<button class=s onclick="A.flinktoggle('${x.id}')" aria-label="Link cost to Expense / Income" title="Add cost to Expense / Income">💸</button>` : ""}<button class=s onclick="A.fav('${x.id}')" aria-label="Save meal" title="Save to my meals">★</button><button class=s onclick="A.fdel('${x.id}')" aria-label="Delete">${dc === "f:" + x.id ? "?" : "✕"}</button></div>
                       ${
                         isEdit
                           ? `<div class="fl-panel fl-edit">
@@ -4835,10 +4897,14 @@
                                 <label class="fl">Carbs (g)<input id="fe_c" type="number" min="0" value="${+x.c || 0}"></label>
                                 <label class="fl">Protein (g)<input id="fe_p" type="number" min="0" value="${+x.p || 0}"></label>
                                 <label class="fl">Fats (g)<input id="fe_f" type="number" min="0" value="${+x.f || 0}"></label>
+                                <label class="fl">Sugar (g)<input id="fe_s" type="number" min="0" step="any" value="${+x.s || 0}"></label>
+                                <label class="fl">Sodium (mg)<input id="fe_na" type="number" min="0" value="${+x.na || 0}"></label>
+                                <label class="fl">Potassium (mg)<input id="fe_po" type="number" min="0" value="${+x.po || 0}"></label>
+                                <label class="fl">Cholesterol (mg)<input id="fe_ch" type="number" min="0" value="${+x.ch || 0}"></label>
                                 <label class="fl">Cost (${linked ? "linked to Safe box" : "optional"})<input id="fe_cost" type="number" min="0" step="any" placeholder="0" value="${linked ? linked.a : x.cost || ""}"></label>
                                 <label class="fl">Expense category<select id="fe_cat">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === (linked?.cat || x.costCat || "Food & Drink") ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
                               </div>
-                              <label class="fl" style="margin-top:6px">Notes / ingredients<textarea id="fe_note" rows="2" placeholder="Portion size, ingredients, how it felt…">${esc(x.note || "")}</textarea></label>
+                              <label class="fl" style="margin-top:6px">Notes / ingredients<textarea id="fe_note" rows="2" placeholder="Portion size, ingredients, energy or digestion feel…">${esc(x.note || "")}</textarea></label>
                               <div class="fl-pic-row" id="fe_img_wrap">
                                 ${x.img ? `<img src="${x.img}" alt="" class="fl-edit-thumb">` : ""}
                                 <label class="g-btn sm" style="cursor:pointer">📷 ${x.img ? "Change photo" : "Add photo"}<input type="file" accept="image/*" hidden onchange="A.fepic(this)"></label>
@@ -4864,6 +4930,10 @@
                                   <div><small>Carbs</small><b>${x.c || 0}g</b><span>${pctOf(x.c, G.c)}% goal</span></div>
                                   <div><small>Protein</small><b>${x.p || 0}g</b><span>${pctOf(x.p, G.p)}% goal</span></div>
                                   <div><small>Fats</small><b>${x.f || 0}g</b><span>${pctOf(x.f, G.f)}% goal</span></div>
+                                  <div><small>Sugar</small><b>${x.s || 0}g</b><span>${pctOf(x.s, G.s)}% max</span></div>
+                                  <div><small>Sodium</small><b>${x.na || 0}mg</b><span>${pctOf(x.na, G.na)}% max</span></div>
+                                  <div><small>Potassium</small><b>${x.po || 0}mg</b><span>${pctOf(x.po, G.po)}% goal</span></div>
+                                  <div><small>Cholest.</small><b>${x.ch || 0}mg</b><span>${pctOf(x.ch, G.ch)}% max</span></div>
                                 </div>
                                 ${x.note ? `<div class="fl-view-note">${esc(x.note)}</div>` : ""}
                                 <div class="row" style="justify-content:flex-end;gap:6px;margin-top:6px">
@@ -4878,7 +4948,7 @@
                   }).join("")
               : "";
           }).join("") || "<p>No meals logged for this day.</p>") +
-          `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number placeholder="kcal"><input id=fc type=number placeholder="Carbs g"></div><div class=row><input id=fp type=number placeholder="Protein g"><input id=ff type=number placeholder="Fats g"></div><div class=row><input id=fcost type=number min=0 step="any" placeholder="Cost (optional → Expense)"><select id=fcat style="max-width:145px">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === "Food & Drink" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
+          `<h4>Add meal</h4><div class=row><select id=fmt>${MT.map((t, i) => `<option ${i == gs ? "selected" : ""}>${t}</option>`).join("")}</select><input id=ftm type=time value="${new Date().toTimeString().slice(0, 5)}"></div><input id=fn placeholder="Meal name"><div class=row><input id=fk type=number min=0 placeholder="kcal"><input id=fc type=number min=0 placeholder="Carbs g"></div><div class=row><input id=fp type=number min=0 placeholder="Protein g"><input id=ff type=number min=0 placeholder="Fats g"></div><div class="fl-add-quad"><input id=fs type=number min=0 step="any" placeholder="Sugar g"><input id=fna type=number min=0 placeholder="Sodium mg"><input id=fpo type=number min=0 placeholder="Potassium mg"><input id=fch type=number min=0 placeholder="Cholesterol mg"></div><label class="fl fl-note-field">Notes (optional)<textarea id=fnote rows=2 placeholder="Ingredients, portion, energy or digestion feel…"></textarea></label><div class=row><input id=fcost type=number min=0 step="any" placeholder="Cost (optional → Expense)"><select id=fcat style="max-width:145px">${ensureMoneyCategories().map((c) => `<option value="${esc(c.name)}" ${c.name === "Food & Drink" ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div><label class=row style="justify-content:flex-start"><input type=checkbox id=fsv style="width:auto"> Save to my meals (meal prep)</label><button style="width:100%" onclick="A.fadd()">Add meal</button>` +
           (S.favs.length
             ? (() => {
                 const fvQ = (window.__fvSearch || "").trim().toLowerCase();
@@ -4902,6 +4972,10 @@
                             <input id="fve_c" type="number" min="0" value="${+x.c || 0}" placeholder="C" title="Carbs g">
                             <input id="fve_p" type="number" min="0" value="${+x.p || 0}" placeholder="P" title="Protein g">
                             <input id="fve_f" type="number" min="0" value="${+x.f || 0}" placeholder="F" title="Fats g">
+                            <input id="fve_s" type="number" min="0" step="any" value="${+x.s || 0}" placeholder="S" title="Sugar g">
+                            <input id="fve_na" type="number" min="0" value="${+x.na || 0}" placeholder="Na" title="Sodium mg">
+                            <input id="fve_po" type="number" min="0" value="${+x.po || 0}" placeholder="K" title="Potassium mg">
+                            <input id="fve_ch" type="number" min="0" value="${+x.ch || 0}" placeholder="Ch" title="Cholesterol mg">
                             <input id="fve_cost" type="number" min="0" step="any" value="${+x.cost || 0}" placeholder="฿" title="Cost">
                           </div>
                           <div class="row" style="justify-content:flex-end;gap:4px;margin:4px 0 0">
@@ -4913,7 +4987,7 @@
                       return `<div class="fv-item">
                         <button type="button" class="fv-use" onclick="A.fuse('${x.id}')" title="Add ${esc(x.n)} to ${fd}">
                           <b>${esc(x.n)}</b>
-                          <small>${+x.k || 0} kcal${x.p || x.c || x.f ? ` · P${+x.p || 0} C${+x.c || 0} F${+x.f || 0}` : ""}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</small>
+                          <small>${+x.k || 0} kcal${x.p || x.c || x.f ? ` · P${+x.p || 0} C${+x.c || 0} F${+x.f || 0}` : ""}${+x.s ? ` · S${+x.s}g` : ""}${+x.po ? ` · K${+x.po}mg` : ""}${+x.ch ? ` · Ch${+x.ch}mg` : ""}${x.cost ? ` · 💸${fmtM(x.cost)}` : ""}</small>
                         </button>
                         <div class="fv-acts">
                           <button type="button" class="s fv-add-btn" onclick="A.fuse('${x.id}')" title="Quick add">＋</button>
@@ -5007,16 +5081,80 @@
                   [1.3, 9, "#e05a68"],
                 ],
               },
+              {
+                k: "s",
+                label: "🍬 Sugar",
+                unit: "g",
+                color: "#c95d82",
+                goal: +G.s || 30,
+                hint: "≤100% cap green · 101–130% yellow · >130% red",
+                zone: (r) =>
+                  r <= 1 ? "#3ea46c" : r <= 1.3 ? "#e5b832" : "#e05a68",
+                bands: [
+                  [0, 1, "#3ea46c"],
+                  [1, 1.3, "#e5b832"],
+                  [1.3, 9, "#e05a68"],
+                ],
+              },
+              {
+                k: "na",
+                label: "🧂 Sodium",
+                unit: "mg",
+                color: "#5b7fa6",
+                goal: +G.na || 2300,
+                hint: "≤100% cap green · 101–125% yellow · >125% red",
+                zone: (r) =>
+                  r <= 1 ? "#3ea46c" : r <= 1.25 ? "#e5b832" : "#e05a68",
+                bands: [
+                  [0, 1, "#3ea46c"],
+                  [1, 1.25, "#e5b832"],
+                  [1.25, 9, "#e05a68"],
+                ],
+              },
+              {
+                k: "po",
+                label: "🍌 Potassium",
+                unit: "mg",
+                color: "#4d9a6f",
+                goal: +G.po || 3500,
+                hint: "≥80% green · 50–79% yellow · <50% red",
+                zone: (r) =>
+                  r >= 0.8 ? "#3ea46c" : r >= 0.5 ? "#e5b832" : "#e05a68",
+                bands: [
+                  [0, 0.5, "#e05a68"],
+                  [0.5, 0.8, "#e5b832"],
+                  [0.8, 9, "#3ea46c"],
+                ],
+              },
+              {
+                k: "ch",
+                label: "🥚 Cholesterol",
+                unit: "mg",
+                color: "#9a7456",
+                goal: +G.ch || 300,
+                hint: "≤100% cap green · 101–125% yellow · >125% red",
+                zone: (r) =>
+                  r <= 1 ? "#3ea46c" : r <= 1.25 ? "#e5b832" : "#e05a68",
+                bands: [
+                  [0, 1, "#3ea46c"],
+                  [1, 1.25, "#e5b832"],
+                  [1.25, 9, "#e05a68"],
+                ],
+              },
             ];
             const foodByDate = new Map();
             (S.food || []).forEach((item) => {
               const dk = item.d || "";
               if (!dk) return;
-              const cur = foodByDate.get(dk) || { k: 0, p: 0, c: 0, f: 0 };
+              const cur = foodByDate.get(dk) || { k: 0, p: 0, c: 0, f: 0, s: 0, na: 0, po: 0, ch: 0 };
               cur.k += +item.k || 0;
               cur.p += +item.p || 0;
               cur.c += +item.c || 0;
               cur.f += +item.f || 0;
+              cur.s += +item.s || 0;
+              cur.na += +item.na || 0;
+              cur.po += +item.po || 0;
+              cur.ch += +item.ch || 0;
               foodByDate.set(dk, cur);
             });
             const todayStr = td();
@@ -5107,9 +5245,347 @@
                 <b>${esc(fp.title)}</b>
                 <button type="button" class="hb-nav-btn" onclick="A.fgNav(1)" aria-label="Next period">▶</button>
               </div>
-              <div class="jt-legend" style="margin:0 0 6px"><span><i style="background:#3ea46c"></i>On goal</span><span><i style="background:#e5b832"></i>Near</span><span><i style="background:#e05a68"></i>Low/Over</span><span><i class="dash" style="border-color:#7c6d84"></i>Goal</span></div>
+              <div class="jt-legend" style="margin:0 0 6px"><span><i style="background:#3ea46c"></i>On goal / In cap</span><span><i style="background:#e5b832"></i>Near</span><span><i style="background:#e05a68"></i>Low / Over</span><span><i class="dash" style="border-color:#7c6d84"></i>Goal</span></div>
               <div class="fg-grid">${graphs}</div>
-            </div>`;
+            </div>${(() => {
+              const totK = sm("k"),
+                totP = sm("p"),
+                totC = sm("c"),
+                totF = sm("f"),
+                totS = sm("s"),
+                totNa = sm("na"),
+                totPo = sm("po"),
+                totCh = sm("ch");
+              const makePieSvg = (slices, cTop, cBot) => {
+                const total = slices.reduce((a, x) => a + Math.max(0, x.v), 0);
+                if (total <= 0) {
+                  return `<svg viewBox="0 0 120 120" class="fd-pie-svg" role="img" aria-label="Empty daily chart"><circle cx="60" cy="60" r="46" fill="none" stroke="rgba(168,144,232,0.22)" stroke-width="20"/><text x="60" y="58" text-anchor="middle" font-size="11" font-weight="700" class="fd-pie-c1">No data</text><text x="60" y="72" text-anchor="middle" font-size="8.5" class="fd-pie-c2">0 kcal</text></svg>`;
+                }
+                const R = 50,
+                  ir = 28,
+                  cx = 60,
+                  cy = 60;
+                const pt = (ang, rad) => [
+                  cx + rad * Math.cos(ang),
+                  cy + rad * Math.sin(ang),
+                ];
+                let a = -Math.PI / 2;
+                const nonZero = slices.filter((x) => x.v > 0);
+                const paths = nonZero
+                  .map((s) => {
+                    const frac = s.v / total;
+                    if (nonZero.length === 1 || frac >= 0.9999) {
+                      return `<circle cx="${cx}" cy="${cy}" r="${(R + ir) / 2}" fill="none" stroke="${s.color}" stroke-width="${R - ir}"><title>${esc(s.label)}: ${Math.round(s.v)} (${Math.round(frac * 100)}%)</title></circle>`;
+                    }
+                    const a2 = a + frac * Math.PI * 2;
+                    const [x1, y1] = pt(a, R),
+                      [x2, y2] = pt(a2, R),
+                      [x3, y3] = pt(a2, ir),
+                      [x4, y4] = pt(a, ir);
+                    const large = frac > 0.5 ? 1 : 0;
+                    const d = `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} L ${x3.toFixed(2)} ${y3.toFixed(2)} A ${ir} ${ir} 0 ${large} 0 ${x4.toFixed(2)} ${y4.toFixed(2)} Z`;
+                    a = a2;
+                    return `<path d="${d}" fill="${s.color}" stroke="var(--fd-sep, #fff)" stroke-width="1.6"><title>${esc(s.label)}: ${Math.round(s.v)} kcal (${Math.round(frac * 100)}%)</title></path>`;
+                  })
+                  .join("");
+                return `<svg viewBox="0 0 120 120" class="fd-pie-svg" role="img" aria-label="Daily food breakdown pie chart">${paths}<text x="60" y="58" text-anchor="middle" font-size="13" font-weight="800" class="fd-pie-c1">${esc(cTop)}</text><text x="60" y="71" text-anchor="middle" font-size="8.5" font-weight="600" class="fd-pie-c2">${esc(cBot)}</text></svg>`;
+              };
+
+              const MEAL_PAL = ["#e99573", "#a992dc", "#e8c468", "#77b897", "#e38fae", "#7aa6cc", "#b7a292"];
+              let pieSlices = [],
+                pieCenterTop = `${totK}`,
+                pieCenterBot = "kcal";
+              if (foodPieMode === "meals") {
+                const sorted = [...L]
+                  .map((x) => ({
+                    label: x.n || x.mt || "Meal",
+                    v: (+x.k || 0) || ((+x.p || 0) * 4 + (+x.c || 0) * 4 + (+x.f || 0) * 9),
+                  }))
+                  .filter((x) => x.v > 0)
+                  .sort((a, b) => b.v - a.v);
+                const top = sorted.slice(0, 6);
+                const restSum = sorted.slice(6).reduce((a, x) => a + x.v, 0);
+                if (restSum > 0) top.push({ label: "Other", v: restSum });
+                pieSlices = top.map((item, idx) => ({
+                  ...item,
+                  color: MEAL_PAL[idx % MEAL_PAL.length],
+                }));
+                pieCenterTop = `${L.length}`;
+                pieCenterBot = L.length === 1 ? "meal" : "meals";
+              } else {
+                pieSlices = [
+                  { label: "Protein", v: totP * 4, g: totP, color: "#ee9d68" },
+                  { label: "Carbs", v: totC * 4, g: totC, color: "#a992dc" },
+                  { label: "Fats", v: totF * 9, g: totF, color: "#e8c96e" },
+                ];
+                pieCenterTop = `${totK}`;
+                pieCenterBot = "kcal";
+              }
+              const pieTotal = pieSlices.reduce((a, x) => a + Math.max(0, x.v), 0);
+              const pieLegend = pieSlices.length && pieTotal > 0
+                ? pieSlices
+                    .map((s) => {
+                      const pct = Math.round((Math.max(0, s.v) / pieTotal) * 100);
+                      const detail =
+                        foodPieMode === "macros" && s.g != null
+                          ? `${s.g}g`
+                          : `${Math.round(s.v)} kcal`;
+                      return `<div class="fd-pie-leg-row"><i style="background:${s.color}"></i><span class="nm">${esc(s.label)}</span><small>${detail}</small><b>${pct}%</b></div>`;
+                    })
+                    .join("")
+                : `<div class="fd-pie-empty">Log meals on ${esc(fd)} to see your daily breakdown.</div>`;
+
+              const BAD = "#dc6472",
+                MID = "#dfaf37",
+                OK = "#4aa876";
+              const lines = [
+                {
+                  label: "🔥 Calories",
+                  val: totK,
+                  goal: +G.k || 2000,
+                  unit: "kcal",
+                  scale: 1.5,
+                  segs: [
+                    [0.6, BAD, "Low"],
+                    [0.8, MID, ""],
+                    [1.1, OK, "Balanced"],
+                    [1.25, MID, ""],
+                    [1.5, BAD, "Over"],
+                  ],
+                  status: (r) =>
+                    r === 0
+                      ? ["Low", BAD, false]
+                      : r < 0.6
+                        ? ["Too low", BAD, false]
+                        : r < 0.8
+                          ? ["Under", MID, false]
+                          : r <= 1.1
+                            ? ["Good", OK, true]
+                            : r <= 1.25
+                              ? ["A bit high", MID, false]
+                              : ["Over", BAD, false],
+                },
+                {
+                  label: "🍗 Protein",
+                  val: totP,
+                  goal: +G.p || 100,
+                  unit: "g",
+                  scale: 1.6,
+                  segs: [
+                    [0.55, BAD, "Low"],
+                    [0.85, MID, ""],
+                    [1.3, OK, "Good"],
+                    [1.6, MID, "High"],
+                  ],
+                  status: (r) =>
+                    r < 0.55
+                      ? ["Low", BAD, false]
+                      : r < 0.85
+                        ? ["Building", MID, false]
+                        : r <= 1.3
+                          ? ["Good", OK, true]
+                          : ["High", MID, false],
+                },
+                {
+                  label: "🍚 Carbs",
+                  val: totC,
+                  goal: +G.c || 250,
+                  unit: "g",
+                  scale: 1.5,
+                  segs: [
+                    [0.45, BAD, "Low"],
+                    [0.7, MID, ""],
+                    [1.1, OK, "Balanced"],
+                    [1.3, MID, ""],
+                    [1.5, BAD, "Over"],
+                  ],
+                  status: (r) =>
+                    r < 0.45
+                      ? ["Low", BAD, false]
+                      : r < 0.7
+                        ? ["Light", MID, false]
+                        : r <= 1.1
+                          ? ["Balanced", OK, true]
+                          : r <= 1.3
+                            ? ["A bit high", MID, false]
+                            : ["Over", BAD, false],
+                },
+                {
+                  label: "🥑 Fats",
+                  val: totF,
+                  goal: +G.f || 65,
+                  unit: "g",
+                  scale: 1.5,
+                  segs: [
+                    [0.4, BAD, "Low"],
+                    [0.65, MID, ""],
+                    [1.1, OK, "Balanced"],
+                    [1.3, MID, ""],
+                    [1.5, BAD, "Over"],
+                  ],
+                  status: (r) =>
+                    r < 0.4
+                      ? ["Low", BAD, false]
+                      : r < 0.65
+                        ? ["Light", MID, false]
+                        : r <= 1.1
+                          ? ["Balanced", OK, true]
+                          : r <= 1.3
+                            ? ["A bit high", MID, false]
+                            : ["Over", BAD, false],
+                },
+                {
+                  label: "🍬 Sugar",
+                  val: totS,
+                  goal: +G.s || 30,
+                  unit: "g",
+                  isCap: true,
+                  scale: 1.6,
+                  segs: [
+                    [0.7, OK, "Good"],
+                    [1.0, MID, ""],
+                    [1.3, "#e38c4e", ""],
+                    [1.6, BAD, "High"],
+                  ],
+                  status: (r) =>
+                    r <= 0.7
+                      ? ["Good", OK, true]
+                      : r <= 1.0
+                        ? ["Balanced", OK, true]
+                        : r <= 1.3
+                          ? ["A bit high", MID, false]
+                          : ["Bad · High", BAD, false],
+                },
+                {
+                  label: "🧂 Sodium",
+                  val: totNa,
+                  goal: +G.na || 2300,
+                  unit: "mg",
+                  isCap: true,
+                  scale: 1.6,
+                  segs: [
+                    [0.75, OK, "Good"],
+                    [1.0, MID, ""],
+                    [1.25, "#e38c4e", ""],
+                    [1.6, BAD, "High"],
+                  ],
+                  status: (r) =>
+                    r <= 0.75
+                      ? ["Good", OK, true]
+                      : r <= 1.0
+                        ? ["Balanced", OK, true]
+                        : r <= 1.25
+                          ? ["A bit high", MID, false]
+                          : ["Bad · High", BAD, false],
+                },
+                {
+                  label: "🍌 Potassium",
+                  val: totPo,
+                  goal: +G.po || 3500,
+                  unit: "mg",
+                  scale: 1.5,
+                  segs: [
+                    [0.5, BAD, "Low"],
+                    [0.8, MID, ""],
+                    [1.3, OK, "Good"],
+                    [1.5, MID, "High"],
+                  ],
+                  status: (r) =>
+                    r < 0.5
+                      ? ["Low", BAD, false]
+                      : r < 0.8
+                        ? ["Fair", MID, false]
+                        : r <= 1.3
+                          ? ["Good", OK, true]
+                          : ["High", MID, false],
+                },
+                {
+                  label: "🥚 Cholesterol",
+                  val: totCh,
+                  goal: +G.ch || 300,
+                  unit: "mg",
+                  isCap: true,
+                  scale: 1.6,
+                  segs: [
+                    [0.75, OK, "Good"],
+                    [1.0, MID, ""],
+                    [1.25, "#e38c4e", ""],
+                    [1.6, BAD, "High"],
+                  ],
+                  status: (r) =>
+                    r <= 0.75
+                      ? ["Good", OK, true]
+                      : r <= 1.0
+                        ? ["Balanced", OK, true]
+                        : r <= 1.25
+                          ? ["A bit high", MID, false]
+                          : ["Bad · High", BAD, false],
+                },
+              ];
+              let goodCnt = 0;
+              const lineRows = lines
+                .map((m) => {
+                  const r = m.val / Math.max(1, m.goal);
+                  const [stTxt, stCol, isOk] = m.status(r);
+                  if (isOk) goodCnt++;
+                  const pctPos = Math.max(0, Math.min(100, (r / m.scale) * 100));
+                  let prev = 0;
+                  const segsHtml = m.segs
+                    .map(([end, col]) => {
+                      const w = ((end - prev) / m.scale) * 100;
+                      prev = end;
+                      return `<span class="fd-seg" style="width:${w.toFixed(2)}%;background:${col}"></span>`;
+                    })
+                    .join("");
+                  const endL = m.segs[0][2] || "Low";
+                  const endR = m.segs[m.segs.length - 1][2] || "High";
+                  const midSeg = m.segs.find((s) => s[2] === "Balanced" || s[2] === "Good");
+                  const midLbl = midSeg && midSeg[2] !== endL && midSeg[2] !== endR ? midSeg[2] : "";
+                  return `<div class="fd-line-row">
+                    <div class="fd-line-top">
+                      <b>${m.label}</b>
+                      <small>${m.val} / ${m.isCap ? "max " : ""}${m.goal}${m.unit === "kcal" ? "" : m.unit}</small>
+                      <span class="fd-st-badge" style="color:${stCol};background:${stCol}1a;border-color:${stCol}55">${stTxt}</span>
+                    </div>
+                    <div class="fd-track">
+                      <div class="fd-track-segs">${segsHtml}</div>
+                      <i class="fd-marker" style="left:${pctPos.toFixed(1)}%;border-color:${stCol}" title="${esc(m.label)}: ${Math.round(r * 100)}% of ${m.isCap ? "limit" : "goal"}"></i>
+                    </div>
+                    <div class="fd-track-lbls"><span>${endL}</span><span>${midLbl}</span><span>${endR}</span></div>
+                  </div>`;
+                })
+                .join("");
+
+              const verdict = !L.length
+                ? { txt: "No meals logged yet", col: "#8a7b90" }
+                : goodCnt >= 6
+                  ? { txt: `${goodCnt}/8 Good · Great day`, col: OK }
+                  : goodCnt >= 4
+                    ? { txt: `${goodCnt}/8 Balanced · Keep tuning`, col: MID }
+                    : { txt: `${goodCnt}/8 On track · Needs adjust`, col: BAD };
+
+              return `<div class="fd-sum-wrap">
+                <div class="fd-sum-head">
+                  <div>
+                    <b>🥗 Daily Summary</b>
+                    <small>${esc(fd)} (daily only)</small>
+                  </div>
+                  <div class="hb-seg-mini">
+                    <button type="button" class="${foodPieMode === "macros" ? "on" : ""}" onclick="A.fpie('macros')">Macros</button>
+                    <button type="button" class="${foodPieMode === "meals" ? "on" : ""}" onclick="A.fpie('meals')">Meals</button>
+                  </div>
+                </div>
+                <div class="fd-sum-pie">
+                  <div class="fd-pie-box">${makePieSvg(pieSlices, pieCenterTop, pieCenterBot)}</div>
+                  <div class="fd-pie-leg">${pieLegend}</div>
+                </div>
+                <div class="fd-verdict-row">
+                  <span>Balance Check</span>
+                  <b style="color:${verdict.col};background:${verdict.col}1a;border-color:${verdict.col}55">${verdict.txt}</b>
+                </div>
+                ${L.length ? `<div class="fd-lines">${lineRows}</div>` : `<div class="fd-pie-empty" style="text-align:center;padding:8px 0">Add a meal for ${esc(fd)} to see where each nutrient sits on the line.</div>`}
+              </div>`;
+            })()}`;
           })()
         );
       };
@@ -8964,6 +9440,10 @@
           foodGraphAnchor = shiftAnchor(foodGraphAnchor, foodGraphRange, delta);
           R();
         },
+        fpie: (m) => {
+          foodPieMode = m === "meals" ? "meals" : "macros";
+          R();
+        },
         hgchart: (t) => {
           habitChartType = t === "line" ? "line" : "bar";
           R();
@@ -9864,6 +10344,16 @@
               f: +v("ff") || 0,
               img: fimg,
             };
+          const sVal = Math.max(0, +(document.getElementById("fs")?.value || 0)),
+            naVal = Math.max(0, +(document.getElementById("fna")?.value || 0)),
+            poVal = Math.max(0, +(document.getElementById("fpo")?.value || 0)),
+            chVal = Math.max(0, +(document.getElementById("fch")?.value || 0)),
+            noteVal = (document.getElementById("fnote")?.value || "").trim();
+          if (sVal > 0) x.s = sVal;
+          if (naVal > 0) x.na = naVal;
+          if (poVal > 0) x.po = poVal;
+          if (chVal > 0) x.ch = chVal;
+          if (noteVal) x.note = noteVal;
           if (cost > 0) {
             const mEntry = {
               id: id(),
@@ -9977,6 +10467,10 @@
             nextC = Math.max(0, +v("fe_c") || 0),
             nextP = Math.max(0, +v("fe_p") || 0),
             nextF = Math.max(0, +v("fe_f") || 0),
+            nextS = Math.max(0, +(document.getElementById("fe_s")?.value || 0)),
+            nextNa = Math.max(0, +(document.getElementById("fe_na")?.value || 0)),
+            nextPo = Math.max(0, +(document.getElementById("fe_po")?.value || 0)),
+            nextCh = Math.max(0, +(document.getElementById("fe_ch")?.value || 0)),
             nextNote = (document.getElementById("fe_note")?.value || "").trim(),
             cost = Math.max(0, +(document.getElementById("fe_cost")?.value || 0)),
             costCat = document.getElementById("fe_cat")?.value || "Food & Drink";
@@ -9989,6 +10483,14 @@
           meal.c = nextC;
           meal.p = nextP;
           meal.f = nextF;
+          if (nextS > 0) meal.s = nextS;
+          else delete meal.s;
+          if (nextNa > 0) meal.na = nextNa;
+          else delete meal.na;
+          if (nextPo > 0) meal.po = nextPo;
+          else delete meal.po;
+          if (nextCh > 0) meal.ch = nextCh;
+          else delete meal.ch;
           if (nextNote) meal.note = nextNote;
           else delete meal.note;
           if (feditImg !== undefined) meal.img = feditImg;
@@ -10152,6 +10654,18 @@
           item.c = Math.max(0, +(document.getElementById("fve_c")?.value || 0));
           item.p = Math.max(0, +(document.getElementById("fve_p")?.value || 0));
           item.f = Math.max(0, +(document.getElementById("fve_f")?.value || 0));
+          const fvS = Math.max(0, +(document.getElementById("fve_s")?.value || 0));
+          const fvNa = Math.max(0, +(document.getElementById("fve_na")?.value || 0));
+          const fvPo = Math.max(0, +(document.getElementById("fve_po")?.value || 0));
+          const fvCh = Math.max(0, +(document.getElementById("fve_ch")?.value || 0));
+          if (fvS > 0) item.s = fvS;
+          else delete item.s;
+          if (fvNa > 0) item.na = fvNa;
+          else delete item.na;
+          if (fvPo > 0) item.po = fvPo;
+          else delete item.po;
+          if (fvCh > 0) item.ch = fvCh;
+          else delete item.ch;
           const cost = Math.max(
             0,
             +(document.getElementById("fve_cost")?.value || 0),
@@ -10186,10 +10700,66 @@
             c = +v("gc"),
             f = +v("gf");
           if (k > 0 && p > 0 && c > 0 && f > 0) {
-            S.goals = { k, p, c, f, w: +v("gw") || 8 };
+            S.goals = {
+              ...(S.goals || {}),
+              k,
+              p,
+              c,
+              f,
+              s: Math.max(1, +(document.getElementById("gs")?.value || 30)),
+              na: Math.max(100, +(document.getElementById("gna")?.value || 2300)),
+              po: Math.max(100, +(document.getElementById("gpo")?.value || 3500)),
+              ch: Math.max(50, +(document.getElementById("gch")?.value || 300)),
+              bw: Math.max(0, +(document.getElementById("gbw")?.value || 0)),
+              ht: Math.max(0, +(document.getElementById("ght")?.value || 0)),
+              mgoal: document.getElementById("ggoal")?.value || "muscle",
+              w: Math.max(1, +v("gw") || 8),
+            };
             save();
             R();
           }
+        },
+        goalAuto: () => {
+          const bwEl = document.getElementById("gbw"),
+            htEl = document.getElementById("ght"),
+            msgEl = document.getElementById("fl-goal-msg"),
+            bw = +(bwEl?.value || 0),
+            ht = +(htEl?.value || 0),
+            mgoal = document.getElementById("ggoal")?.value || "muscle";
+          if (!(bw >= 25 && bw <= 300)) {
+            if (msgEl) {
+              msgEl.hidden = false;
+              msgEl.textContent = "Enter your body weight in kg (25–300, e.g. 65) to auto-set targets.";
+            }
+            bwEl?.focus();
+            return;
+          }
+          if (!(ht >= 100 && ht <= 250)) {
+            if (msgEl) {
+              msgEl.hidden = false;
+              msgEl.textContent = "Enter your height in cm (100–250, e.g. 170) to auto-set targets.";
+            }
+            htEl?.focus();
+            return;
+          }
+          // Neutral Mifflin-St Jeor estimate (midpoint between +5 and -161, age 28) with moderate training (1.55)
+          const bmr = 10 * bw + 6.25 * ht - 5 * 28 - 78;
+          const tdee = bmr * 1.55;
+          const adj = mgoal === "muscle" ? 250 : mgoal === "cut" ? -400 : 0;
+          const k = Math.max(1200, Math.round((tdee + adj) / 10) * 10);
+          const pPerKg = mgoal === "cut" ? 2.1 : mgoal === "muscle" ? 1.9 : mgoal === "recomp" ? 2.0 : 1.6;
+          const fPerKg = mgoal === "cut" ? 0.7 : 0.85;
+          const p = Math.round(bw * pPerKg);
+          const f = Math.round(bw * fPerKg);
+          const c = Math.max(50, Math.round((k - p * 4 - f * 9) / 4));
+          const s = Math.round(Math.min(50, Math.max(20, (k * 0.06) / 4)));
+          const na = 2300;
+          const po = Math.min(4700, Math.max(3000, Math.round((bw * 50) / 100) * 100));
+          const ch = 300;
+          const w = Math.max(8, Math.round((bw * 35) / 250));
+          S.goals = { ...(S.goals || {}), k, p, c, f, s, na, po, ch, bw, ht, mgoal, w };
+          save();
+          R();
         },
         bf: (k, x) => {
           pgs()[pg].f[k] = x;
@@ -12477,7 +13047,7 @@
       $("#bd")?.addEventListener("click", (e) => {
         if (e.target.closest("button, a, input, select, textarea, summary, label")) return;
         const graphEl = e.target.closest(
-          ".jt-mini, .hb-wm-card, .hb-hero-svg, .hb-bars.is-hero, .wc-graph-card, .sb-chart-box, .dx-bars, .bt-bar-card, .bt-donut-card, .shop-pie-wrap, .gtv-card",
+          ".jt-mini, .hb-wm-card, .hb-hero-svg, .hb-bars.is-hero, .wc-graph-card, .sb-chart-box, .dx-bars, .bt-bar-card, .bt-donut-card, .shop-pie-wrap, .gtv-card, .fd-sum-pie",
         );
         if (!graphEl) return;
         if (graphEl.classList.contains("gtv-card") && !graphEl.querySelector("svg, .gtv-bars, .dx-bars")) return;
