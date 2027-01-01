@@ -105,7 +105,6 @@
         period: { cycles: [], len: 28, plen: 5, daily: {} },
         presets: [],
         timer: { f: 25, b: 5 },
-        storeLimit: 500,
         zo: [],
         zoGym: [],
         rb: [],
@@ -1193,93 +1192,8 @@
         archive = () => false,
         flushArchive = () => Promise.resolve(true);
       window.archiveEntries = archive;
-      // ---- storage guard: drop the oldest dated entries before Firebase/Firestore hits its limit
-      const bytes = () => new Blob([JSON.stringify(S)]).size,
-        remoteBytes = () => {
-          const state = { ...S };
-          delete state.visionBoards;
-          delete state.visionBoardsPending;
-          delete state.visionPics;
-          return new Blob([JSON.stringify(state)]).size;
-        },
-        limitBytes = () => Math.min((+S.storeLimit || 500) * 1048576, 900 * 1024),
-        prune = (target = limitBytes()) => {
-          if (remoteBytes() <= target) return 0;
-          const items = [],
-            collectDict = (o, sec, keep = 7) => {
-              if (!o) return;
-              const ks = Object.keys(o).sort();
-              ks.slice(0, Math.max(0, ks.length - keep)).forEach((k) => {
-                const v = o[k];
-                items.push({
-                  d: k.slice(0, 10),
-                  sec,
-                  k,
-                  v,
-                  restore: () => (o[k] = v),
-                  del: () => delete o[k],
-                });
-              });
-            },
-            collectArr = (a, sec, dateOf, keep = 7) => {
-              if (!a) return;
-              [...a]
-                .map((x) => ({ x, i: a.indexOf(x), d: dateOf(x) || "" }))
-                .sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0))
-                .slice(0, Math.max(0, a.length - keep))
-                .forEach((o) =>
-                  items.push({
-                    d: o.d,
-                    sec,
-                    v: o.x,
-                    restore: () => a.splice(Math.min(o.i, a.length), 0, o.x),
-                    del: () => {
-                      const i = a.indexOf(o.x);
-                      if (i >= 0) a.splice(i, 1);
-                    },
-                  }),
-                );
-            };
-          collectDict(S.notes, "notes");
-          collectDict(S.hl, "hl");
-          collectDict(S.water, "water");
-          collectDict(S.focus, "focus");
-          collectDict(S.tdn, "tdn");
-          collectDict(S.plan, "plan");
-          collectDict(S.mj, "mj");
-          collectDict(S.brainDump?.days, "brainDump.days");
-          if (S.dailyBriefs && typeof S.dailyBriefs === "object") {
-            const cut = ago(7);
-            Object.keys(S.dailyBriefs).forEach((k) => {
-              if (k < cut) delete S.dailyBriefs[k];
-            });
-          }
-          collectArr(S.food, "food", (x) => x.d);
-          collectArr(S.money, "money", (x) => x.d);
-          collectArr(S.doneTasks, "doneTasks", (x) => x.completedDate, 50);
-          collectArr(S.wins, "wins", (x) => x.d);
-          collectArr(S.books.j, "books.j", (x) => x.d);
-          collectArr(S.books.m, "books.m", (x) => x.d);
-          collectArr(S.calRep, "calRep", (x) => x.from);
-          items.sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : 0));
-          let n = 0;
-          const gone = [];
-          for (const it of items) {
-            if (remoteBytes() <= target) break;
-            gone.push(it);
-            it.del();
-            n++;
-          }
-          if (gone.length && !archive(gone)) {
-            gone
-              .slice()
-              .sort((a, b) => (a.i ?? -1) - (b.i ?? -1))
-              .forEach((it) => it.restore());
-            return 0;
-          }
-          S.lastClean = Date.now();
-          return n;
-        };
+      // ---- local storage size helper (backups sync to Google Drive with no Firestore cap)
+      const bytes = () => new Blob([JSON.stringify(S)]).size;
       const guideGreeting = () => {
         const h = new Date().getHours();
         return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
@@ -1963,7 +1877,6 @@
           dirty = 1;
           S.lastVisitDate = td();
         }
-        prune();
         if (!persistLocal()) return;
         badge();
         renderOneThingBar();
@@ -7913,7 +7826,7 @@
 <h4>🌤 Weather, PM2.5 &amp; Daily Brief</h4><div class=card><div class="row" style="margin:0 0 6px"><span>Saved location: <b>${esc(loc.name)}</b> <small class="g-sub">(${(+loc.lat).toFixed(2)}, ${(+loc.lon).toFixed(2)})</small></span><button type="button" class="g-btn sm" onclick="A.briefGps()">📍 Use GPS</button></div><div class="row"><input id="set-city-q" placeholder="Search city (e.g. Bangkok, Chiang Mai, Tokyo)" onkeydown="if(event.key==='Enter')A.briefCitySearch('set-city-q')"><button type="button" class="g-btn sm pri" onclick="A.briefCitySearch('set-city-q')">Search</button></div>${(window.__briefCityResults || []).length ? `<div class="br-city-picks">${window.__briefCityResults.map((c, idx) => `<button type="button" class="g-btn sm" onclick="A.briefPickCity(${idx})">${esc(c.label)}</button>`).join("")}</div>` : ""}</div>
 <h4>⏰ Daily check-in</h4><div class=card><label class=rem-toggle><input id=rem-enabled type=checkbox ${S.reminder.enabled ? "checked" : ""}> Remind me daily</label><label>Reminder time<input id=rem-time type=time value="${esc(S.reminder.time)}"></label><small>This reminder is checked only while Wonderland is open. If the time passes while the app is closed, you’ll see it when you reopen the app later that day.</small><button style="width:100%;margin-top:6px" onclick="A.remSave()">Save reminder</button></div>
 <h4>🏋️ Gym challenge</h4><div class=card><div class=row><label style="flex:1">Start date (Day 1)<input id=gy-start type=date value="${S.gym?.startDay || td()}"></label><label style="flex:1">Challenge length<input id=gy-days type=number min=1 max=365 value="${S.gym?.challengeDays || 66}"></label></div><small>Day 1 is detected from your first recorded workout — change it here if you started earlier.</small><div class=row style="margin-top:6px"><button onclick="window.GTV&&GTV.settings()">Save gym settings</button><button onclick="window.GTV&&GTV.clean()">🧹 Clean old gym history</button></div></div>
-<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><div class=row><label style="flex:1">Auto-clean at (MB)<input id=slim type=number min=1 max=500 value="${S.storeLimit || 500}"></label><button onclick="A.slimit()">Set</button><button onclick="A.clean()">Clean now</button></div><small>Everything saves locally first (offline-ready) and syncs to your Google Drive folder "Wonderland data" at full quality when connected.</small></div>
+<h4>💾 Storage</h4><div class=card><div class=row><span>Data size: <b>${(bytes() / 1048576).toFixed(2)} MB</b></span><span>Last clean: ${S.lastClean ? esc(new Date(S.lastClean).toLocaleString()) : "never"}</span></div><button class=s style="width:100%;margin-top:6px" onclick="A.clean()">Export &amp; clean old data</button><small>Everything saves locally first (offline-ready) and syncs to your Google Drive folder "Wonderland data" at full quality with no auto-clean cap.</small></div>
 <h4>🛋 Arrange room</h4><small>Drag, resize, hide, or move furniture between Main Room and Gym.</small><button style="width:100%" onclick="A.arr()">Start arranging</button><button class=s onclick="A.rlay()">↺ Reset layout</button>
 <h4>📲 Install on this device</h4>${sa ? "<p>✅ Already installed.</p>" : '<button style="width:100%" onclick="A.inst()">Install app</button>'}<div class=card><b>iPhone / iPad${ios ? " (this device)" : ""}</b><br><small>Open in Safari, tap Share, then Add to Home Screen, then Add.</small></div><div class=card><b>Android / Chrome${ios ? "" : " (this device)"}</b><br><small>Chrome menu ⋮, then Install app (or Add to Home screen).</small></div>`;
       };
@@ -13207,23 +13120,8 @@
           if (a) show(`${a.icon} ${k} guide`, () => vStatGuide(k));
         },
         sync: () => A.driveSyncAll(),
-        // storage housekeeping
-        slim: () => {
-          S.storeLimit = Math.max(1, Math.min(500, +v("slim") || 500));
-          save();
-          R();
-        },
-        clean: () => {
-          const before = bytes(),
-            n = prune(limitBytes() * 0.7);
-          save();
-          R();
-          alert(
-            n
-              ? `Removed ${n} old entries. Data size: ${(bytes() / 1048576).toFixed(2)} MB (was ${(before / 1048576).toFixed(2)} MB).`
-              : "Nothing old enough to clean yet.",
-          );
-        },
+        // manual cleanup hook (overridden by addon.js exportX(1))
+        clean: () => R(),
         tmode: (k) => {
           clearInterval(T.iv);
           T.run = 0;

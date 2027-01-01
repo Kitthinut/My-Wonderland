@@ -2556,7 +2556,6 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
             reminder: S.reminder,
             goals: S.goals,
             timer: S.timer,
-            storeLimit: S.storeLimit,
             link: S.link,
             period: {
               len: S.period?.len || 28,
@@ -2605,18 +2604,7 @@ header button,.lv{background:#352b72;color:#ffe38f;border-color:#ffd36b}.lv i{ba
   };
   A.clean = () => exportX(1);
   function banner() {
-    const pc = bytes() / CAP;
-    let b = $("#sg");
-    if (pc < 0.7 || (dis && pc < 0.95)) {
-      b?.remove();
-      return;
-    }
-    if (!b) {
-      b = document.createElement("div");
-      b.id = "sg";
-      document.body.append(b);
-    }
-    b.innerHTML = `⚠ Storage is ${Math.round(pc * 100)}% full (${(bytes() / 1024).toFixed(0)} of ~${(CAP / 1024) | 0} KB). Export your data to Excel, then clean old entries to free space. <button class=s onclick="LK.export(1)">Export & clean</button> <button class=s onclick="LK.dis()">Later</button>`;
+    $("#sg")?.remove();
   }
 
   /* ================= WIRING ================= */
