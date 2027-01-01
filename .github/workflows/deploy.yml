@@ -25,6 +25,7 @@ jobs:
       FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN || vars.AUTH_DOMAIN || secrets.FIREBASE_AUTH_DOMAIN || secrets.AUTH_DOMAIN }}
       FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID || vars.PROJECT_ID || secrets.FIREBASE_PROJECT_ID || secrets.PROJECT_ID }}
       FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || vars.APP_ID || secrets.FIREBASE_APP_ID || secrets.APP_ID }}
+      OAUTH_CLIENT_ID: ${{ vars.OAUTH_CLIENT_ID || vars.GOOGLE_OAUTH_CLIENT_ID || vars.FIREBASE_OAUTH_CLIENT_ID || secrets.OAUTH_CLIENT_ID || secrets.GOOGLE_OAUTH_CLIENT_ID || secrets.FIREBASE_OAUTH_CLIENT_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +43,19 @@ jobs:
           };
           window.FIREBASE_CONFIG = firebaseConfig;
           EOF
+
+      - name: Write firebase-drive-config.js when OAUTH_CLIENT_ID is provided
+        run: |
+          if [ -n "$OAUTH_CLIENT_ID" ]; then
+            cat > firebase-drive-config.js <<EOF
+          window.FIREBASE_DRIVE_CONFIG = {
+            "oAuthClientId": "$OAUTH_CLIENT_ID",
+            "projectId": "${FIREBASE_PROJECT_ID:-gen-lang-client-0578885838}"
+          };
+          EOF
+          elif [ ! -f firebase-drive-config.js ]; then
+            echo "::warning::firebase-drive-config.js is missing and OAUTH_CLIENT_ID is not set. Google Drive sync on GitHub Pages requires OAUTH_CLIENT_ID."
+          fi
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
