@@ -82,6 +82,7 @@
         guide: { dismissedDate: "", lastShownDate: "" },
         reminder: { enabled: false, time: "18:00", lastDate: "" },
         calRep: [],
+        yearPlan: {},
         visionBoards: { monthly: {}, yearly: {} },
         driveAutoSync: true,
         ifThen: [],
@@ -966,6 +967,7 @@
             (st.books?.m || []).length > 0 ||
             Object.keys(st.water || {}).length > 0 ||
             Object.keys(st.mj || {}).length > 0 ||
+            Object.keys(st.yearPlan || {}).length > 0 ||
             arranged > 0
           );
         },
@@ -995,6 +997,7 @@
             ...raw,
             prof: { ...D.prof, ...objOrEmpty(raw.prof) },
             goals: { ...D.goals, ...objOrEmpty(raw.goals) },
+            yearPlan: objOrEmpty(raw.yearPlan),
             pos: objOrEmpty(raw.pos),
             size: objOrEmpty(raw.size),
             labelPos: objOrEmpty(raw.labelPos),
@@ -3001,6 +3004,17 @@
             <select id="dp-slot-rep" aria-label="Repeat for selected slots" onchange="A.slotRepPick(this.value)">${REPS.map((r) => `<option value="${r}" ${r === slotRepMode ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>
             ${slotRepMode === "everyN" ? `<input id="dp-slot-rep-n" type="number" min="2" max="365" value="${slotRepEveryN}" onchange="A.slotRepN(this.value)" aria-label="Repeat interval in days" style="width:62px"><small>days</small>` : ""}
             <button type="button" class="g-btn sm" onclick="A.slotApplyRepeat('${d}')">Apply</button>
+            ${
+              [...activeCatIds]
+                .filter(Boolean)
+                .map((cid) => slotCats.find((c) => c.id === cid))
+                .filter(Boolean)
+                .map(
+                  (c) =>
+                    `<span class="dp-rep-cat-chip" style="--dp-cat-bg:${esc(c.color || "#ede9fe")}">${esc(c.icon)} ${esc(c.name)}</span>`,
+                )
+                .join("")
+            }
           </div>
           ${
             taskOpts
@@ -3109,7 +3123,9 @@
           const todayStr = td();
           let totalYearApts = 0;
           const allYearEvents = [];
+          const ypAll = S.yearPlan && typeof S.yearPlan === "object" ? S.yearPlan : {};
           const monthsHtml = Array.from({ length: 12 }, (_, mi) => {
+            const ym = `${yr}-${pad(mi + 1)}`;
             const mName = new Date(yr, mi, 1).toLocaleString("en", { month: "long" });
             const firstDow = new Date(yr, mi, 1).getDay();
             const daysInM = new Date(yr, mi + 1, 0).getDate();
@@ -3132,21 +3148,37 @@
                 : tCnt
                   ? `${tCnt} planned task${tCnt === 1 ? "" : "s"}`
                   : dk;
-              cells += `<b class="${dk === cd ? "on" : ""}${dk === todayStr ? " today" : ""}${evs.length ? " has-apt" : ""}${!evs.length && tCnt ? " has-task" : ""}" title="${esc(tip)}" onclick="A.calYearJump('${dk}')">${d}${evs.length ? `<u class="yr-dot">${evs.length > 1 ? evs.length : "●"}</u>` : tCnt ? `<u class="yr-tdot">·</u>` : ""}</b>`;
+              cells += `<b class="${dk === cd ? "on" : ""}${dk === todayStr ? " today" : ""}${evs.length ? " has-apt" : ""}${!evs.length && tCnt ? " has-task" : ""}" title="${esc(tip)}" onclick="event.stopPropagation();A.calYearJump('${dk}')">${d}${evs.length ? `<u class="yr-dot">${evs.length > 1 ? evs.length : "●"}</u>` : tCnt ? `<u class="yr-tdot">·</u>` : ""}</b>`;
             }
             const evList = monthEvents
-              .slice(0, 4)
+              .slice(0, 3)
               .map(
                 (e) =>
-                  `<button type="button" class="yr-apt-pill${e.d ? " is-done" : ""}" onclick="A.calYearJump('${e.dk}')"><b>${pad(e.dayNum)}</b> ${e.time ? `<span>${esc(e.time)}</span> ` : ""}${esc(e.t)}</button>`,
+                  `<button type="button" class="yr-apt-pill${e.d ? " is-done" : ""}" onclick="event.stopPropagation();A.calYearJump('${e.dk}')"><b>${pad(e.dayNum)}</b> ${e.time ? `<span>${esc(e.time)}</span> ` : ""}${esc(e.t)}</button>`,
               )
               .join("");
-            const moreCnt = monthEvents.length > 4 ? `<small class="yr-more">+${monthEvents.length - 4} more</small>` : "";
-            return `<div class="yr-month-card">
-              <div class="yr-month-head"><b>${esc(mName)}</b>${monthEvents.length ? `<span>📌 ${monthEvents.length}</span>` : ""}</div>
+            const moreCnt = monthEvents.length > 3 ? `<small class="yr-more">+${monthEvents.length - 3} more</small>` : "";
+            const mp = ypAll[ym] && typeof ypAll[ym] === "object" ? ypAll[ym] : {};
+            const mpItems = [
+              ...(Array.isArray(mp.resolves) ? mp.resolves.map((x) => ({ ...x, ico: "✦", kind: "resolve" })) : []),
+              ...(Array.isArray(mp.goals) ? mp.goals.map((x) => ({ ...x, ico: "🎯", kind: "goal" })) : []),
+              ...(Array.isArray(mp.reminders) ? mp.reminders.map((x) => ({ ...x, ico: "🔔", kind: "reminder" })) : []),
+            ];
+            const planLinesCount = Math.max(4, Math.min(5, mpItems.length));
+            const planLinesHtml = Array.from({ length: planLinesCount }, (_, li) => {
+              const it = mpItems[li];
+              if (!it) {
+                return `<div class="yr-plan-line is-blank">${li === 0 && !mpItems.length ? `<span>Tap to add resolve, goals, reminder…</span>` : ""}</div>`;
+              }
+              return `<div class="yr-plan-line${it.done ? " is-done" : ""}"><i class="yr-pl-ico">${it.ico}</i><span>${esc(it.text || "")}</span></div>`;
+            }).join("");
+            const planExtra = mpItems.length > 5 ? `<small class="yr-more">+${mpItems.length - 5} more</small>` : "";
+            return `<div class="yr-month-card is-clickable" role="button" tabindex="0" onclick="A.yrMonthOpen('${ym}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();A.yrMonthOpen('${ym}');}" aria-label="Open ${esc(mName)} ${yr} plan">
+              <div class="yr-month-head"><b>${esc(mName.toUpperCase())}</b><div class="yr-mh-badges">${mpItems.length ? `<span class="yr-plan-cnt">✎ ${mpItems.length}</span>` : ""}${monthEvents.length ? `<span>📌 ${monthEvents.length}</span>` : ""}</div></div>
               <div class="yr-dow">${"SMTWTFS".split("").map((c) => `<small>${c}</small>`).join("")}</div>
               <div class="yr-days">${cells}</div>
               ${evList ? `<div class="yr-ev-list">${evList}${moreCnt}</div>` : ""}
+              <div class="yr-plan-box">${planLinesHtml}${planExtra}</div>
             </div>`;
           }).join("");
           allYearEvents.sort((a, b) => a.dk.localeCompare(b.dk) || (a.time || "99:99").localeCompare(b.time || "99:99"));
@@ -3154,7 +3186,7 @@
           return (
             `${tabs}${subTabs}` +
             `<div class="pl yr-wrap">` +
-            `<div class="yr-bar"><div class="row" style="margin:0;gap:6px"><button type="button" class="s" onclick="A.calYearNav(-1)">◀</button><b>${yr} Year Overview</b><button type="button" class="s" onclick="A.calYearNav(1)">▶</button></div><div class="dp-qbtns"><small class="yr-cnt">📌 ${totalYearApts} apt${totalYearApts === 1 ? "" : "s"}</small><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm(true)">📌 ＋ Appointment</button></div></div>` +
+            `<div class="yr-bar"><div class="yr-title-wrap"><span class="yr-hero-t"><b>YEAR</b> PLAN</span><div class="row" style="margin:0;gap:5px"><button type="button" class="s" onclick="A.calYearNav(-1)">◀</button><b class="yr-yr-num">${yr}</b><button type="button" class="s" onclick="A.calYearNav(1)">▶</button></div></div><div class="dp-qbtns"><small class="yr-cnt">📌 ${totalYearApts} apt${totalYearApts === 1 ? "" : "s"}</small><button type="button" class="g-btn sm gold" onclick="A.autoReschedule()">⚡ Fit tasks</button><button type="button" class="g-btn sm pri" onclick="A.aptToggleForm(true)">📌 ＋ Appointment</button></div></div>` +
             aptFormHtml +
             (upcoming.length
               ? `<div class="yr-upcoming"><b>Upcoming Appointments (${yr})</b><div class="yr-up-list">${upcoming
@@ -3164,10 +3196,35 @@
                   )
                   .join("")}</div></div>`
               : "") +
+            `<small class="yr-hint">Tap any month box to add resolves, goals &amp; reminders. Tap a day number to open that day.</small>` +
             `<div class="yr-grid">${monthsHtml}</div>` +
             `</div>`
           );
         }
+        const slotCatMap = new Map(ensureSlotCategories().map((c) => [c.id, c]));
+        const taskCatMap = new Map(ensureTaskCategories().map((c) => [c.id, c]));
+        const repLabelStr = (r) =>
+          r.rep === "everyN"
+            ? `Every ${Math.max(2, +r.every || 2)}d`
+            : RLB[r.rep] || r.rep;
+        const allReps = (S.calRep || [])
+          .slice()
+          .sort(
+            (a, b) =>
+              (+a.h || 0) - (+b.h || 0) ||
+              (a.from || "").localeCompare(b.from || ""),
+          );
+        const repSummaryHtml = allReps.length
+          ? `<details class="dp-rep-summary"><summary>↻ Repeated schedules &amp; tasks (${allReps.length})</summary><div class="dp-rep-list">${allReps
+              .map((r) => {
+                const rCat = r.catId ? slotCatMap.get(r.catId) : null;
+                const rTcat = r.taskCatId
+                  ? taskCatMap.get(r.taskCatId)?.name || ""
+                  : "";
+                return `<div class="dp-rep-item"><span class="dp-rep-hr">${hhLabel(+r.h)}</span><span class="dp-rep-txt">${esc(r.t || (r.work ? "Work" : rCat?.name || "Scheduled slot"))}</span><span class="dp-rep-tag">${esc(repLabelStr(r))}</span>${rCat ? `<span class="dp-rep-cat-chip" style="--dp-cat-bg:${esc(rCat.color || "#ede9fe")}">${esc(rCat.icon || "")} ${esc(rCat.name)}</span>` : ""}${rTcat ? `<span class="dp-rep-cat-chip is-tcat">📂 ${esc(rTcat)}</span>` : ""}<button type="button" class="s" onclick="A.calRepDel('${esc(r.id)}')" title="Remove repeat" aria-label="Remove repeat">✕</button></div>`;
+              })
+              .join("")}</div></details>`
+          : "";
         return (
           `${tabs}${subTabs}<div class=pl><div class=row style="margin:0"><button class=s onclick="A.nav(-1)">◀</button><b>${cm.toLocaleString("en", { month: "long", year: "numeric" })}</b><button class=s onclick="A.nav(1)">▶</button></div><div class=grid>${"SMTWTFS"
             .split("")
@@ -3198,6 +3255,14 @@
             const hasTaskOrApt =
               hrTasks.length > 0 || hrDone.length > 0 || hrApts.length > 0;
             const hasAssigned = hasTaskOrApt || !!(lbl && lbl.trim()) || !!slotCat;
+            const repCat = repObj?.catId ? slotCatMap.get(repObj.catId) : null;
+            const repTaskCatName = repObj?.taskCatId
+              ? taskCatMap.get(repObj.taskCatId)?.name || ""
+              : "";
+            const repCatChip =
+              repObj && rp !== "none"
+                ? `<div class="dp-rep-meta"><span class="dp-rep-tag">↻ ${esc(repLabelStr(repObj))}</span>${repCat ? `<span class="dp-rep-cat-chip" style="--dp-cat-bg:${esc(repCat.color || "#ede9fe")}">${esc(repCat.icon || "")} ${esc(repCat.name)}</span>` : ""}${repTaskCatName ? `<span class="dp-rep-cat-chip is-tcat">📂 ${esc(repTaskCatName)}</span>` : ""}</div>`
+                : "";
             const taskTags = [
               ...hrApts.map(
                 (a) =>
@@ -3205,7 +3270,8 @@
               ),
               ...hrTasks.map((t) => {
                 const label = taskDisplayTitle(t);
-                return `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(label)}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(label)}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`;
+                const tcName = t.cat ? taskCatMap.get(t.cat)?.name || "" : "";
+                return `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')" title="${esc(label)}${tcName ? ` · ${esc(tcName)}` : ""}${t.tstart ? ` · ${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}` : ""}">${QT[qd(t)]} ${esc(label)}${tcName ? ` <em class="dp-tcat-tag">${esc(tcName)}</em>` : ""}${t.tstart ? ` <small>${esc(t.tstart)}${t.tend ? `–${esc(t.tend)}` : ""}</small>` : ""}</button>`;
               }),
               ...hrDone.map((t) => `<span class="dp-task-pill is-done">✓ ${esc(taskDisplayTitle(t))}</span>`),
             ].join("");
@@ -3242,10 +3308,15 @@
                     `<option value="${esc(c.id)}" ${slotCat?.id === c.id ? "selected" : ""}>${esc(c.icon)} ${esc(c.name)}</option>`,
                 )
                 .join("");
-            return `<tr class="${rowCls}"${rowStyle}><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${btnStateCls}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>${hasTaskOrApt ? "🔴" : "💼"}</small>` : slotCat ? `<small>${esc(slotCat.icon)}</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${slotCat ? `${esc(slotCat.name)}…` : ""}" aria-label="${hrl(h)}"><select class="dp-cat-sel${slotCat ? " has-cat" : ""}" onchange="A.slotSetCat('${cd}',${h},this.value)" aria-label="Hour category ${hrl(h)}">${catOpts}</select><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
-          }).join("")}</table>${
+            return `<tr class="${rowCls}"${rowStyle}><td><button type="button" class="dp-hr-btn${isSel ? " is-sel" : ""}${btnStateCls}" onclick="A.slotToggle('${cd}',${h})" aria-pressed="${isSel}" title="Tap to select ${hhLabel(h)}">${isSel ? "✓ " : ""}${hhLabel(h)}${isW ? `<small>${hasTaskOrApt ? "🔴" : "💼"}</small>` : slotCat ? `<small>${esc(slotCat.icon)}</small>` : hasAssigned ? `<small>●</small>` : ""}</button></td><td><div class="dp-cell-in"><input value="${esc(lbl)}" oninput="A.ps(${h},this.value)" placeholder="${slotCat ? `${esc(slotCat.name)}…` : ""}" aria-label="${hrl(h)}"><select class="dp-cat-sel${slotCat ? " has-cat" : ""}" onchange="A.slotSetCat('${cd}',${h},this.value)" aria-label="Hour category ${hrl(h)}">${catOpts}</select><select class=rs onchange="A.psr(${h},this.value)" aria-label="Repeat ${hrl(h)}">${REPS.map((r) => `<option value=${r} ${r == rp ? "selected" : ""}>${RLB[r]}</option>`).join("")}</select>${rp === "everyN" ? `<input class="rs-n" type="number" min="2" max="365" value="${repN}" onchange="A.psrN(${h},this.value)" title="Every N days" aria-label="Every N days">` : ""}</div>${repCatChip}${taskTags ? `<div class="dp-cell-tasks">${taskTags}</div>` : ""}</td></tr>`;
+          }).join("")}</table>${repSummaryHtml}${
             tkUnscheduled.length
-              ? `<div class="cal-unsched-strip"><small><b>Planned today (no hour yet):</b></small><div class="dp-cell-tasks">${tkUnscheduled.map((t) => `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}</button>`).join("")}</div></div>`
+              ? `<div class="cal-unsched-strip"><small><b>Planned today (no hour yet):</b></small><div class="dp-cell-tasks">${tkUnscheduled
+                  .map((t) => {
+                    const tcName = t.cat ? taskCatMap.get(t.cat)?.name || "" : "";
+                    return `<button type="button" class="dp-task-pill${t.parentId ? " is-sub" : ""}" style="--qc:${QC[qd(t)]}" onclick="A.tchip('${t.id}')">${QT[qd(t)]} ${esc(taskDisplayTitle(t))}${tcName ? ` <em class="dp-tcat-tag">${esc(tcName)}</em>` : ""}</button>`;
+                  })
+                  .join("")}</div></div>`
               : ""
           }</div>
 <div class="pl-below">
@@ -9102,15 +9173,21 @@
         slotSetCat: (d, h, catId) => {
           const P = ensurePlanDay(d);
           const cats = ensureSlotCategories();
+          const c = catId ? cats.find((x) => x.id === catId) : null;
           if (!catId) {
             delete P.slotCat[h];
             delete P.work[h];
           } else {
-            const c = cats.find((x) => x.id === catId);
             P.slotCat[h] = catId;
             if (c?.isWork) P.work[h] = true;
             else delete P.work[h];
           }
+          (S.calRep || []).forEach((r) => {
+            if (+r.h === +h && r.from <= d && repMatch(r, d)) {
+              r.catId = catId || "";
+              r.work = !!c?.isWork;
+            }
+          });
           save();
           R();
         },
@@ -9128,6 +9205,12 @@
               if (c.isWork) P.work[h] = true;
               else delete P.work[h];
             }
+            (S.calRep || []).forEach((r) => {
+              if (+r.h === +h && r.from <= d && repMatch(r, d)) {
+                r.catId = c ? c.id : "";
+                r.work = !!c?.isWork;
+              }
+            });
           });
           save();
           R();
@@ -9256,6 +9339,8 @@
                 h: +h,
                 t: taskDisplayTitle(t),
                 work: isWorkSlot(d, h),
+                catId: S.plan[d]?.slotCat?.[h] || slotCatFor(d, h)?.id || "",
+                taskCatId: t.cat || "",
                 rep: slotRepMode,
                 from: d,
               };
@@ -12296,6 +12381,113 @@
           calScheduleSub = "daily";
           R();
         },
+        calRepDel: (repId) => {
+          S.calRep = (S.calRep || []).filter((r) => r.id !== repId);
+          save();
+          R();
+        },
+        yrMonthOpen: (ym) => {
+          if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return;
+          if (!S.yearPlan || typeof S.yearPlan !== "object") S.yearPlan = {};
+          const mp = (S.yearPlan[ym] && typeof S.yearPlan[ym] === "object")
+            ? S.yearPlan[ym]
+            : { resolves: [], goals: [], reminders: [] };
+          mp.resolves = Array.isArray(mp.resolves) ? mp.resolves : [];
+          mp.goals = Array.isArray(mp.goals) ? mp.goals : [];
+          mp.reminders = Array.isArray(mp.reminders) ? mp.reminders : [];
+          const [yStr, mStr] = ym.split("-");
+          const yr = +yStr,
+            mi = +mStr - 1;
+          const mLabel = new Date(yr, mi, 1).toLocaleString("en", { month: "long" }).toUpperCase();
+          const renderSec = (sec, title, ico, placeholder, items) => {
+            const rows = items.length
+              ? items
+                  .map(
+                    (it) => `<div class="yr-pop-row${it.done ? " is-done" : ""}">
+                      <input type="checkbox" ${it.done ? "checked" : ""} onchange="A.yrMonthTog('${ym}','${sec}','${it.id}',this.checked)" aria-label="Mark done">
+                      <span class="yr-pop-txt">${esc(it.text || "")}</span>
+                      <button type="button" class="s" onclick="A.yrMonthDel('${ym}','${sec}','${it.id}')" aria-label="Delete">✕</button>
+                    </div>`,
+                  )
+                  .join("")
+              : `<div class="yr-pop-row is-blank"><span class="yr-pop-empty">No ${title.toLowerCase()} yet</span></div>`;
+            return `<div class="yr-pop-sec">
+              <div class="yr-pop-sec-h"><span>${ico} ${title}</span><small>${items.length}</small></div>
+              <div class="yr-pop-sheet">${rows}</div>
+              <div class="yr-pop-add">
+                <input id="yp_in_${sec}" placeholder="${placeholder}" onkeydown="if(event.key==='Enter'){event.preventDefault();A.yrMonthAdd('${ym}','${sec}');}">
+                <button type="button" class="g-btn sm pri" onclick="A.yrMonthAdd('${ym}','${sec}')">＋ Add</button>
+              </div>
+            </div>`;
+          };
+          openQuickPop(
+            `<div class="guide-pop yr-pop" role="dialog" aria-modal="true" aria-label="${esc(mLabel)} ${yr} Plan">
+              <div class="guide-pop-head yr-pop-head">
+                <div class="yr-pop-nav">
+                  <button type="button" class="s" onclick="A.yrMonthNav('${ym}',-1)" aria-label="Previous month">◀</button>
+                  <div>
+                    <div class="guide-pop-kicker">YEAR PLAN · ${yr}</div>
+                    <h2 class="guide-pop-title yr-pop-title">${esc(mLabel)}</h2>
+                  </div>
+                  <button type="button" class="s" onclick="A.yrMonthNav('${ym}',1)" aria-label="Next month">▶</button>
+                </div>
+                <button type="button" class="guide-pop-x" onclick="A.closeQuickPop()" aria-label="Close">✕</button>
+              </div>
+              <div class="guide-pop-card yr-pop-body">
+                ${renderSec("resolves", "Resolves", "✦", "Add a monthly resolve…", mp.resolves)}
+                ${renderSec("goals", "Goals", "🎯", "Add a goal for this month…", mp.goals)}
+                ${renderSec("reminders", "Reminders", "🔔", "Add a reminder (e.g. Pay bills on 25th)…", mp.reminders)}
+              </div>
+              <div class="guide-pop-foot">
+                <button type="button" class="g-btn sm" onclick="A.calYearJump('${ym}-01');A.closeQuickPop()">Open month in Daily Planner</button>
+                <button type="button" class="g-btn sm pri" onclick="A.closeQuickPop()">Done</button>
+              </div>
+            </div>`,
+          );
+        },
+        yrMonthNav: (ym, delta) => {
+          const [yStr, mStr] = ym.split("-");
+          const d = new Date(+yStr, +mStr - 1 + delta, 1);
+          const nextYm = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+          calYearView = d.getFullYear();
+          R();
+          A.yrMonthOpen(nextYm);
+        },
+        yrMonthAdd: (ym, sec) => {
+          if (!["resolves", "goals", "reminders"].includes(sec)) return;
+          const inp = document.getElementById("yp_in_" + sec);
+          const text = (inp?.value || "").trim();
+          if (!text) return;
+          if (!S.yearPlan || typeof S.yearPlan !== "object") S.yearPlan = {};
+          const mp = (S.yearPlan[ym] && typeof S.yearPlan[ym] === "object")
+            ? S.yearPlan[ym]
+            : (S.yearPlan[ym] = { resolves: [], goals: [], reminders: [] });
+          if (!Array.isArray(mp[sec])) mp[sec] = [];
+          mp[sec].push({ id: id(), text, done: false });
+          save();
+          R();
+          A.yrMonthOpen(ym);
+          setTimeout(() => document.getElementById("yp_in_" + sec)?.focus(), 10);
+        },
+        yrMonthTog: (ym, sec, itemId, checked) => {
+          const list = S.yearPlan?.[ym]?.[sec];
+          if (!Array.isArray(list)) return;
+          const hit = list.find((x) => x.id === itemId);
+          if (!hit) return;
+          hit.done = !!checked;
+          save();
+          R();
+          A.yrMonthOpen(ym);
+        },
+        yrMonthDel: (ym, sec, itemId) => {
+          const mp = S.yearPlan?.[ym];
+          if (!mp || !Array.isArray(mp[sec])) return;
+          mp[sec] = mp[sec].filter((x) => x.id !== itemId);
+          if (!mp.resolves?.length && !mp.goals?.length && !mp.reminders?.length) delete S.yearPlan[ym];
+          save();
+          R();
+          A.yrMonthOpen(ym);
+        },
         peditToggle: (key) => {
           pediting = pediting === key ? null : key;
           R();
@@ -13080,6 +13272,7 @@
               t: text || "",
               work: w,
               catId,
+              taskCatId: prev?.taskCatId || "",
               rep: mode,
               from: cd,
             };
